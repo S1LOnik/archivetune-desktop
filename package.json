@@ -22,10 +22,11 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test-engine.mjs",
     "test:audio-dsp": "node --test scripts/test-audio-dsp.cjs",
+    "test:native-spotify": "node --test scripts/test-build-spotify-native.cjs",
     "test:source-routing": "node scripts/test-source-routing.cjs",
     "test:races": "node scripts/test-playback-races.cjs",
     "build:audio-dsp": "node scripts/build-audio-dsp.cjs",
-    "build:native-spotify": "python3 scripts/build-spotify-native.py"
+    "build:native-spotify": "node scripts/build-spotify-native.cjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",

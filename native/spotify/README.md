@@ -1,6 +1,6 @@
 # Desktop Spotify audio bridge
 
-Build: `python3 scripts/build-spotify-native.py` (JDK 17+, Python 3). Runtime: Java 17+.
+Build: `node scripts/build-spotify-native.cjs` or `npm run build:native-spotify` (JDK 17+, Node.js). Runtime: Java 17+.
 
 The bridge uses the stripped librespot-java 1.6.5 library and six Java overrides from S1LOnik/ArchiveTune commit a00f3319a54f6500295b375cdf7049314cfe4130. Original Apache-2.0 notices are retained in those source files; desktop changes remove Android diagnostic logging. Runtime jars retain their own license notices. Dependency URLs and SHA-256 checksums are in dependencies.json.
 
