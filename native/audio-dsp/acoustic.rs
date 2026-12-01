@@ -20,6 +20,7 @@
 pub(super) const FFT_SIZE: usize = 4096;
 const STEP: usize = FFT_SIZE / 2;
 const NUM_BINS: usize = FFT_SIZE / 2;
+const QUARTER_TURN_TWIDDLE_IDX: usize = FFT_SIZE / 4;
 
 const MAX_DB_DROP: f64 = 42.0;
 const DB_FLOOR: f64 = 1e-8;
@@ -29,11 +30,158 @@ const VERDICT_SUSPECTED_FAKE: f64 = 0.0;
 const VERDICT_UPSCALED_LOSSY: f64 = 1.0;
 const VERDICT_TRUE_LOSSLESS: f64 = 2.0;
 
+#[inline]
+fn window_bitrev_radix4(
+    window: &[f32; FFT_SIZE],
+    hann: &[f32; FFT_SIZE],
+    reverse: &[u16; FFT_SIZE],
+    quarter_turn: (f64, f64),
+    real: &mut [f32; FFT_SIZE],
+    imag: &mut [f32; FFT_SIZE],
+) {
+    let (cosine_q, sine_q) = quarter_turn;
+    for chunk_idx in 0..(FFT_SIZE / 4) {
+        let base = chunk_idx * 4;
+        // Bit-masking proves < FFT_SIZE for safe, bounds-check-free indexing.
+        let r0 = usize::from(reverse[base]) & (FFT_SIZE - 1);
+        let r1 = usize::from(reverse[base + 1]) & (FFT_SIZE - 1);
+        let r2 = usize::from(reverse[base + 2]) & (FFT_SIZE - 1);
+        let r3 = usize::from(reverse[base + 3]) & (FFT_SIZE - 1);
+
+        let x0 = f64::from(window[r0] * hann[r0]);
+        let x1 = f64::from(window[r1] * hann[r1]);
+        let x2 = f64::from(window[r2] * hann[r2]);
+        let x3 = f64::from(window[r3] * hann[r3]);
+
+        // Stage 1 (width = 2): twiddle (1.0, -0.0) and zero imaginary input.
+        let a0 = f64::from((x0 + x1) as f32);
+        let a1 = f64::from((x0 - x1) as f32);
+        let a2 = f64::from((x2 + x3) as f32);
+        let a3 = f64::from((x2 - x3) as f32);
+
+        // Stage 2 (width = 4): even pair uses (1.0, -0.0), odd pair uses quarter-turn twiddle.
+        let r3_rot = a3 * cosine_q;
+        let i3_rot = a3 * sine_q;
+
+        real[base] = (a0 + a2) as f32;
+        real[base + 2] = (a0 - a2) as f32;
+        imag[base] = 0.0;
+        imag[base + 2] = 0.0;
+
+        real[base + 1] = (a1 + r3_rot) as f32;
+        real[base + 3] = (a1 - r3_rot) as f32;
+        imag[base + 1] = i3_rot as f32;
+        imag[base + 3] = (0.0 - i3_rot) as f32;
+    }
+}
+
+#[inline]
+fn stage_8(real: &mut [f32; FFT_SIZE], imag: &mut [f32; FFT_SIZE], twiddles: &[(f64, f64)]) {
+    let (c0, s0) = twiddles[0];
+    let (c1, s1) = twiddles[1];
+    let (c2, s2) = twiddles[2];
+    let (c3, s3) = twiddles[3];
+    for (re_chunk, im_chunk) in real.chunks_exact_mut(8).zip(imag.chunks_exact_mut(8)) {
+        for (offset, (cosine, sine)) in [(0, (c0, s0)), (1, (c1, s1)), (2, (c2, s2)), (3, (c3, s3))]
+        {
+            let lr = f64::from(re_chunk[offset]);
+            let li = f64::from(im_chunk[offset]);
+            let rr = f64::from(re_chunk[offset + 4]);
+            let ri = f64::from(im_chunk[offset + 4]);
+            let r = rr * cosine - ri * sine;
+            let i = rr * sine + ri * cosine;
+            re_chunk[offset] = (lr + r) as f32;
+            im_chunk[offset] = (li + i) as f32;
+            re_chunk[offset + 4] = (lr - r) as f32;
+            im_chunk[offset + 4] = (li - i) as f32;
+        }
+    }
+}
+
+#[inline]
+fn butterfly_stage<'a, I>(
+    real: &mut [f32; FFT_SIZE],
+    imag: &mut [f32; FFT_SIZE],
+    width: usize,
+    make_twiddles: impl Fn() -> I,
+) where
+    I: Iterator<Item = &'a (f64, f64)>,
+{
+    let half = width / 2;
+    for (re_chunk, im_chunk) in real
+        .chunks_exact_mut(width)
+        .zip(imag.chunks_exact_mut(width))
+    {
+        let (re_l, re_r) = re_chunk.split_at_mut(half);
+        let (im_l, im_r) = im_chunk.split_at_mut(half);
+        for (((lr_p, li_p), (rr_p, ri_p)), &(cosine, sine)) in re_l
+            .iter_mut()
+            .zip(im_l.iter_mut())
+            .zip(re_r.iter_mut().zip(im_r.iter_mut()))
+            .zip(make_twiddles())
+        {
+            let lr = f64::from(*lr_p);
+            let li = f64::from(*li_p);
+            let rr = f64::from(*rr_p);
+            let ri = f64::from(*ri_p);
+            let r = rr * cosine - ri * sine;
+            let i = rr * sine + ri * cosine;
+            *lr_p = (lr + r) as f32;
+            *li_p = (li + i) as f32;
+            *rr_p = (lr - r) as f32;
+            *ri_p = (li - i) as f32;
+        }
+    }
+}
+
+#[inline]
+fn accumulate_final_stage(
+    real: &[f32; FFT_SIZE],
+    imag: &[f32; FFT_SIZE],
+    twiddles: &[(f64, f64)],
+    sum_mag: &mut [f64; NUM_BINS],
+    sum_energy: &mut [f64; NUM_BINS],
+) -> bool {
+    // Only bins 0..NUM_BINS are read by the acoustic audit; skip the redundant upper half.
+    let (re_l, re_r) = real.split_at(NUM_BINS);
+    let (im_l, im_r) = imag.split_at(NUM_BINS);
+    for (((((&lr_v, &li_v), (&rr_v, &ri_v)), &(cosine, sine)), mag_acc), energy_acc) in re_l
+        .iter()
+        .zip(im_l.iter())
+        .zip(re_r.iter().zip(im_r.iter()))
+        .zip(twiddles.iter())
+        .zip(sum_mag.iter_mut())
+        .zip(sum_energy.iter_mut())
+    {
+        let lr = f64::from(lr_v);
+        let li = f64::from(li_v);
+        let rr = f64::from(rr_v);
+        let ri = f64::from(ri_v);
+        let r = rr * cosine - ri * sine;
+        let i = rr * sine + ri * cosine;
+        let re = f64::from((lr + r) as f32);
+        let im = f64::from((li + i) as f32);
+        let mag = (re * re + im * im).sqrt();
+        if !mag.is_finite() {
+            return false;
+        }
+        *mag_acc += mag;
+        *energy_acc += mag * mag;
+    }
+    true
+}
+
 /// Analyzes mono PCM samples using the prepared 4096-point FFT and returns
 /// `[cutoffHz, rollOffHz, nyquistHz, highBandEnergyRatio, verdictId]`, or `None`
 /// when inputs are unsupported/non-finite and require TypeScript fallback.
 pub(super) fn analyze(samples: &[f32], sample_rate: f64, fft: &mut super::Fft) -> Option<[f64; 5]> {
-    if fft.real.len() != FFT_SIZE || fft.imaginary.len() != FFT_SIZE || fft.hann.len() != FFT_SIZE {
+    if fft.real.len() != FFT_SIZE
+        || fft.imaginary.len() != FFT_SIZE
+        || fft.hann.len() != FFT_SIZE
+        || fft.reverse.len() != FFT_SIZE
+        || fft.twiddles.len() != NUM_BINS
+        || fft.small_stage_twiddles.len() != super::SMALL_STAGE_TWIDDLES_LEN
+    {
         return None;
     }
     if !sample_rate.is_finite() || sample_rate <= 0.0 {
@@ -68,35 +216,37 @@ pub(super) fn analyze(samples: &[f32], sample_rate: f64, fft: &mut super::Fft) -
         return Some([0.0, 0.0, nyquist_hz, 0.0, VERDICT_SUSPECTED_FAKE]);
     }
 
+    let quarter_turn = fft.twiddles[QUARTER_TURN_TWIDDLE_IDX];
+    let real: &mut [f32; FFT_SIZE] = (&mut fft.real[..FFT_SIZE]).try_into().ok()?;
+    let imag: &mut [f32; FFT_SIZE] = (&mut fft.imaginary[..FFT_SIZE]).try_into().ok()?;
+    let hann: &[f32; FFT_SIZE] = (&fft.hann[..FFT_SIZE]).try_into().ok()?;
+    let reverse: &[u16; FFT_SIZE] = (&fft.reverse[..FFT_SIZE]).try_into().ok()?;
+    let twiddles = &fft.twiddles[..NUM_BINS];
+    let small_twiddles = &fft.small_stage_twiddles[..super::SMALL_STAGE_TWIDDLES_LEN];
+
     let mut sum_mag = [0.0_f64; NUM_BINS];
     let mut sum_energy = [0.0_f64; NUM_BINS];
 
     for frame in 0..num_frames {
         let offset = frame * STEP;
-        let window = &samples[offset..offset + FFT_SIZE];
-        for ((dst, &sample), &weight) in fft.real[..FFT_SIZE]
-            .iter_mut()
-            .zip(window.iter())
-            .zip(fft.hann[..FFT_SIZE].iter())
-        {
-            *dst = sample * weight;
-        }
-        fft.transform();
+        let window: &[f32; FFT_SIZE] = (&samples[offset..offset + FFT_SIZE]).try_into().ok()?;
+        window_bitrev_radix4(window, hann, reverse, quarter_turn, real, imag);
+        stage_8(real, imag, &small_twiddles[..4]);
 
-        for (((&re, &im), mag_acc), energy_acc) in fft.real[..NUM_BINS]
-            .iter()
-            .zip(fft.imaginary[..NUM_BINS].iter())
-            .zip(sum_mag.iter_mut())
-            .zip(sum_energy.iter_mut())
-        {
-            let re = f64::from(re);
-            let im = f64::from(im);
-            let mag = (re * re + im * im).sqrt();
-            if !mag.is_finite() {
-                return None;
-            }
-            *mag_acc += mag;
-            *energy_acc += mag * mag;
+        let mut tw_offset = 4usize;
+        let mut width = 16usize;
+        while width <= 512 {
+            let half = width / 2;
+            let stage_tw = &small_twiddles[tw_offset..tw_offset + half];
+            tw_offset += half;
+            butterfly_stage(real, imag, width, || stage_tw.iter());
+            width *= 2;
+        }
+        butterfly_stage(real, imag, 1024, || twiddles.iter().step_by(4));
+        butterfly_stage(real, imag, 2048, || twiddles.iter().step_by(2));
+
+        if !accumulate_final_stage(real, imag, twiddles, &mut sum_mag, &mut sum_energy) {
+            return None;
         }
     }
 

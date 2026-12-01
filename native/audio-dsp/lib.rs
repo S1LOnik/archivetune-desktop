@@ -3,22 +3,24 @@ mod acoustic;
 use std::{cell::RefCell, f64::consts::PI};
 
 const MAX_ACOUSTIC_SAMPLES: usize = 4_194_304;
+const SMALL_STAGE_TWIDDLES_LEN: usize = 508; // Sum of half = 4 + 8 + 16 + 32 + 64 + 128 + 256 for width 8..=512
 
-struct Fft {
-    real: Vec<f32>,
-    imaginary: Vec<f32>,
-    hann: Vec<f32>,
-    reverse: Vec<usize>,
-    twiddles: Vec<(f64, f64)>,
+pub(crate) struct Fft {
+    pub(crate) real: Vec<f32>,
+    pub(crate) imaginary: Vec<f32>,
+    pub(crate) hann: Vec<f32>,
+    pub(crate) reverse: Vec<u16>,
+    pub(crate) twiddles: Vec<(f64, f64)>,
+    pub(crate) small_stage_twiddles: Vec<(f64, f64)>,
 }
 
 impl Fft {
     fn new(size: usize) -> Self {
         let bits = size.trailing_zeros();
         let reverse = (0..size)
-            .map(|index| index.reverse_bits() >> (usize::BITS - bits))
+            .map(|index| (index.reverse_bits() >> (usize::BITS - bits)) as u16)
             .collect();
-        let twiddles = (0..size / 2)
+        let twiddles: Vec<(f64, f64)> = (0..size / 2)
             .map(|index| {
                 let angle = -2.0 * PI * index as f64 / size as f64;
                 let (sine, cosine) = angle.sin_cos();
@@ -31,18 +33,33 @@ impl Fft {
                 (0.5 * (1.0 - angle.cos())) as f32
             })
             .collect();
+        let mut small_stage_twiddles = Vec::new();
+        if size == acoustic::FFT_SIZE {
+            small_stage_twiddles.reserve_exact(SMALL_STAGE_TWIDDLES_LEN);
+            let mut width = 8;
+            while width <= 512 {
+                let half = width / 2;
+                let stride = size / width;
+                for offset in 0..half {
+                    small_stage_twiddles.push(twiddles[offset * stride]);
+                }
+                width *= 2;
+            }
+        }
         Self {
             real: vec![0.0; size],
             imaginary: vec![0.0; size],
             hann,
             reverse,
             twiddles,
+            small_stage_twiddles,
         }
     }
 
     fn transform(&mut self) {
         self.imaginary.fill(0.0);
         for (index, &reversed) in self.reverse.iter().enumerate() {
+            let reversed = usize::from(reversed);
             if index < reversed {
                 self.real.swap(index, reversed);
             }
