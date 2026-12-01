@@ -92,16 +92,31 @@ function tempDownloadPath(targetPath) {
 /**
  * Resolve dependency target path while preventing directory traversal outside libsDir.
  */
-function resolveTargetPath(libsDir, fileName) {
+function resolveTargetPath(libsDir, libsRoot, fileName) {
   if (typeof fileName !== 'string' || fileName.length === 0) {
     throw new Error('Invalid dependency file entry');
   }
   const resolved = path.resolve(libsDir, fileName);
   const relative = path.relative(libsDir, resolved);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error(`Unsafe dependency file path: ${fileName}`);
   }
-  return resolved;
+  return path.join(libsRoot, relative);
+}
+
+/**
+ * Check every component below the configured root, including dangling links.
+ */
+function assertNoSymlinks(libsRoot, target) {
+  let current = libsRoot;
+  for (const component of path.relative(libsRoot, target).split(path.sep)) {
+    current = path.join(current, component);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Symbolic link in dependency path: ${path.relative(libsRoot, current)}`);
+    }
+  }
 }
 
 /**
@@ -198,26 +213,37 @@ async function ensureDependencies(dependenciesFile, libsDir) {
     throw new Error('dependencies.json must contain an array');
   }
 
-  fs.mkdirSync(libsDir, { recursive: true });
-
-  for (const dependency of dependencies) {
+  const libsRoot = fs.lstatSync(libsDir, { throwIfNoEntry: false })
+    ? fs.realpathSync(libsDir)
+    : path.resolve(libsDir);
+  const entries = dependencies.map((dependency) => {
     if (!dependency || typeof dependency !== 'object') {
       throw new Error('Invalid dependency entry in dependencies.json');
     }
-    const target = resolveTargetPath(libsDir, dependency.file);
+    const target = resolveTargetPath(libsDir, libsRoot, dependency.file);
+    assertNoSymlinks(libsRoot, target);
     const expectedSha = typeof dependency.sha256 === 'string' ? dependency.sha256.toLowerCase() : '';
     if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
       throw new Error(`Invalid sha256 for dependency: ${path.basename(target)}`);
     }
 
     if (!fs.existsSync(target)) {
-      if (typeof dependency.url !== 'string' || dependency.url.length === 0) {
+      assertNoSymlinks(libsRoot, tempDownloadPath(target));
+    }
+    return { target, expectedSha, url: dependency.url };
+  });
+
+  fs.mkdirSync(libsRoot, { recursive: true });
+  for (const { target, expectedSha, url } of entries) {
+    if (!fs.existsSync(target)) {
+      if (typeof url !== 'string' || url.length === 0) {
         throw new Error(`Missing download URL for dependency: ${path.basename(target)}`);
       }
       const temporary = tempDownloadPath(target);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.rmSync(temporary, { force: true });
       try {
-        await downloadToFile(dependency.url, temporary);
+        await downloadToFile(url, temporary);
         const downloadedSha = await sha256File(temporary);
         if (downloadedSha !== expectedSha) {
           throw new Error(`Dependency checksum mismatch: ${path.basename(target)}`);

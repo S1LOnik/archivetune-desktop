@@ -3,14 +3,88 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { Readable } = require('node:stream');
 const test = require('node:test');
+const { ensureDependencies } = require('./build-spotify-native.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const BUILD_SCRIPT = path.join(REPO_ROOT, 'scripts', 'build-spotify-native.cjs');
+
+function dependencyFixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'at-spotify-paths-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const libsDir = path.join(root, 'libs');
+  fs.mkdirSync(libsDir);
+  const manifest = path.join(root, 'dependencies.json');
+  const bytes = Buffer.from('synthetic dependency bytes');
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  return {
+    root, libsDir, bytes,
+    ensure(files, configuredRoot = libsDir) {
+      fs.writeFileSync(manifest, JSON.stringify(files.map((file) => ({
+        file, sha256, url: 'http://fixture.invalid/dependency.jar',
+      }))));
+      return ensureDependencies(manifest, configuredRoot);
+    },
+  };
+}
+
+test('resolves ordinary nested dependencies below the configured libraries root', async (t) => {
+  const { root, libsDir, bytes, ensure } = dependencyFixture(t);
+  const configuredRoot = path.join(root, 'configured-libs');
+  fs.symlinkSync(libsDir, configuredRoot, 'junction');
+  const request = t.mock.method(http, 'get', (_url, _options, onResponse) => {
+    const response = Readable.from([bytes]);
+    response.statusCode = 200;
+    onResponse(response);
+    return new EventEmitter();
+  });
+
+  const file = 'nested/deeper/dependency.jar';
+  await ensure([file], configuredRoot);
+  assert.deepEqual(fs.readFileSync(path.join(libsDir, file)), bytes);
+  assert.deepEqual(fs.readdirSync(path.join(libsDir, 'nested', 'deeper')), ['dependency.jar']);
+  await ensure([file], configuredRoot);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('rejects unsafe dependency paths before downloading or writing', async (t) => {
+  const cases = [
+    { name: 'outside libraries root', file: '../dependency.jar', error: /Unsafe dependency file path/ },
+    { name: 'directory link', file: 'nested/link/dependency.jar', link: 'nested/link', to: 'fixture', type: 'junction' },
+    { name: 'file link', file: 'linked.jar', link: 'linked.jar', to: 'fixture/sentinel.jar' },
+    { name: 'dangling file link', file: 'dangling.jar', link: 'dangling.jar', to: 'fixture/missing.jar' },
+    { name: 'temporary file link', file: 'dependency.jar', link: 'dependency.download', to: 'fixture/sentinel.jar' },
+  ];
+  for (const { name, file, error = /Symbolic link in dependency path/, link, to, type = 'file' } of cases) {
+    await t.test(name, async (t) => {
+      const { root, libsDir, bytes, ensure } = dependencyFixture(t);
+      const fixtureDir = path.join(root, 'fixture');
+      fs.mkdirSync(fixtureDir);
+      const sentinel = path.join(fixtureDir, 'sentinel.jar');
+      fs.writeFileSync(sentinel, bytes);
+      if (link) {
+        fs.mkdirSync(path.dirname(path.join(libsDir, link)), { recursive: true });
+        fs.symlinkSync(path.join(root, to), path.join(libsDir, link), type);
+      }
+      const request = t.mock.method(http, 'get', () => {
+        throw new Error('Unexpected dependency download');
+      });
+
+      await assert.rejects(ensure(['unwritten/first.jar', file]), error);
+      assert.equal(request.mock.callCount(), 0);
+      assert.deepEqual(fs.readdirSync(fixtureDir), ['sentinel.jar']);
+      assert.deepEqual(fs.readFileSync(sentinel), bytes);
+      assert.equal(fs.existsSync(path.join(libsDir, 'unwritten')), false);
+      if (link) assert.equal(fs.readlinkSync(path.join(libsDir, link)), path.join(root, to));
+    });
+  }
+});
 
 /**
  * Resolve an executable from the current PATH without relying on a shell.
