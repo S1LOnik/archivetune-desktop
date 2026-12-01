@@ -9,10 +9,14 @@ export class PlaybackCache {
   private revision = 0;
   constructor(private library: OfflineLibrary, private limit: () => number) {}
   private trim(): void {
-    const entries = this.library.list().sort((a,b) => (a.lastAccessed || a.savedAt) - (b.lastAccessed || b.savedAt));
+    const entries = this.library.list();
     let total = entries.reduce((n,e) => n + e.bytes, 0);
-    for (const entry of entries) {
-      if (total <= this.limit()) break;
+    if (entries.length === 0 || total <= this.limit()) return;
+
+    entries.sort((a,b) => (a.lastAccessed || a.savedAt) - (b.lastAccessed || b.savedAt));
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0 && total <= this.limit()) break;
+      const entry = entries[i];
       this.library.remove(entry.track.id); total -= entry.bytes;
     }
   }
