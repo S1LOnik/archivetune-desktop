@@ -97,6 +97,7 @@ interface PlayerState {
   enabledSources: Record<AudioSourceId, boolean>;
   universalFallback: boolean;
   autoUpgradeLossless: boolean;
+  autoSwitchThreshold: number;
   canvasEnabled: boolean;
   sleepTimerRemainingSec: number | null;
   sleepAfterTrack: boolean;
@@ -224,6 +225,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   enabledSources: { ...DEFAULT_ENABLED_SOURCES },
   universalFallback: true,
   autoUpgradeLossless: true,
+  autoSwitchThreshold: 88,
   canvasEnabled: true,
   sleepTimerRemainingSec: null,
   sleepAfterTrack: false,
@@ -1236,6 +1238,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       },
       universalFallback: s.universalFallback ?? true,
       autoUpgradeLossless: s.autoUpgradeLossless ?? true,
+      autoSwitchThreshold: s.autoSwitchThreshold ?? 88,
       canvasEnabled: s.canvasEnabled ?? true,
       lyricsOffset: s.lyricsOffset ?? 0,
       lyricsFontSize: s.lyricsFontSize ?? 'medium',

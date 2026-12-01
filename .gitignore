@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+/target/
 .vite/
 *.log
 .DS_Store

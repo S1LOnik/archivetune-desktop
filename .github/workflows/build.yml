@@ -29,7 +29,9 @@ jobs:
           java-version: 17
 
       - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustup component add clippy
 
       - name: Install Dependencies
         run: npm ci
@@ -39,8 +41,12 @@ jobs:
 
       - name: Verify build
         run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
           npm run typecheck
           npm run test:audio-dsp
+          npm run test:native-spotify
           npm run test:source-routing
           npm run test:races
           node scripts/test-native-queue.cjs

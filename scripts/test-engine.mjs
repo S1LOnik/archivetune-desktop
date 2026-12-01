@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import WebSocket from 'ws';
 
 async function createSilentWav(dir) {
   const sampleRate = 8000;
@@ -116,7 +117,7 @@ class CdpClient {
   }
 
   close() {
-    if (this.ws) this.ws.close();
+    this.ws?.terminate();
   }
 }
 
@@ -319,7 +320,7 @@ async function runSuite() {
     console.log(`    ↳ Verified position: ${res.position.toFixed(1)}s, backward seek time: ${res.seekBackMs}ms`);
   }, true);
 
-  await test('Rapid local skips keep progress attached to the newest track', async () => {
+  await test('Concurrent local playback keeps progress attached to the newest track', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'archivetune-engine-'));
     try {
       const fixture = await createSilentWav(dir);
@@ -330,9 +331,6 @@ async function runSuite() {
           const play = (id) => player.play(fixture, {
             id, title: id, artist: 'Test fixture', duration: 10, source: 'local',
           });
-          const initial = await play('rapid_initial');
-          if (!initial.ok) return { error: initial.error };
-
           const results = await Promise.all([
             play('rapid_first'), play('rapid_second'), play('rapid_last'),
           ]);
@@ -358,6 +356,39 @@ async function runSuite() {
         })()
       `);
       if (!res.ok) throw new Error(res.error || 'The last local track did not start');
+    } finally {
+      try {
+        await client.eval('window.electronAPI.player.stop()');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await test('Prebuffer starts the standby deck and promotes it on playback', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'archivetune-prebuffer-'));
+    try {
+      const fixture = await createSilentWav(dir);
+      const res = await client.eval(`
+        (async () => {
+          const { player } = window.electronAPI;
+          const url = ${JSON.stringify(fixture)};
+          const meta = { id: 'local-prebuffer', duration: 10, source: 'local' };
+          const before = await player.getStatus();
+          const prebuffer = await player.prebufferNext({ url, meta });
+          const prepared = await player.getStatus();
+          if (!prebuffer.ok || !prepared.standbyPrepared || prepared.standbyTrackId !== meta.id) {
+            return { error: 'Standby deck did not prepare the local fixture' };
+          }
+          const played = await player.play(url, meta);
+          const after = await player.getStatus();
+          if (!played.ok || !after.isPlaying || after.activeDeck === before.activeDeck || after.currentTrackId !== meta.id) {
+            return { error: played.error || 'Prepared standby deck did not become active' };
+          }
+          return { ok: true };
+        })()
+      `);
+      if (!res.ok) throw new Error(res.error);
     } finally {
       try {
         await client.eval('window.electronAPI.player.stop()');

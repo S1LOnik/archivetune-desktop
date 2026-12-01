@@ -43,7 +43,7 @@ Install the playback and conversion tools with `brew install mpv yt-dlp ffmpeg`.
 
 ## Build from source
 
-Use Node.js 24, Python 3, and JDK 17 or newer. Run `npm ci` before building.
+Use Node.js 24 and JDK 17 or newer. Run `npm ci` before building.
 
 ```bash
 # Development mode (Vite HMR + Electron)
@@ -59,6 +59,11 @@ npx electron dist/main/index.js
 npm run dist:linux
 ```
 
-The audio-analysis build uses Rust/WASM when the Rust toolchain (1.85+) has the
+The audio-analysis build uses Rust/WASM when the Rust toolchain (1.88+) has the
 `wasm32-unknown-unknown` target installed (`rustup target add wasm32-unknown-unknown`).
 Otherwise AutoMix and acoustic quality analysis use the TypeScript worker.
+
+Run `cargo test` and `cargo clippy --all-targets -- -D warnings` from the repository root
+to check the Rust DSP. Run `npm run test:audio-dsp` after building to exercise the WASM bridge.
+
+Set `ARCHIVETUNE_TIDAL_CANVAS_TOKEN` in the application environment to enable TIDAL motion artwork lookup.

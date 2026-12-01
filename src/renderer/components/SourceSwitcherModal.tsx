@@ -28,6 +28,7 @@ export default function SourceSwitcherModal() {
     resolvedSourceId,
     currentTrack,
     autoUpgradeLossless,
+    autoSwitchThreshold,
     setAutoUpgradeLossless,
     setDspOption,
   } = usePlayerStore();
@@ -35,15 +36,6 @@ export default function SourceSwitcherModal() {
 
   const [candidates, setCandidates] = useState<MultiTrackCandidate[]>([]);
   const [loading, setLoading] = useState(false);
-  const [threshold, setThreshold] = useState<number>(88);
-
-  useEffect(() => {
-    window.electronAPI?.db?.getInitialState?.().then((db) => {
-      if (typeof db?.settings?.autoSwitchThreshold === 'number') {
-        setThreshold(db.settings.autoSwitchThreshold);
-      }
-    });
-  }, []);
 
   const loadCandidates = async () => {
     if (!sourceSwitcherTrack || !window.electronAPI?.providers?.findAlternatives) return;
@@ -148,15 +140,11 @@ export default function SourceSwitcherModal() {
                   min={70}
                   max={98}
                   step={1}
-                  value={threshold}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setThreshold(val);
-                    setDspOption({ autoSwitchThreshold: val });
-                  }}
+                  value={autoSwitchThreshold}
+                  onChange={(e) => setDspOption({ autoSwitchThreshold: Number(e.target.value) })}
                   className="w-24 accent-primary cursor-pointer"
                 />
-                <span className="font-bold text-primary tabular-nums">{threshold}%</span>
+                <span className="font-bold text-primary tabular-nums">{autoSwitchThreshold}%</span>
               </div>
             </div>
 

@@ -19,7 +19,6 @@ export interface CanvasArtwork {
 }
 
 const canvasCache = new Map<string, { value: CanvasArtwork | null; expiresAt: number }>();
-const TIDAL_EMBED_TOKEN = 'vNVdglQOjFJJGG2U';
 const COVER_UUID_RE = /^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
 
 /**
@@ -103,6 +102,9 @@ function fetchSpotifyCanvazProtobuf(trackUri: string, bearerToken: string): Prom
  * Port of TidalCanvasProvider.kt
  */
 async function fetchTidalCanvas(title: string, artist: string): Promise<CanvasArtwork | null> {
+  const token = process.env.ARCHIVETUNE_TIDAL_CANVAS_TOKEN;
+  if (!token) return null;
+
   try {
     const query = `${artist} ${title}`.trim();
     const params = new URLSearchParams({
@@ -113,7 +115,7 @@ async function fetchTidalCanvas(title: string, artist: string): Promise<CanvasAr
     });
     const data = await httpRequestJson<any>(
       `https://api.tidal.com/v1/search?${params.toString()}`,
-      { headers: { 'X-Tidal-Token': TIDAL_EMBED_TOKEN }, timeoutMs: 7000 }
+      { headers: { 'X-Tidal-Token': token }, timeoutMs: 7000 }
     );
     const items: any[] = data?.tracks?.items ?? [];
     const wantedTitle = TrackMatching.normalizeTitle(title);

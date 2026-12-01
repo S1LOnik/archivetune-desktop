@@ -185,7 +185,11 @@ pub extern "C" fn audit_acoustic(sample_rate: f64) -> *const f64 {
 
     ACOUSTIC_AUDIT.with(|slot| {
         let mut state = slot.borrow_mut();
-        let AcousticAudit { samples, fft, result } = &mut *state;
+        let AcousticAudit {
+            samples,
+            fft,
+            result,
+        } = &mut *state;
         if samples.is_empty() {
             return std::ptr::null();
         }
@@ -197,4 +201,64 @@ pub extern "C" fn audit_acoustic(sample_rate: f64) -> *const f64 {
         *result = report;
         result.as_ptr()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fft_impulse_has_a_flat_spectrum_at_each_supported_size() {
+        assert!(prepare(2048).is_null());
+        for size in [512, 1024, 4096] {
+            FFT.with(|slot| {
+                assert_eq!(prepare(size), slot.borrow().as_ref().unwrap().real.as_ptr());
+                let mut state = slot.borrow_mut();
+                let fft = state.as_mut().unwrap();
+                fft.real.fill(0.0);
+                fft.real[0] = 1.0;
+            });
+            transform();
+            FFT.with(|slot| {
+                let state = slot.borrow();
+                let fft = state.as_ref().unwrap();
+                assert!(fft.real.iter().all(|&bin| bin == 1.0));
+                assert!(fft.imaginary.iter().all(|&bin| bin == 0.0));
+            });
+        }
+    }
+
+    #[test]
+    fn acoustic_audit_respects_frame_boundary_and_recovers_after_invalid_pcm() {
+        let length = acoustic::FFT_SIZE + acoustic::FFT_SIZE / 2;
+        let rate = 48_000.0;
+        assert!(!prepare_acoustic_samples(length - 1).is_null());
+        assert!(!audit_acoustic(rate).is_null());
+        ACOUSTIC_AUDIT.with(|slot| {
+            assert_eq!(slot.borrow().result, [0.0, 0.0, rate / 2.0, 0.0, 0.0]);
+        });
+
+        assert!(!prepare_acoustic_samples(length).is_null());
+        ACOUSTIC_AUDIT.with(|slot| {
+            for (index, sample) in slot.borrow_mut().samples.iter_mut().enumerate() {
+                *sample = (2.0 * PI * 1000.0 * index as f64 / rate).sin() as f32;
+            }
+        });
+        assert!(!audit_acoustic(rate).is_null());
+        ACOUSTIC_AUDIT.with(|slot| {
+            let mut state = slot.borrow_mut();
+            assert!((950.0..=1050.0).contains(&state.result[1]));
+            state.samples[0] = f32::NAN;
+        });
+
+        assert!(audit_acoustic(rate).is_null());
+        assert!(audit_acoustic(0.0).is_null());
+        assert!(!prepare_acoustic_samples(length).is_null());
+        assert!(!audit_acoustic(rate).is_null());
+        ACOUSTIC_AUDIT.with(|slot| {
+            assert_eq!(slot.borrow().result, [0.0, 0.0, rate / 2.0, 0.0, 0.0]);
+        });
+        assert!(prepare_acoustic_samples(MAX_ACOUSTIC_SAMPLES + 1).is_null());
+        assert!(audit_acoustic(rate).is_null());
+    }
 }

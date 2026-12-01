@@ -81,7 +81,9 @@ fn stage_8(real: &mut [f32; FFT_SIZE], imag: &mut [f32; FFT_SIZE], twiddles: &[(
     let (c1, s1) = twiddles[1];
     let (c2, s2) = twiddles[2];
     let (c3, s3) = twiddles[3];
-    for (re_chunk, im_chunk) in real.chunks_exact_mut(8).zip(imag.chunks_exact_mut(8)) {
+    let (real_chunks, _) = real.as_chunks_mut::<8>();
+    let (imag_chunks, _) = imag.as_chunks_mut::<8>();
+    for (re_chunk, im_chunk) in real_chunks.iter_mut().zip(imag_chunks) {
         for (offset, (cosine, sine)) in [(0, (c0, s0)), (1, (c1, s1)), (2, (c2, s2)), (3, (c3, s3))]
         {
             let lr = f64::from(re_chunk[offset]);

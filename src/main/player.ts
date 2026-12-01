@@ -69,6 +69,7 @@ interface NextQueueTrackData {
 interface DeckInstance {
   id: 'A' | 'B';
   proc: ChildProcess | null;
+  starting?: Promise<boolean>;
   ipcPath: string;
   bassCut: boolean;
   lowpassHz?: number;
@@ -305,6 +306,7 @@ class DualDeckMpvPlayer {
       });
 
       sock.on('data', (chunk) => {
+        if (deck.persistentSocket !== sock) return;
         deck.socketBuffer += chunk.toString();
         const lines = deck.socketBuffer.split('\n');
         deck.socketBuffer = lines.pop() || '';
@@ -333,35 +335,27 @@ class DualDeckMpvPlayer {
         }
       });
 
-      sock.on('error', () => {
-        deck.persistentSocket = null;
-        for (const req of deck.pendingRequests.values()) {
-          clearTimeout(req.timer);
-          req.resolve(null);
+      const onDisconnect = () => {
+        if (deck.persistentSocket === sock) {
+          deck.persistentSocket = null;
+          for (const req of deck.pendingRequests.values()) {
+            clearTimeout(req.timer);
+            req.resolve(null);
+          }
+          deck.pendingRequests.clear();
         }
-        deck.pendingRequests.clear();
         if (!isSettled) {
           isSettled = true;
           resolve(false);
         }
-      });
-
-      sock.on('close', () => {
-        deck.persistentSocket = null;
-        for (const req of deck.pendingRequests.values()) {
-          clearTimeout(req.timer);
-          req.resolve(null);
-        }
-        deck.pendingRequests.clear();
-        if (!isSettled) {
-          isSettled = true;
-          resolve(false);
-        }
-      });
+      };
+      sock.on('error', onDisconnect);
+      sock.on('close', onDisconnect);
     });
   }
 
-  private sendDeckCommand(deck: DeckInstance, cmd: unknown[]): Promise<any> {
+  private async sendDeckCommand(deck: DeckInstance, cmd: unknown[]): Promise<any> {
+    if (deck.starting && !await deck.starting) return null;
     return new Promise((resolve) => {
       if (!deck.proc || deck.proc.killed) return resolve(null);
 
@@ -467,8 +461,17 @@ class DualDeckMpvPlayer {
     await this.sendDeckCommand(deck, ['set_property', 'af', afStr]);
   }
 
-  private async ensureDeckSpawned(deck: DeckInstance): Promise<void> {
-    if (deck.proc && !deck.proc.killed) return;
+  private ensureDeckSpawned(deck: DeckInstance): Promise<boolean> {
+    if (deck.starting) return deck.starting;
+    if (deck.proc && !deck.proc.killed) return Promise.resolve(true);
+
+    deck.starting = this.startDeck(deck).finally(() => {
+      deck.starting = undefined;
+    });
+    return deck.starting;
+  }
+
+  private async startDeck(deck: DeckInstance): Promise<boolean> {
     if (process.platform !== 'win32' && fs.existsSync(deck.ipcPath)) {
       try { fs.unlinkSync(deck.ipcPath); } catch { /* ignore */ }
     }
@@ -505,7 +508,6 @@ class DualDeckMpvPlayer {
       if (deck.proc !== proc) return;
       deck.proc = null;
       deck.persistentSocket?.destroy();
-      deck.persistentSocket = null;
     };
     proc.once('exit', clearProcess);
     proc.once('error', (err) => {
@@ -518,10 +520,15 @@ class DualDeckMpvPlayer {
     while (deck.proc === proc && Date.now() - startTime < 2000) {
       if (process.platform === 'win32' || fs.existsSync(deck.ipcPath)) {
         const ok = await this.connectPersistentSocket(deck);
-        if (ok) break;
+        if (ok && deck.proc === proc && !proc.killed) return true;
       }
       await new Promise((r) => setTimeout(r, 10));
     }
+    if (deck.proc === proc) {
+      proc.kill();
+      clearProcess();
+    }
+    return false;
   }
 
   private async loadSponsorBlockSegments(videoId: string): Promise<void> {
@@ -587,7 +594,7 @@ class DualDeckMpvPlayer {
       }
       this.nextPrepared = null;
 
-      await this.ensureDeckSpawned(active);
+      if (!await this.ensureDeckSpawned(active)) throw new Error('Could not start mpv');
       if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
       active.currentUrl = url;
       active.currentTrackId = meta.id;
@@ -671,7 +678,7 @@ class DualDeckMpvPlayer {
     standby.prepared = false;
     if (!nextData || !getDb().settings.prebufferNextTrack) return { ok: true };
 
-    await this.ensureDeckSpawned(standby);
+    if (!await this.ensureDeckSpawned(standby)) return { ok: false };
     if (revision !== this.prebufferRevision || standby !== this.getStandbyDeck()) return { ok: false };
     standby.currentUrl = nextData.url;
     standby.currentTrackId = nextData.meta.id;
@@ -871,7 +878,7 @@ class DualDeckMpvPlayer {
 
     this.emitToast(`Automix: ${plan.reason}`, 'automix');
 
-    await this.ensureDeckSpawned(inDeck);
+    if (!await this.ensureDeckSpawned(inDeck)) { this.cancelAutomix(); return; }
     if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
     if (inDeck.currentUrl !== inData.url) {
       await this.sendDeckCommand(inDeck, ['loadfile', inData.url, 'replace']);
@@ -1159,11 +1166,6 @@ class DualDeckMpvPlayer {
     };
   }
 
-  public prewarm(): void {
-    void this.ensureDeckSpawned(this.decks.A);
-    void this.ensureDeckSpawned(this.decks.B);
-  }
-
   public shutdown(): void {
     this.cancelAutomix();
     if (this.pollTimer) clearInterval(this.pollTimer);
@@ -1172,10 +1174,10 @@ class DualDeckMpvPlayer {
       const d = this.decks[id];
       if (d.persistentSocket) {
         try { d.persistentSocket.destroy(); } catch { /* ignore */ }
-        d.persistentSocket = null;
       }
       if (d.proc) {
         try { d.proc.kill('SIGTERM'); } catch { /* ignore */ }
+        d.proc = null;
       }
       if (process.platform !== 'win32' && fs.existsSync(d.ipcPath)) {
         try { fs.unlinkSync(d.ipcPath); } catch { /* ignore */ }
@@ -1191,7 +1193,6 @@ export function setupPlayerIPC(win?: BrowserWindow): void {
   setupPlaybackCacheIPC();
   setupNativeSpotifyIPC(getSpotifyAudioCredentials);
   if (win) playerInstance.setWindow(win);
-  playerInstance.prewarm();
   ipcMain.handle('player:play', (_e, url: string, meta: TrackPlayMeta) => playerInstance.play(url, meta));
   ipcMain.handle('player:prebufferNext', (_e, nextData: NextQueueTrackData | null) => playerInstance.prebufferNext(nextData));
   ipcMain.handle('player:pause', () => playerInstance.pause());

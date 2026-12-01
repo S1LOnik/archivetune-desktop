@@ -1,0 +1,10 @@
+[package]
+name = "archivetune-audio-dsp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+path = "native/audio-dsp/lib.rs"
+crate-type = ["cdylib"]

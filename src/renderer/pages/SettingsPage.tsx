@@ -141,6 +141,7 @@ export default function SettingsPage() {
     enabledSources,
     universalFallback,
     autoUpgradeLossless,
+    autoSwitchThreshold,
     eqEnabled,
     eqPreset,
     eqBands,
@@ -186,6 +187,7 @@ export default function SettingsPage() {
     enabledSources: state.enabledSources,
     universalFallback: state.universalFallback,
     autoUpgradeLossless: state.autoUpgradeLossless,
+    autoSwitchThreshold: state.autoSwitchThreshold,
     eqEnabled: state.eqEnabled,
     eqPreset: state.eqPreset,
     eqBands: state.eqBands,
@@ -220,7 +222,6 @@ export default function SettingsPage() {
     'all' | 'ui' | 'sources' | 'audio' | 'lyrics' | 'system'
   >('all');
   const [extSettings, setExtSettings] = useState({
-    autoSwitchThreshold: 88,
     preferLosslessOverExact: true,
     autoSyncSpotify: true,
     autoSyncYtm: true,
@@ -235,7 +236,6 @@ export default function SettingsPage() {
       if (db?.settings) {
         setExtSettings((prev) => ({
           ...prev,
-          autoSwitchThreshold: db.settings.autoSwitchThreshold ?? 88,
           preferLosslessOverExact: db.settings.preferLosslessOverExact ?? true,
           autoSyncSpotify: db.settings.autoSyncSpotify ?? true,
           autoSyncYtm: db.settings.autoSyncYtm ?? true,
@@ -941,19 +941,19 @@ export default function SettingsPage() {
         <div className="p-3.5 rounded-xl bg-surface-container-high space-y-2">
           <div className="flex justify-between text-xs font-bold">
             <span>Порог схожести трека для авто-переключения (Smart Match Threshold)</span>
-            <span className="text-primary">{extSettings.autoSwitchThreshold}% совпадение</span>
+            <span className="text-primary">{autoSwitchThreshold}% совпадение</span>
           </div>
           <input
             type="range"
             min={70}
             max={98}
             step={1}
-            value={extSettings.autoSwitchThreshold}
-            onChange={(e) => updateExtSetting({ autoSwitchThreshold: Number(e.target.value) })}
+            value={autoSwitchThreshold}
+            onChange={(e) => setDspOption({ autoSwitchThreshold: Number(e.target.value) })}
             className="w-full accent-primary cursor-pointer"
           />
           <p className="text-[11px] text-on-surface-variant">
-            Если найденный на Tidal / Qobuz / Deezer трек совпадает по названию, артисту и длительности минимум на {extSettings.autoSwitchThreshold}%, плеер сам переключится на него.
+            Если найденный на Tidal / Qobuz / Deezer трек совпадает по названию, артисту и длительности минимум на {autoSwitchThreshold}%, плеер сам переключится на него.
           </p>
         </div>
 
