@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play,
   Pause,
@@ -13,32 +13,26 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { playerActions } from '../lib/player-controller';
 import TrackArtwork from './TrackArtwork';
-
-function formatTime(seconds: number): string {
-  if (!seconds || isNaN(seconds)) return '0:00';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
+import { PlaybackTimes, SeekBar } from './PlaybackProgress';
 
 export default function MiniPlayer() {
   const {
     currentTrack,
     isPlaying,
-    position,
-    duration,
     volume,
     sleepTimer,
     speed,
     normalization,
     loading,
     playbackError,
-  } = usePlayerStore();
+  } = usePlayerStore(useShallow(({ currentTrack, isPlaying, volume, sleepTimer, speed, normalization, loading, playbackError }) =>
+    ({ currentTrack, isPlaying, volume, sleepTimer, speed, normalization, loading, playbackError })));
 
-  const { pause, resume, seek, skipNext, skipPrev, downloadCurrentTrack } = playerActions;
-  const { setShowNowPlaying } = useUIStore();
+  const { pause, resume, skipNext, skipPrev, downloadCurrentTrack } = playerActions;
+  const setShowNowPlaying = useUIStore((state) => state.setShowNowPlaying);
   const [downloading, setDownloading] = useState(false);
   const [downloadDone, setDownloadDone] = useState(false);
   useEffect(() => {
@@ -46,13 +40,6 @@ export default function MiniPlayer() {
     const timer = setTimeout(() => setDownloadDone(false), 3000);
     return () => clearTimeout(timer);
   }, [downloadDone]);
-
-  const handleSeek = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      seek(parseFloat(e.target.value));
-    },
-    [seek]
-  );
 
   const handleQuickDownload = async () => {
     if (downloading || !currentTrack) return;
@@ -64,28 +51,9 @@ export default function MiniPlayer() {
 
   if (!currentTrack) return null;
 
-  const progress = duration > 0 ? (position / duration) * 100 : 0;
-
   return (
     <div className="shrink-0 bg-surface-container border-t border-outline-variant select-none">
-      {/* Progress bar (thin, at top) */}
-      <div className="relative h-1 bg-surface-container-high group cursor-pointer">
-        <div
-          className="h-full bg-primary transition-all duration-300"
-          style={{ width: `${progress}%` }}
-        />
-        <input
-          type="range"
-          min={0}
-          max={duration || 1}
-          step={0.5}
-          value={Math.min(position, duration || 1)}
-          disabled={loading || duration <= 0}
-          aria-label="Seek"
-          onChange={handleSeek}
-          className="absolute inset-0 opacity-0 w-full cursor-pointer"
-        />
-      </div>
+      <SeekBar compact />
 
       <div className="flex items-center gap-4 px-4 h-16">
         {/* Thumbnail + info */}
@@ -99,7 +67,7 @@ export default function MiniPlayer() {
           </div>
           <div className="min-w-0">
             <p className="text-sm font-semibold text-on-surface truncate">{currentTrack.title}</p>
-            <p className="text-xs text-on-surface-variant truncate" title={playbackError ?? undefined}>
+            <p className="text-xs text-on-surface-variant truncate" role="status" title={playbackError ?? undefined}>
               {playbackError ?? (loading ? 'Loading audio…' : currentTrack.artist)}
             </p>
           </div>
@@ -173,6 +141,7 @@ export default function MiniPlayer() {
             onClick={isPlaying ? pause : resume}
             disabled={loading}
             aria-label={isPlaying ? 'Pause' : 'Play'}
+            title={playbackError ? 'Retry playback' : undefined}
             className="w-10 h-10 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 disabled:opacity-50 shadow-md transition-opacity"
           >
             {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
@@ -187,10 +156,7 @@ export default function MiniPlayer() {
           </button>
         </div>
 
-        {/* Time */}
-        <div className="text-xs text-on-surface-variant shrink-0 w-20 text-right tabular-nums">
-          {formatTime(position)} / {formatTime(duration)}
-        </div>
+        <PlaybackTimes compact />
 
         {/* Volume */}
         <div className="flex items-center gap-2 shrink-0">

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Play,
@@ -16,7 +16,6 @@ import {
   Trash2,
   RotateCcw,
   Check,
-  Music2,
   Sparkles,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -24,18 +23,8 @@ import { usePlayerStore, useUIStore } from '../store';
 import { playerActions } from '../lib/player-controller';
 import { useShallow } from 'zustand/react/shallow';
 import TrackArtwork from './TrackArtwork';
-
-interface LyricLine {
-  time: number;
-  text: string;
-}
-
-function formatTime(seconds: number): string {
-  if (!seconds || isNaN(seconds)) return '0:00';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
+import { PlaybackTimes, SeekBar } from './PlaybackProgress';
+import SyncedLyrics from './SyncedLyrics';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SLEEP_TIMER_OPTIONS: Array<{ label: string; value: number | 'track' | null }> = [
@@ -51,8 +40,6 @@ export default function NowPlayingOverlay() {
   const {
     currentTrack,
     isPlaying,
-    position,
-    duration,
     loading,
     playbackError,
     repeat,
@@ -62,19 +49,26 @@ export default function NowPlayingOverlay() {
     sleepTimer,
     lyricsOffset,
     lyricsFontSize,
-    queue,
+    queueLength,
     setRepeat,
     toggleShuffle,
     setSleepTimer,
     setLyricsOffset,
     setLyricsFontSize,
-  } = usePlayerStore();
+  } = usePlayerStore(useShallow(({
+    currentTrack, isPlaying, loading, playbackError, repeat, shuffle, speed, normalization,
+    sleepTimer, lyricsOffset, lyricsFontSize, queue, setRepeat, toggleShuffle, setSleepTimer,
+    setLyricsOffset, setLyricsFontSize,
+  }) => ({
+    currentTrack, isPlaying, loading, playbackError, repeat, shuffle, speed, normalization,
+    sleepTimer, lyricsOffset, lyricsFontSize, queueLength: queue.length, setRepeat, toggleShuffle,
+    setSleepTimer, setLyricsOffset, setLyricsFontSize,
+  })));
 
-  const { setShowNowPlaying } = useUIStore();
+  const setShowNowPlaying = useUIStore((state) => state.setShowNowPlaying);
   const {
     pause,
     resume,
-    seek,
     skipNext,
     skipPrev,
     changeSpeed,
@@ -82,47 +76,11 @@ export default function NowPlayingOverlay() {
     downloadCurrentTrack,
   } = playerActions;
 
-  const [lyrics, setLyrics] = useState<LyricLine[]>([]);
-  const [lyricsSource, setLyricsSource] = useState('');
   const [showQueue, setShowQueue] = useState(false);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [downloadState, setDownloadState] = useState<'idle' | 'downloading' | 'done' | 'error'>('idle');
   const [downloadMsg, setDownloadMsg] = useState('');
-
-  const lyricsRef = useRef<HTMLDivElement>(null);
-  const activeLyricRef = useRef<HTMLDivElement>(null);
-
-  // Calculate active lyric with lyrics sync offset
-  const effectivePosition = position + (lyricsOffset / 1000);
-  const activeIndex = lyrics.reduce((acc, line, i) => {
-    if (line.time <= effectivePosition) return i;
-    return acc;
-  }, -1);
-
-  // Fetch lyrics when track changes
-  useEffect(() => {
-    if (!currentTrack) return;
-    let active = true;
-    setLyrics([]);
-    setLyricsSource('');
-    window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration)
-      .then((res) => {
-        if (!active) return;
-        setLyrics(res.synced || []);
-        setLyricsSource(res.source || '');
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [currentTrack]);
-
-  // Auto-scroll lyrics smoothly to center
-  useEffect(() => {
-    if (activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [activeIndex]);
 
   const nextRepeat = () => {
     const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
@@ -156,18 +114,6 @@ export default function NowPlayingOverlay() {
   }, [downloadState]);
 
   if (!currentTrack) return null;
-
-  const fontSizes = {
-    small: 'text-sm leading-relaxed',
-    medium: 'text-base leading-relaxed',
-    large: 'text-xl leading-relaxed',
-  };
-
-  const activeFontSizes = {
-    small: 'text-base font-semibold',
-    medium: 'text-xl font-bold',
-    large: 'text-2xl font-black',
-  };
 
   return (
     <motion.div
@@ -328,6 +274,7 @@ export default function NowPlayingOverlay() {
 
           {/* Close button */}
           <button
+            aria-label="Close now playing"
             onClick={() => setShowNowPlaying(false)}
             className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
           >
@@ -353,23 +300,9 @@ export default function NowPlayingOverlay() {
           )}
         </div>
 
-        {/* Seek slider & Times */}
         <div className="mb-2">
-          <input
-            type="range"
-            min={0}
-            max={duration || 1}
-            step={0.5}
-            value={Math.min(position, duration || 1)}
-            disabled={loading || duration <= 0}
-            aria-label="Seek"
-            onChange={(e) => seek(parseFloat(e.target.value))}
-            className="w-full accent-primary cursor-pointer"
-          />
-          <div className="flex justify-between text-xs text-on-surface-variant mt-1 tabular-nums">
-            <span>{formatTime(position)}</span>
-            <span>{formatTime(duration)}</span>
-          </div>
+          <SeekBar />
+          <PlaybackTimes />
         </div>
 
         {/* Controls */}
@@ -440,7 +373,7 @@ export default function NowPlayingOverlay() {
                   : 'text-on-surface-variant hover:bg-surface-container-high'
               }`}
             >
-              <List size={14} /> Queue ({queue.length})
+              <List size={14} /> Queue ({queueLength})
             </button>
           </div>
 
@@ -496,42 +429,7 @@ export default function NowPlayingOverlay() {
           )}
         </div>
 
-        {/* Content area: Lyrics */}
-        {!showQueue && (
-          <div ref={lyricsRef} className="flex-1 overflow-y-auto lyrics-container pr-2">
-            {lyrics.length > 0 ? (
-              <div className="space-y-4 py-8">
-                {lyrics.map((line, i) => (
-                  <div
-                    key={i}
-                    ref={i === activeIndex ? activeLyricRef : null}
-                    onClick={() => seek(line.time)}
-                    className={`cursor-pointer transition-all duration-300 rounded-xl px-3 py-1.5 ${
-                      i === activeIndex
-                        ? `${activeFontSizes[lyricsFontSize]} text-primary scale-[1.03] shadow-sm bg-primary/10 font-bold`
-                        : i < activeIndex
-                        ? `${fontSizes[lyricsFontSize]} text-on-surface-variant/40`
-                        : `${fontSizes[lyricsFontSize]} text-on-surface-variant hover:text-on-surface`
-                    }`}
-                  >
-                    {line.text}
-                  </div>
-                ))}
-                {lyricsSource && (
-                  <div className="text-[11px] text-on-surface-variant/60 pt-6 text-center italic">
-                    Lyrics provided via {lyricsSource}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex-1 h-full flex flex-col items-center justify-center text-on-surface-variant gap-2">
-                <Music2 size={36} className="text-primary/40" />
-                <p className="text-sm">No synced lyrics found for this track</p>
-                <p className="text-xs text-on-surface-variant/60">Searching LRCLib & YouTube Music</p>
-              </div>
-            )}
-          </div>
-        )}
+        {!showQueue && <SyncedLyrics track={currentTrack} fontSize={lyricsFontSize} offset={lyricsOffset / 1000} />}
 
         {/* Content area: Queue */}
         {showQueue && (
@@ -594,7 +492,7 @@ function QueueList() {
               className="flex items-center gap-3 flex-1 min-w-0 text-left"
             >
               <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-surface-container-high relative">
-                <TrackArtwork src={track.thumbnail} />
+                <TrackArtwork src={track.thumbnail} lazy />
                 {isCurrent && (
                   <div className="absolute inset-0 bg-primary/40 flex items-center justify-center">
                     <div className="w-2 h-2 rounded-full bg-white animate-ping" />

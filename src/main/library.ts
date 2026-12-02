@@ -6,10 +6,11 @@
  */
 
 import { ipcMain } from 'electron';
-import fs from 'fs';
+import { readdir } from 'node:fs/promises';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { captureResult } from './request-result';
 
 const execFileAsync = promisify(execFile);
 
@@ -30,22 +31,20 @@ export interface TrackMeta {
   format: string;
 }
 
-function scanDirectory(dirPath: string): string[] {
+async function scanDirectory(dirPath: string): Promise<string[]> {
   const results: string[] = [];
-  try {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  async function visit(directory: string) {
+    const entries = await readdir(directory, { withFileTypes: true });
     for (const entry of entries) {
-      const fullPath = path.join(dirPath, entry.name);
+      const fullPath = path.join(directory, entry.name);
       if (entry.isDirectory()) {
-        results.push(...scanDirectory(fullPath));
-      } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (AUDIO_EXTENSIONS.has(ext)) {
-          results.push(fullPath);
-        }
+        await visit(fullPath);
+      } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        results.push(fullPath);
       }
     }
-  } catch { /* skip unreadable dirs */ }
+  }
+  await visit(dirPath);
   return results;
 }
 
@@ -79,7 +78,7 @@ async function getMetadata(filePath: string): Promise<TrackMeta> {
       album,
       albumArtist,
       trackNumber,
-      duration,
+      duration: Number.isFinite(duration) ? duration : 0,
       year,
       format: path.extname(filePath).slice(1).toUpperCase(),
     };
@@ -100,9 +99,8 @@ async function getMetadata(filePath: string): Promise<TrackMeta> {
 }
 
 export function setupLibraryIPC() {
-  ipcMain.handle('library:scan', async (_e, dirPath: string) => {
-    if (!fs.existsSync(dirPath)) return [];
-    const files = scanDirectory(dirPath);
+  ipcMain.handle('library:scan', (_e, dirPath: string) => captureResult(async () => {
+    const files = await scanDirectory(dirPath);
     // Read metadata for all files (batched for performance)
     const BATCH = 20;
     const results: TrackMeta[] = [];
@@ -112,7 +110,7 @@ export function setupLibraryIPC() {
       results.push(...metas);
     }
     return results;
-  });
+  }));
 
   ipcMain.handle('library:getMetadata', async (_e, filePath: string) => {
     return getMetadata(filePath);

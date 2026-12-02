@@ -1,5 +1,5 @@
 import type { AudioSettings, AudioTrack, PlayerEnded, PlayerStatus } from '../../player-api';
-import { nextQueueIndex, usePlayerStore, type Track } from '../store';
+import { nextQueueIndex, usePlaybackProgress, usePlayerStore, type Track } from '../store';
 
 type DesktopAPI = Pick<Window['electronAPI'], 'player' | 'scrobble'>;
 type Session = {
@@ -15,6 +15,11 @@ let pendingSeek: { session: Session; position: number } | undefined;
 let seeking = false;
 let settingsQueue = Promise.resolve();
 const store = usePlayerStore;
+const progress = usePlaybackProgress;
+
+function updateProgress(position: number, duration: number) {
+  progress.setState((state) => state.position === position && state.duration === duration ? state : { position, duration });
+}
 
 function audioTrack({ id, title, artist, source, path, duration }: Track): AudioTrack {
   return { id, title, artist, source, path, duration };
@@ -30,9 +35,8 @@ function selectTrack(track: Track, queueIndex: number, position: number, request
     isPlaying: false,
     loading: true,
     playbackError: null,
-    duration: 0,
-    position,
   });
+  updateProgress(position, 0);
   return active;
 }
 
@@ -65,7 +69,7 @@ async function skipNext() {
 
 async function skipPrev() {
   const state = store.getState();
-  if (state.position > 3 && (active?.phase === 'playing' || active?.phase === 'paused')) {
+  if (progress.getState().position > 3 && (active?.phase === 'playing' || active?.phase === 'paused')) {
     await seek(0);
     return;
   }
@@ -88,7 +92,7 @@ async function resume() {
     const state = store.getState();
     if (state.currentTrack) {
       await startTrack(state.currentTrack, state.queueDetached ? -1 : state.queueIndex,
-        session?.phase === 'error' ? state.position : 0);
+        session?.phase === 'error' ? progress.getState().position : 0);
     }
   }
 }
@@ -168,13 +172,14 @@ export function registerPlayerEvents(api: DesktopAPI) {
     session.phase = status.phase;
     if (status.phase === 'loading' && previousPhase !== 'loading') prepared = undefined;
     const track = store.getState().currentTrack;
-    store.setState({
-      position: status.position,
-      duration: status.duration,
-      isPlaying: status.phase === 'playing',
-      loading: status.phase === 'loading',
-      playbackError: status.error ?? null,
-    });
+    updateProgress(status.position, status.duration);
+    const isPlaying = status.phase === 'playing';
+    const loading = status.phase === 'loading';
+    const playbackError = status.error ?? null;
+    store.setState((state) =>
+      state.isPlaying === isPlaying && state.loading === loading && state.playbackError === playbackError
+        ? state
+        : { isPlaying, loading, playbackError });
     if (status.phase === 'playing' && !session.startedAt && track) {
       session.startedAt = Math.floor(Date.now() / 1000);
       store.setState((state) => ({
@@ -192,10 +197,11 @@ export function registerPlayerEvents(api: DesktopAPI) {
     if (session?.requestId !== event.requestId) return;
     const state = store.getState();
     const track = state.currentTrack;
-    if (track && session.startedAt && (state.duration || track.duration) > 30) {
+    const duration = progress.getState().duration || track?.duration || 0;
+    if (track && session.startedAt && duration > 30) {
       void api.scrobble.scrobble({
         artist: track.artist, track: track.title, album: track.album,
-        timestamp: session.startedAt, duration: state.duration || track.duration,
+        timestamp: session.startedAt, duration,
       }).catch(() => {});
     }
 

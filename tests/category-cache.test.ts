@@ -30,7 +30,7 @@ test('least-recently-used entries are evicted at capacity', async () => {
   assert.deepEqual(calls, ['a', 'b', 'c', 'b']);
 });
 
-test('expired entries are refreshed and rejected fetches are retryable', async () => {
+test('failed refreshes keep expired data available and allow another refresh', async () => {
   let calls = 0;
   const get = cacheLiveCategories(async () => {
     calls++;
@@ -38,6 +38,17 @@ test('expired entries are refreshed and rejected fetches are retryable', async (
     return [calls];
   }, 0);
   assert.deepEqual(await get('trending'), [1]);
-  await assert.rejects(get('trending'), /offline/);
+  assert.deepEqual(await get('trending'), [1]);
   assert.deepEqual(await get('trending'), [3]);
+});
+
+test('a category without cached data surfaces an outage and can recover', async () => {
+  let online = false;
+  const get = cacheLiveCategories(async (category) => {
+    if (!online) throw new Error('offline');
+    return [category];
+  });
+  await assert.rejects(get('trending'), /offline/);
+  online = true;
+  assert.deepEqual(await get('trending'), ['trending']);
 });

@@ -8,10 +8,12 @@
  * - Fast stream URL extraction
  */
 
-import { ipcMain } from 'electron';
+import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { cacheLiveCategories } from './live-category-cache';
+import { createSearchRequests } from './search-requests';
+import { captureResult } from './request-result';
 
 const execFileAsync = promisify(execFile);
 const YT_DLP = 'yt-dlp';
@@ -114,6 +116,7 @@ async function parseYtdlpOutput(stdout: string, filterDuration = true): Promise<
 async function fetchCategoryOnline(category: string): Promise<SearchResult[]> {
   const queries = Object.hasOwn(CATEGORY_QUERIES, category) ? CATEGORY_QUERIES[category] : [`ytsearch30:${category} top songs 2026 -jukebox`];
   const filterDuration = category !== 'mixes';
+  let completed = false;
 
   for (const target of queries) {
     const isPlaylist = target.startsWith('http');
@@ -132,13 +135,13 @@ async function fetchCategoryOnline(category: string): Promise<SearchResult[]> {
 
     try {
       const { stdout } = await execFileAsync(YT_DLP, args, { timeout: 35000, maxBuffer: 15 * 1024 * 1024 });
+      completed = true;
       const results = await parseYtdlpOutput(stdout, filterDuration);
       if (results.length > 0) return results;
-    } catch {
-      console.warn(`Query ${target} failed, trying next...`);
-    }
+    } catch { /* Try the next source. */ }
   }
 
+  if (!completed) throw new Error('YouTube Music charts are unavailable');
   return [];
 }
 
@@ -148,7 +151,7 @@ export function getLiveCategory(category = 'trending', forceRefresh = false): Pr
   return loadCategory(category, forceRefresh);
 }
 
-export async function searchYouTubeMusic(query: string): Promise<SearchResult[]> {
+export async function searchYouTubeMusic(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
   if (!query.trim()) return [];
 
   const { stdout } = await execFileAsync(YT_DLP, [
@@ -157,7 +160,7 @@ export async function searchYouTubeMusic(query: string): Promise<SearchResult[]>
     '--no-warnings',
     '--quiet',
     `ytsearch30:${query.trim()}`,
-  ], { timeout: 30000, maxBuffer: 15 * 1024 * 1024 });
+  ], { timeout: 30000, maxBuffer: 15 * 1024 * 1024, signal });
 
   return await parseYtdlpOutput(stdout);
 }
@@ -177,7 +180,10 @@ export async function getStreamUrl(videoId: string, signal?: AbortSignal): Promi
   return streamUrl;
 }
 
-export function setupYTMusicIPC() {
+export function setupYTMusicIPC(getRenderer: () => WebContents | undefined) {
+  const search = createSearchRequests(searchYouTubeMusic);
+  const isPlayerWindow = ({ sender, senderFrame }: IpcMainEvent | IpcMainInvokeEvent) =>
+    sender === getRenderer() && senderFrame === sender.mainFrame;
   ipcMain.handle('ytmusic:getHome', async () => {
     try {
       const trending = await getLiveCategory('trending');
@@ -188,22 +194,16 @@ export function setupYTMusicIPC() {
     }
   });
 
-  ipcMain.handle('ytmusic:getCategory', async (_e, category: string, forceRefresh = false) => {
-    try {
-      return await getLiveCategory(category, forceRefresh);
-    } catch (err) {
-      console.error('ytmusic:getCategory error', err);
-      return [];
-    }
+  ipcMain.handle('ytmusic:getCategory', (_e, category: string, forceRefresh = false) =>
+    captureResult(() => getLiveCategory(category, forceRefresh)));
+
+  ipcMain.handle('ytmusic:search', (event, query: string, id: number) => {
+    if (!isPlayerWindow(event) || typeof query !== 'string' || !Number.isSafeInteger(id)) return { ok: false };
+    return search.run(query, id);
   });
 
-  ipcMain.handle('ytmusic:search', async (_e, query: string) => {
-    try {
-      return await searchYouTubeMusic(query);
-    } catch (err) {
-      console.error('ytmusic:search error', err);
-      return [];
-    }
+  ipcMain.on('ytmusic:cancelSearch', (event, id: number) => {
+    if (isPlayerWindow(event) && Number.isSafeInteger(id)) search.cancel(id);
   });
 
   ipcMain.handle('ytmusic:getStreamUrl', async (_e, videoId: string) => {
@@ -215,4 +215,6 @@ export function setupYTMusicIPC() {
       return { url: null, ok: false, error: err.message || String(err) };
     }
   });
+
+  return search.cancel;
 }

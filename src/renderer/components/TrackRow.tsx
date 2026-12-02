@@ -55,7 +55,7 @@ export default function TrackRow({ track, index, showIndex = false, queue }: Tra
       {/* Thumbnail (if not showing index) */}
       {!showIndex && (
         <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-surface-container-high">
-          <TrackArtwork src={track.thumbnail} />
+          <TrackArtwork src={track.thumbnail} lazy />
         </div>
       )}
 

@@ -9,8 +9,6 @@ export interface Track extends AudioTrack {
 
 interface PlayerState extends PlayerSession {
   isPlaying: boolean;
-  position: number;
-  duration: number;
   loading: boolean;
   playbackError: string | null;
   crossfade: number;
@@ -58,8 +56,6 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   queueIndex: -1,
   queueDetached: true,
   isPlaying: false,
-  position: 0,
-  duration: 0,
   volume: 0.8,
   repeat: 'none',
   shuffle: false,
@@ -128,6 +124,11 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   }),
   setLyricsOffset: (lyricsOffset) => set({ lyricsOffset }),
   setLyricsFontSize: (lyricsFontSize) => set({ lyricsFontSize }),
+}));
+
+export const usePlaybackProgress = create<{ position: number; duration: number }>(() => ({
+  position: 0,
+  duration: 0,
 }));
 
 if (storage) {
@@ -209,18 +210,18 @@ interface LibraryState {
   tracks: Track[];
   directories: string[];
   isScanning: boolean;
+  scanError: string | null;
 
   setTracks: (tracks: Track[]) => void;
   addDirectory: (dir: string) => void;
-  setIsScanning: (scanning: boolean) => void;
 }
 
 export const useLibraryStore = create<LibraryState>((set) => ({
   tracks: [],
   directories: [],
   isScanning: false,
+  scanError: null,
 
   setTracks: (tracks) => set({ tracks }),
   addDirectory: (dir) => set((s) => ({ directories: [...new Set([...s.directories, dir])] })),
-  setIsScanning: (isScanning) => set({ isScanning }),
 }));

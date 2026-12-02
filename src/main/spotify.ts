@@ -16,6 +16,7 @@ import path from 'path';
 import os from 'os';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { captureResult } from './request-result';
 
 const execFileAsync = promisify(execFile);
 
@@ -221,6 +222,22 @@ async function spotifyApi(endpoint: string, retries = 2): Promise<any> {
     }
     throw err;
   }
+}
+
+function spotifyTracks(items: Array<{ track?: any }>) {
+  return items.flatMap((item) => {
+    const track = item?.track;
+    if (!track?.id || !Array.isArray(track.artists)) return [];
+    return [{
+      id: `spotify:${track.id}`,
+      title: track.name,
+      artist: track.artists.map((artist: { name: string }) => artist.name).join(', '),
+      album: track.album?.name,
+      duration: Math.round(track.duration_ms / 1000),
+      thumbnail: track.album?.images?.[0]?.url,
+      source: 'spotify',
+    }];
+  });
 }
 
 /**
@@ -521,61 +538,28 @@ export function setupSpotifyIPC() {
   });
 
   // Fetch Liked Songs
-  ipcMain.handle('spotify:getLikedSongs', async (_e, limit = 50, offset = 0) => {
-    try {
-      const data = await spotifyApi(`/me/tracks?limit=${limit}&offset=${offset}`);
-      return (data.items || []).map((item: any) => ({
-        id: `spotify:${item.track.id}`,
-        title: item.track.name,
-        artist: item.track.artists.map((a: any) => a.name).join(', '),
-        album: item.track.album?.name,
-        duration: Math.round(item.track.duration_ms / 1000),
-        thumbnail: item.track.album?.images?.[0]?.url,
-        source: 'spotify',
-      }));
-    } catch (err) {
-      console.error('spotify:getLikedSongs error', err);
-      return [];
-    }
-  });
+  ipcMain.handle('spotify:getLikedSongs', (_e, limit = 50, offset = 0) => captureResult(async () => {
+    const data = await spotifyApi(`/me/tracks?limit=${limit}&offset=${offset}`);
+    return spotifyTracks(data?.items ?? []);
+  }));
 
   // Fetch User Playlists
-  ipcMain.handle('spotify:getPlaylists', async (_e, limit = 50) => {
-    try {
-      const data = await spotifyApi(`/me/playlists?limit=${limit}`);
-      return (data.items || []).map((p: any) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        trackCount: p.tracks?.total || 0,
-        thumbnail: p.images?.[0]?.url,
-      }));
-    } catch (err) {
-      console.error('spotify:getPlaylists error', err);
-      return [];
-    }
-  });
+  ipcMain.handle('spotify:getPlaylists', (_e, limit = 50) => captureResult(async () => {
+    const data = await spotifyApi(`/me/playlists?limit=${limit}`);
+    return (data?.items ?? []).flatMap((p: any) => p?.id ? [{
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      trackCount: p.tracks?.total || 0,
+      thumbnail: p.images?.[0]?.url,
+    }] : []);
+  }));
 
   // Fetch Tracks for a Playlist
-  ipcMain.handle('spotify:getPlaylistTracks', async (_e, playlistId: string) => {
-    try {
-      const data = await spotifyApi(`/playlists/${playlistId}/tracks?limit=100`);
-      return (data.items || [])
-        .filter((item: any) => item.track)
-        .map((item: any) => ({
-          id: `spotify:${item.track.id}`,
-          title: item.track.name,
-          artist: item.track.artists.map((a: any) => a.name).join(', '),
-          album: item.track.album?.name,
-          duration: Math.round(item.track.duration_ms / 1000),
-          thumbnail: item.track.album?.images?.[0]?.url,
-          source: 'spotify',
-        }));
-    } catch (err) {
-      console.error('spotify:getPlaylistTracks error', err);
-      return [];
-    }
-  });
+  ipcMain.handle('spotify:getPlaylistTracks', (_e, playlistId: string) => captureResult(async () => {
+    const data = await spotifyApi(`/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100`);
+    return spotifyTracks(data?.items ?? []);
+  }));
 
   // Resolve Spotify Track to playable stream URL
   ipcMain.handle('spotify:resolveTrack', async (_e, track: { title: string; artist: string }) => {

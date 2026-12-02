@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, usePlayerStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { playerActions } from '../lib/player-controller';
 
 const SEED_COLORS = [
@@ -35,7 +36,8 @@ export default function SettingsPage() {
     setCrossfade,
     lyricsOffset,
     setLyricsOffset,
-  } = usePlayerStore();
+  } = usePlayerStore(useShallow(({ normalization, crossfade, setCrossfade, lyricsOffset, setLyricsOffset }) =>
+    ({ normalization, crossfade, setCrossfade, lyricsOffset, setLyricsOffset })));
   const { toggleNormalization } = playerActions;
 
   const [apiKey, setApiKey] = useState('');

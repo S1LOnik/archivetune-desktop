@@ -37,7 +37,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // YouTube Music Live
   ytmusic: {
-    search: (query: string) => ipcRenderer.invoke('ytmusic:search', query),
+    search: (query: string, requestId: number) => ipcRenderer.invoke('ytmusic:search', query, requestId),
+    cancelSearch: (requestId: number) => ipcRenderer.send('ytmusic:cancelSearch', requestId),
     getStreamUrl: (videoId: string) => ipcRenderer.invoke('ytmusic:getStreamUrl', videoId),
     getHome: () => ipcRenderer.invoke('ytmusic:getHome'),
     getCategory: (category: string, forceRefresh = false) =>

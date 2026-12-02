@@ -27,7 +27,13 @@ if (!gotTheLock) {
 
 let mainWindow: BrowserWindow | null = null;
 let cleanupPlayback = () => {};
+let cancelSearch = () => {};
 const isDev = process.env.NODE_ENV === 'development';
+
+function cleanupRenderer() {
+  cancelSearch();
+  cleanupPlayback();
+}
 
 let cachedIconPath: string | null = null;
 function resolveIconPath(): string {
@@ -72,12 +78,12 @@ function createWindow() {
     console.error(`Renderer failed to load: [${code}] ${desc} at ${url}`);
   });
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) cleanupPlayback();
+    if (isMainFrame && !isInPlace) cleanupRenderer();
   });
-  win.webContents.on('render-process-gone', () => cleanupPlayback());
+  win.webContents.on('render-process-gone', cleanupRenderer);
   win.on('closed', () => {
     mainWindow = null;
-    cleanupPlayback();
+    cleanupRenderer();
   });
 
   const loadFile = () => win.loadFile(path.join(__dirname, '../renderer/index.html'));
@@ -89,13 +95,15 @@ function createWindow() {
   });
 }
 
-// Handle second instance activation: instantly bring to front
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
-});
+function showMainWindow() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+
+app.on('second-instance', showMainWindow);
 
 // Crash resilience
 app.on('child-process-gone', (_event, details) => {
@@ -112,7 +120,7 @@ process.on('unhandledRejection', (reason) => {
 app.whenReady().then(() => {
   // Register all IPC handlers
   cleanupPlayback = setupPlayerIPC(() => mainWindow?.webContents);
-  setupYTMusicIPC();
+  cancelSearch = setupYTMusicIPC(() => mainWindow?.webContents);
   setupLibraryIPC();
   setupLyricsIPC();
   setupScrobbleIPC();
@@ -157,11 +165,12 @@ app.whenReady().then(() => {
 
   app.on('activate', () => {
     if (!mainWindow) createWindow();
+    else showMainWindow();
   });
   createWindow();
 });
 
-app.on('before-quit', () => cleanupPlayback());
+app.on('before-quit', cleanupRenderer);
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

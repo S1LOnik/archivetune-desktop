@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { playerActions, registerPlayerEvents } from '../src/renderer/lib/player-controller';
-import { usePlayerStore as store, type Track } from '../src/renderer/store';
+import { usePlaybackProgress as progress, usePlayerStore as store, type Track } from '../src/renderer/store';
 import type { AudioTrack, PlayerEnded, PlayerResult, PlayerStatus } from '../src/player-api';
 
 const ok = { ok: true } as const;
@@ -80,7 +80,7 @@ test('stale failed invokes, progress, and EOF cannot mutate the latest queue sel
   fail(new Error('stale stream'));
   await old;
   assert.equal(store.getState().currentTrack?.id, 'c');
-  assert.equal(store.getState().position, 4);
+  assert.equal(progress.getState().position, 4);
   assert.equal(store.getState().playbackError, null);
   assert.equal(d.scrobbles.length, 0);
   assert.equal(Object.hasOwn(d.plays[0][0], 'thumbnail'), false);
@@ -100,7 +100,7 @@ test('native gapless promotion advances once, scrobbles the finished session and
   assert.equal(d.plays.length, 1);
   assert.equal(store.getState().queueIndex, 1);
   assert.equal(store.getState().currentTrack?.id, 'b');
-  assert.equal(store.getState().position, 0);
+  assert.equal(progress.getState().position, 0);
   assert.equal(d.preloads.at(-1)?.track.id, 'c');
   assert.match(JSON.stringify(d.scrobbles), /"timestamp":[1-9]/);
 });
@@ -130,7 +130,7 @@ test('failed seeks and settings stay synchronized, and the play button can retry
   const id = d.plays[0][1];
   d.progress(id, 'playing', 4);
   await playerActions.seek(25);
-  assert.equal(store.getState().position, 4);
+  assert.equal(progress.getState().position, 4);
   const volume = store.getState().volume;
   d.api.player.configure = async () => { throw new Error('bridge unavailable'); };
   await playerActions.changeVolume(0.1);
@@ -169,6 +169,34 @@ test('rapid seeks collapse to the most recent target and drop queued work for a 
   release();
   await second;
   assert.deepEqual(positions, [1, 3, 4]);
+});
+
+test('playback ticks only notify the progress store and queue edits still update prefetch', async (t) => {
+  const d = desktop();
+  t.after(d.unsubscribe);
+  await playerActions.playTrack(a);
+  const id = d.plays[0][1];
+  d.progress(id, 'playing');
+  await setImmediate();
+  const state = store.getState();
+  const positions: number[] = [];
+  let playerUpdates = 0;
+  t.after(progress.subscribe((value) => positions.push(value.position)));
+  t.after(store.subscribe(() => playerUpdates++));
+  d.progress(id, 'playing', 0.1);
+  d.progress(id, 'playing', 0.1);
+  d.progress(id, 'playing', 0.2);
+  assert.deepEqual(positions, [0.1, 0.2]);
+  assert.strictEqual(store.getState(), state);
+  assert.equal(playerUpdates, 0);
+  assert.equal(d.preloads.at(-1)?.track.id, 'b');
+
+  state.reorderQueue(2, 1);
+  await setImmediate();
+  assert.equal(playerUpdates, 1);
+  assert.strictEqual(store.getState().currentTrack, state.currentTrack);
+  assert.equal(d.preloads.at(-1)?.track.id, 'c');
+  assert.deepEqual(positions, [0.1, 0.2]);
 });
 
 test('the app owns one sleep countdown and removes listeners on unmount', async (t) => {

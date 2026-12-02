@@ -15,14 +15,13 @@ import { usePlayerEvents } from './lib/usePlayer';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 5 * 60 * 1000, retry: 1 },
+    queries: { staleTime: 5 * 60 * 1000, retry: 1, networkMode: 'always' },
   },
 });
 
 function AppContent() {
   usePlayerEvents();
-  const { showNowPlaying } = useUIStore();
-  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const hasTrack = usePlayerStore((state) => Boolean(state.currentTrack));
 
   return (
     <div className="flex flex-col h-full bg-surface text-on-surface overflow-hidden select-none">
@@ -48,12 +47,17 @@ function AppContent() {
       </div>
 
       {/* Mini Player (bottom bar) */}
-      {currentTrack && <MiniPlayer />}
+      {hasTrack && <MiniPlayer />}
 
       {/* Full Now Playing Overlay */}
-      {showNowPlaying && <NowPlayingOverlay />}
+      <NowPlayingLayer />
     </div>
   );
+}
+
+function NowPlayingLayer() {
+  const showNowPlaying = useUIStore((state) => state.showNowPlaying);
+  return showNowPlaying ? <NowPlayingOverlay /> : null;
 }
 
 export default function App() {

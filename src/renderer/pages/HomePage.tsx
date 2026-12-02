@@ -2,9 +2,12 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Flame, Globe2, Music, Sparkles, Coffee, Radio, Play, RefreshCw, History, Heart, Disc3 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
+import RetryNotice from '../components/RetryNotice';
+import TrackArtwork from '../components/TrackArtwork';
 import { Track } from '../store';
 import { playerActions } from '../lib/player-controller';
 import { usePlayerStore } from '../store';
+import { readResult } from '../lib/request-result';
 
 const CATEGORIES = [
   { id: 'trending', label: 'Trending Now', icon: Flame },
@@ -17,10 +20,16 @@ const CATEGORIES = [
   { id: 'hiphop', label: 'Hip-Hop / Rap', icon: Disc3 },
 ];
 
+async function loadCategory(category: string, forceRefresh = false): Promise<Track[]> {
+  const tracks = readResult(await window.electronAPI?.ytmusic.getCategory(category, forceRefresh));
+  return tracks.map((track) => ({ ...track, source: 'youtube' }));
+}
+
 export default function HomePage() {
   const queryClient = useQueryClient();
   const [selectedCategory, setSelectedCategory] = useState('trending');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const { playTrack } = playerActions;
   const { setQueue } = usePlayerStore.getState();
   const history = usePlayerStore((state) => state.history);
@@ -32,29 +41,20 @@ export default function HomePage() {
     return 'Good evening';
   }, []);
 
-  const { data: tracks = [], isLoading, isFetching } = useQuery<Track[]>({
+  const { data: tracks = [], isLoading, isFetching, isError } = useQuery({
     queryKey: ['liveCategory', selectedCategory],
-    queryFn: async () => {
-      const res = await window.electronAPI?.ytmusic.getCategory(selectedCategory, false);
-      return (res || []).map((t: any) => ({
-        ...t,
-        source: 'youtube' as const,
-      }));
-    },
-    staleTime: 5 * 60 * 1000,
+    queryFn: () => loadCategory(selectedCategory),
+    retry: false,
   });
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
+    setRefreshError(null);
     try {
-      const res = await window.electronAPI?.ytmusic.getCategory(selectedCategory, true);
-      const freshTracks = (res || []).map((t: any) => ({
-        ...t,
-        source: 'youtube' as const,
-      }));
+      const freshTracks = await loadCategory(selectedCategory, true);
       queryClient.setQueryData(['liveCategory', selectedCategory], freshTracks);
-    } catch (err) {
-      console.error('Refresh error', err);
+    } catch {
+      setRefreshError(selectedCategory);
     } finally {
       setIsRefreshing(false);
     }
@@ -121,12 +121,8 @@ export default function HomePage() {
                 onClick={() => handlePlayTrack(track, i)}
                 className="group flex items-center gap-3 p-2 rounded-xl bg-surface-container/70 hover:bg-surface-container-high/90 transition-all duration-200 cursor-pointer shadow-sm overflow-hidden"
               >
-                <div className="w-14 h-14 rounded-lg overflow-hidden bg-surface-container-highest shrink-0 shadow">
-                  {track.thumbnail ? (
-                    <img src={track.thumbnail} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-xl">🎵</div>
-                  )}
+                <div className="w-14 h-14 rounded-lg overflow-hidden bg-surface-container-highest shrink-0 shadow text-xl">
+                  <TrackArtwork src={track.thumbnail} fallback="🎵" className="group-hover:scale-105 transition-transform" lazy />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-on-surface truncate">{track.title}</p>
@@ -160,12 +156,8 @@ export default function HomePage() {
                 }}
                 className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
               >
-                <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                  {track.thumbnail ? (
-                    <img src={track.thumbnail} alt="" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
-                  )}
+                <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest text-2xl">
+                  <TrackArtwork src={track.thumbnail} fallback="🎵" className="transition-transform duration-300 group-hover:scale-105" lazy />
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                     <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
                       <Play size={16} fill="currentColor" />
@@ -193,12 +185,8 @@ export default function HomePage() {
                 onClick={() => handlePlayTrack(track, i)}
                 className="group relative p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2.5 shadow-sm hover:shadow-lg"
               >
-                <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                  {track.thumbnail ? (
-                    <img src={track.thumbnail} alt="" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-4xl">🎵</div>
-                  )}
+                <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest text-4xl">
+                  <TrackArtwork src={track.thumbnail} fallback="🎵" className="transition-transform duration-300 group-hover:scale-105" lazy />
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                     <div className="w-11 h-11 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg transform translate-y-2 group-hover:translate-y-0 transition-transform">
                       <Play size={20} fill="currentColor" />
@@ -231,7 +219,11 @@ export default function HomePage() {
           )}
         </div>
 
-        {isLoading ? (
+        {(isError || refreshError === selectedCategory) && (
+          <RetryNotice message="Could not load live songs. Check your connection and try again."
+            onRetry={handleRefresh} busy={isRefreshing || isFetching} />
+        )}
+        {isLoading || (isRefreshing && !tracks.length) ? (
           <div className="space-y-2">
             {Array.from({ length: 8 }).map((_, i) => (
               <div key={i} className="flex items-center gap-3 p-3 bg-surface-container rounded-xl animate-pulse">
@@ -249,18 +241,12 @@ export default function HomePage() {
               <TrackRow key={`${track.id}-${i}`} track={track} index={i} showIndex queue={tracks} />
             ))}
           </div>
-        ) : (
+        ) : !isError && refreshError !== selectedCategory ? (
           <div className="flex flex-col items-center justify-center py-16 text-on-surface-variant gap-3">
             <Radio size={40} className="text-primary/50" />
-            <p className="text-sm">Fetching live songs from YouTube Music...</p>
-            <button
-              onClick={handleRefresh}
-              className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold"
-            >
-              Try Again
-            </button>
+            <p className="text-sm">No songs are available in this chart.</p>
           </div>
-        )}
+        ) : null}
       </section>
     </div>
   );

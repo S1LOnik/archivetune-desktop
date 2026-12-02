@@ -2,9 +2,12 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Heart, ListMusic, LogIn, LogOut, Key, CheckCircle2, AlertCircle, Play, ChevronLeft } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
+import TrackArtwork from '../components/TrackArtwork';
+import RetryNotice from '../components/RetryNotice';
 import { Track } from '../store';
 import { playerActions } from '../lib/player-controller';
 import { usePlayerStore } from '../store';
+import { readResult } from '../lib/request-result';
 
 export default function SpotifyPage() {
   const queryClient = useQueryClient();
@@ -33,8 +36,7 @@ export default function SpotifyPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
-      queryClient.invalidateQueries({ queryKey: ['spotifyLiked'] });
-      queryClient.invalidateQueries({ queryKey: ['spotifyPlaylists'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyLibrary'] });
     },
     onError: (err: any) => {
       setErrorMessage(err.message || 'Login failed');
@@ -51,8 +53,7 @@ export default function SpotifyPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
-      queryClient.invalidateQueries({ queryKey: ['spotifyLiked'] });
-      queryClient.invalidateQueries({ queryKey: ['spotifyPlaylists'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyLibrary'] });
       setShowManualCookie(false);
       setSpDcInput('');
     },
@@ -65,34 +66,39 @@ export default function SpotifyPage() {
   const disconnectMutation = useMutation({
     mutationFn: () => window.electronAPI?.spotify.disconnect() ?? Promise.resolve({ ok: true }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.setQueryData(['spotifyStatus'], { connected: false });
+      queryClient.removeQueries({ queryKey: ['spotifyLibrary'] });
       setSelectedPlaylist(null);
     },
   });
 
   // Liked songs query
-  const { data: likedSongs = [], isLoading: likedLoading } = useQuery<Track[]>({
-    queryKey: ['spotifyLiked'],
-    queryFn: () => window.electronAPI?.spotify.getLikedSongs(50) ?? Promise.resolve([]),
-    enabled: !!status?.connected,
+  const liked = useQuery({
+    queryKey: ['spotifyLibrary', 'liked'],
+    queryFn: async () => readResult(await window.electronAPI?.spotify.getLikedSongs(50)),
+    enabled: Boolean(status?.connected && activeTab === 'liked' && !selectedPlaylist),
+    retry: false,
   });
 
   // Playlists query
-  const { data: playlists = [], isLoading: playlistsLoading } = useQuery({
-    queryKey: ['spotifyPlaylists'],
-    queryFn: () => window.electronAPI?.spotify.getPlaylists(50) ?? Promise.resolve([]),
-    enabled: !!status?.connected,
+  const playlistIndex = useQuery({
+    queryKey: ['spotifyLibrary', 'playlists'],
+    queryFn: async () => readResult(await window.electronAPI?.spotify.getPlaylists(50)),
+    enabled: Boolean(status?.connected && activeTab === 'playlists' && !selectedPlaylist),
+    retry: false,
   });
 
   // Selected playlist tracks query
-  const { data: playlistTracks = [], isLoading: playlistTracksLoading } = useQuery<Track[]>({
-    queryKey: ['spotifyPlaylistTracks', selectedPlaylist?.id],
-    queryFn: () =>
-      selectedPlaylist
-        ? window.electronAPI?.spotify.getPlaylistTracks(selectedPlaylist.id) ?? Promise.resolve([])
-        : Promise.resolve([]),
-    enabled: !!selectedPlaylist,
+  const playlistId = selectedPlaylist?.id;
+  const playlist = useQuery({
+    queryKey: ['spotifyLibrary', 'tracks', playlistId],
+    queryFn: async () => readResult(await window.electronAPI?.spotify.getPlaylistTracks(playlistId!)),
+    enabled: Boolean(status?.connected && playlistId),
+    retry: false,
   });
+  const likedSongs = liked.data ?? [];
+  const playlists = playlistIndex.data ?? [];
+  const playlistTracks = playlist.data ?? [];
 
   const handlePlayAll = (trackList: Track[], startIndex = 0) => {
     if (trackList.length > 0) {
@@ -248,6 +254,7 @@ export default function SpotifyPage() {
         <div className="space-y-4">
           <div className="flex items-center gap-3">
             <button
+              aria-label="Back to playlists"
               onClick={() => setSelectedPlaylist(null)}
               className="w-8 h-8 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors"
             >
@@ -267,19 +274,25 @@ export default function SpotifyPage() {
             )}
           </div>
 
-          {playlistTracksLoading ? (
+          {playlist.isError && (
+            <RetryNotice message="Could not load playlist tracks. Check your connection and try again."
+              onRetry={() => void playlist.refetch()} busy={playlist.isFetching} />
+          )}
+          {playlist.isLoading ? (
             <div className="space-y-2">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="h-12 bg-surface-container rounded-xl animate-pulse" />
               ))}
             </div>
-          ) : (
+          ) : playlistTracks.length > 0 ? (
             <div className="space-y-1">
               {playlistTracks.map((track, i) => (
                 <TrackRow key={`${track.id}-${i}`} track={track} index={i} showIndex queue={playlistTracks} />
               ))}
             </div>
-          )}
+          ) : !playlist.isError ? (
+            <p className="text-center py-12 text-on-surface-variant text-sm">This playlist has no playable tracks.</p>
+          ) : null}
         </div>
       ) : (
         /* Tabs: Liked Songs vs Playlists */
@@ -294,7 +307,7 @@ export default function SpotifyPage() {
               }`}
             >
               <Heart size={14} className={activeTab === 'liked' ? 'fill-current text-primary' : ''} />
-              Liked Songs ({likedSongs.length})
+              Liked Songs{liked.data ? ` (${likedSongs.length})` : ''}
             </button>
             <button
               onClick={() => setActiveTab('playlists')}
@@ -305,7 +318,7 @@ export default function SpotifyPage() {
               }`}
             >
               <ListMusic size={14} />
-              Playlists ({playlists.length})
+              Playlists{playlistIndex.data ? ` (${playlists.length})` : ''}
             </button>
           </div>
 
@@ -324,7 +337,11 @@ export default function SpotifyPage() {
                 )}
               </div>
 
-              {likedLoading ? (
+              {liked.isError && (
+                <RetryNotice message="Could not load liked songs. Check your connection and try again."
+                  onRetry={() => void liked.refetch()} busy={liked.isFetching} />
+              )}
+              {liked.isLoading ? (
                 <div className="space-y-2">
                   {Array.from({ length: 8 }).map((_, i) => (
                     <div key={i} className="h-12 bg-surface-container rounded-xl animate-pulse" />
@@ -336,18 +353,22 @@ export default function SpotifyPage() {
                     <TrackRow key={`${track.id}-${i}`} track={track} index={i} showIndex queue={likedSongs} />
                   ))}
                 </div>
-              ) : (
+              ) : !liked.isError ? (
                 <div className="text-center py-12 text-on-surface-variant text-sm">
                   No liked songs found on your Spotify account.
                 </div>
-              )}
+              ) : null}
             </div>
           )}
 
           {/* Playlists Tab */}
           {activeTab === 'playlists' && (
             <div>
-              {playlistsLoading ? (
+              {playlistIndex.isError && (
+                <RetryNotice message="Could not load playlists. Check your connection and try again."
+                  onRetry={() => void playlistIndex.refetch()} busy={playlistIndex.isFetching} />
+              )}
+              {playlistIndex.isLoading ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                   {Array.from({ length: 6 }).map((_, i) => (
                     <div key={i} className="aspect-square bg-surface-container rounded-2xl animate-pulse" />
@@ -355,18 +376,14 @@ export default function SpotifyPage() {
                 </div>
               ) : playlists.length > 0 ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                  {playlists.map((pl: any) => (
+                  {playlists.map((pl) => (
                     <div
                       key={pl.id}
                       onClick={() => setSelectedPlaylist({ id: pl.id, name: pl.name })}
                       className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2.5 shadow-sm hover:shadow-lg"
                     >
-                      <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                        {pl.thumbnail ? (
-                          <img src={pl.thumbnail} alt="" className="w-full h-full object-cover transition-transform group-hover:scale-105" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-4xl">📁</div>
-                        )}
+                      <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest text-4xl">
+                        <TrackArtwork src={pl.thumbnail} fallback="📁" className="transition-transform group-hover:scale-105" lazy />
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-on-surface truncate">{pl.name}</p>
@@ -375,11 +392,11 @@ export default function SpotifyPage() {
                     </div>
                   ))}
                 </div>
-              ) : (
+              ) : !playlistIndex.isError ? (
                 <div className="text-center py-12 text-on-surface-variant text-sm">
                   No playlists found.
                 </div>
-              )}
+              ) : null}
             </div>
           )}
         </div>

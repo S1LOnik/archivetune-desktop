@@ -23,6 +23,9 @@ export function cacheLiveCategories<T>(
       values.set(category, { data, timestamp: Date.now() });
       while (values.size > capacity) values.delete(values.keys().next().value!);
       return data;
+    }).catch((error: unknown) => {
+      if (cached) return cached.data;
+      throw error;
     }).finally(() => pending.delete(category));
     pending.set(category, request);
     return request;

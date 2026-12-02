@@ -1,45 +1,45 @@
-import React, { useCallback } from 'react';
+import React from 'react';
 import { FolderOpen, RefreshCw, Music2 } from 'lucide-react';
 import { useLibraryStore } from '../store';
 import TrackRow from '../components/TrackRow';
 import { Track } from '../store';
+import { readResult } from '../lib/request-result';
+
+async function updateLibrary(chooseFolder: boolean) {
+  const { tracks, directories, isScanning, addDirectory, setTracks } = useLibraryStore.getState();
+  if (isScanning) return;
+  useLibraryStore.setState({ isScanning: true });
+  try {
+    const library = window.electronAPI.library;
+    let folders = directories;
+    if (chooseFolder) {
+      const directory = await library.addDirectory();
+      if (!directory) return;
+      addDirectory(directory);
+      folders = [directory];
+    }
+    useLibraryStore.setState({ scanError: null });
+    const next = new Map<string, Track>();
+    if (chooseFolder) {
+      for (const track of tracks) next.set(track.id, track);
+    }
+    for (const folder of folders) {
+      for (const metadata of readResult(await library.scan(folder))) {
+        next.set(metadata.path, { ...metadata, id: metadata.path, source: 'local' });
+      }
+    }
+    setTracks([...next.values()]);
+  } catch {
+    useLibraryStore.setState({ scanError: 'Could not scan the music folder. Check that it is accessible and try again.' });
+  } finally {
+    useLibraryStore.setState({ isScanning: false });
+  }
+}
 
 export default function LibraryPage() {
-  const { tracks, directories, isScanning, addDirectory, setTracks, setIsScanning } = useLibraryStore();
-
-  const handleAddDirectory = useCallback(async () => {
-    const dirPath = await window.electronAPI?.library.addDirectory();
-    if (!dirPath) return;
-    addDirectory(dirPath);
-    await scanDirectory(dirPath);
-  }, [addDirectory]);
-
-  const scanDirectory = useCallback(async (dirPath: string) => {
-    setIsScanning(true);
-    try {
-      const scanned = await window.electronAPI?.library.scan(dirPath) ?? [];
-      const libTracks: Track[] = scanned.map((meta: any) => ({
-        id: meta.path || meta.id,
-        title: meta.title || 'Unknown Title',
-        artist: meta.artist || 'Unknown Artist',
-        album: meta.album,
-        duration: meta.duration || 0,
-        thumbnail: meta.thumbnail,
-        source: 'local' as const,
-        path: meta.path,
-      }));
-      setTracks([...useLibraryStore.getState().tracks, ...libTracks]);
-    } finally {
-      setIsScanning(false);
-    }
-  }, [setTracks, setIsScanning]);
-
-  const handleRescan = useCallback(async () => {
-    setTracks([]);
-    for (const dir of directories) {
-      await scanDirectory(dir);
-    }
-  }, [directories, scanDirectory, setTracks]);
+  const { tracks, directories, isScanning, scanError } = useLibraryStore();
+  const handleAddDirectory = () => void updateLibrary(true);
+  const handleRescan = () => void updateLibrary(false);
 
   return (
     <div className="p-6 space-y-6">
@@ -63,7 +63,8 @@ export default function LibraryPage() {
           )}
           <button
             onClick={handleAddDirectory}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-on-primary hover:opacity-90 transition-opacity text-sm"
+            disabled={isScanning}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-on-primary hover:opacity-90 transition-opacity text-sm disabled:opacity-50"
           >
             <FolderOpen size={16} />
             Add Folder
@@ -78,6 +79,7 @@ export default function LibraryPage() {
           <span className="text-sm">Scanning library…</span>
         </div>
       )}
+      {scanError && <p role="alert" className="text-sm text-error">{scanError}</p>}
 
       {/* Tracks */}
       {tracks.length > 0 ? (
@@ -86,12 +88,14 @@ export default function LibraryPage() {
             <TrackRow key={track.id} track={track} index={i} showIndex queue={tracks} />
           ))}
         </div>
-      ) : !isScanning ? (
+      ) : !isScanning && !scanError ? (
         <div className="flex flex-col items-center justify-center py-24 text-on-surface-variant gap-4">
           <Music2 size={48} className="text-primary/40" />
           <div className="text-center">
             <p className="text-base font-medium">Your library is empty</p>
-            <p className="text-sm mt-1">Add a folder containing your music files</p>
+            <p className="text-sm mt-1">
+              {directories.length ? 'No supported audio files were found in your folders' : 'Add a folder containing your music files'}
+            </p>
           </div>
           <button
             onClick={handleAddDirectory}

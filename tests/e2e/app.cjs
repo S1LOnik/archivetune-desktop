@@ -87,6 +87,16 @@ async function beforeTimeout(description, promise, timeout = 10000) {
   }
 }
 
+function processExited(pid) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+    return true;
+  }
+}
+
 require('../../dist/main/index');
 let releaseFirstLyrics;
 
@@ -101,13 +111,25 @@ async function run() {
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, handler);
   }
+  let libraryAvailable = true;
   mock('dialog:openDirectory', () => process.env.E2E_TMP);
-  mock('library:scan', () => local);
+  mock('library:scan', () => libraryAvailable ? { ok: true, data: local } : { ok: false });
   mock('lyrics:get', async (_event, title) => {
     if (title === local[0].title) await new Promise((resolve) => { releaseFirstLyrics = resolve; });
     return { synced: [{ time: 0, text: `Lyrics for ${title}` }], plain: '', source: 'Test' };
   });
-  mock('ytmusic:search', () => [{ id: 'fixture-network', title: 'Network fixture', artist: 'Fixture artist', duration: 10 }]);
+  let spotifyAvailable = false;
+  mock('spotify:getStatus', () => ({ connected: true }));
+  mock('spotify:getLikedSongs', () => ({ ok: true, data: [] }));
+  mock('spotify:getPlaylists', () => ({ ok: true, data: [
+    { id: 'empty', name: 'Empty fixture playlist', trackCount: 0 },
+    { id: 'recoverable', name: 'Recoverable fixture playlist', trackCount: 1 },
+  ] }));
+  mock('spotify:getPlaylistTracks', (_event, id) => {
+    if (id === 'empty') return { ok: true, data: [] };
+    if (!spotifyAvailable) return { ok: false };
+    return { ok: true, data: [{ id: 'spotify:fixture', title: 'Recovered playlist track', artist: 'Fixture artist', source: 'spotify', duration: 8 }] };
+  });
   mock('scrobble:updateNowPlaying', () => ({ ok: true }));
   mock('scrobble:scrobble', () => ({ ok: true }));
 
@@ -143,6 +165,27 @@ async function run() {
     win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
   };
   const position = () => evaluate(() => Number(document.querySelector('input[aria-label="Seek"]').value));
+  const search = async (value, submit = false) => {
+    await evaluate(() => {
+      const input = document.querySelector('main input[type="search"]');
+      input.focus();
+      input.select();
+    });
+    if (value) {
+      await win.webContents.insertText(value);
+    } else {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
+    }
+    if (submit) await evaluate(() => document.querySelector('main form').requestSubmit());
+  };
+  const clickTrackControl = (title, control) => evaluate((title, control) => {
+    const track = [...document.querySelectorAll('p')].find((item) =>
+      item.textContent === title && item.closest('.group')?.querySelector(`button[title="${control}"]`));
+    const button = track?.closest('.group').querySelector(`button[title="${control}"]`);
+    if (!button || button.disabled) throw new Error(`Missing ${control} for ${title}`);
+    button.click();
+  }, title, control);
   const monitor = () => evaluate(() => {
     window.testProgress = [];
     window.testEnds = [];
@@ -151,9 +194,30 @@ async function run() {
   });
 
   await until('library button', () => hasText('Library'));
+  await click('Chill Lo-Fi');
+  await until('uncached chart failure is visible', () => hasText('Could not load live songs'));
+  fs.writeFileSync(path.join(process.env.E2E_TMP, 'charts-online'), '');
+  await click('Try Again');
+  await until('chart retry recovers', () => hasText('Recovered chart fixture'));
+  fs.unlinkSync(path.join(process.env.E2E_TMP, 'charts-online'));
+  await click('Refresh Live');
+  await until('cached chart survives an offline refresh', async () => await hasText('Recovered chart fixture') &&
+    await evaluate(() => [...document.querySelectorAll('main button')].some((button) => button.textContent.trim() === 'Refresh Live' && !button.disabled)));
+  console.log('PASS live chart outage, retry and stale cache fallback');
+
   await click('Library');
   await click('Choose Music Folder');
   await until('library fixtures', () => hasText(local[0].title));
+  libraryAvailable = false;
+  await click('Rescan');
+  await until('library error without data loss', () => hasText('Could not scan the music folder'));
+  assert.equal(await hasText(local[0].title), true);
+  libraryAvailable = true;
+  await click('Rescan');
+  await until('library rescans without duplicates', async () =>
+    await hasText('3 songs from 1 folder') && !await hasText('Scanning library…') && !await hasText('Could not scan'));
+  console.log('PASS failed library rescan preserves tracks and recovers without duplicates');
+
   await monitor();
   await playRow(local[0].title);
   await until('real mpv playback', () => button('Pause'));
@@ -185,6 +249,42 @@ async function run() {
   await until('first track starts', () => button('Pause'));
   await click('Open now playing');
   await until('deferred lyrics lookup', () => Boolean(releaseFirstLyrics));
+  await click('Queue (3)');
+  await evaluate(() => {
+    // React records fresh host props when the owning row or control renders.
+    const select = (selector) => document.querySelector(selector);
+    const nodes = [
+      select('main .group'),
+      select('aside button'),
+      select('[aria-label="Minimize"]'),
+      select('[aria-label="Open now playing"]'),
+      select('[aria-label="Close now playing"]'),
+      select('[title="Remove from queue"]'),
+    ];
+    window.renderSnapshots = nodes.map((node) => {
+      const key = Object.keys(node).find((key) => key.startsWith('__reactProps$'));
+      if (!key || !node[key]) throw new Error('Missing React host props');
+      return { node, key, props: node[key] };
+    });
+  });
+  const queueProgress = await position();
+  await until('playback ticks advance with the queue open', async () => await position() > queueProgress + 0.5);
+  assert.deepEqual(await evaluate(() => {
+    const changed = window.renderSnapshots.map(({ node, key, props }) => !node.isConnected || node[key] !== props);
+    delete window.renderSnapshots;
+    return changed;
+  }), [false, false, false, false, false, false]);
+  await clickTrackControl(local[2].title, 'Move up');
+  await until('queue reorders while audio plays', () => evaluate((title) =>
+    document.querySelectorAll('[title="Remove from queue"]')[1]?.closest('.group').textContent.includes(title), local[2].title));
+  await clickTrackControl(local[2].title, 'Remove from queue');
+  await until('edited queue has two items', () => hasText('Queue (2)'));
+  await click('Close now playing');
+  await clickTrackControl(local[2].title, 'Add to queue');
+  await click('Open now playing');
+  assert.equal(await hasText('Queue (3)'), true);
+  console.log('PASS playback ticks leave track rows, sidebar, header and queue controls stable during queue edits');
+
   await click('Next track');
   await until('new lyrics are visible', () => hasText('Lyrics for Second fixture'));
   releaseFirstLyrics();
@@ -204,16 +304,67 @@ async function run() {
   win.hide();
   const prior = await position();
   await delay(750);
-  win.show();
+  app.emit('second-instance');
+  assert.equal(win.isVisible(), true);
   assert.ok(await position() > prior);
-  console.log('PASS stale lyrics, artwork and queue reload, mpv cleanup and hidden-window playback');
+  console.log('PASS stale lyrics, artwork and queue reload, mpv cleanup and hidden-window reactivation');
+
+  await click('Spotify');
+  await until('Spotify fixtures are ready', () => hasText('No liked songs found'));
+  await click('Playlists');
+  await until('playlist list loads', () => hasText('Recoverable fixture playlist'));
+  const openPlaylist = (name) => evaluate((name) =>
+    [...document.querySelectorAll('main p')].find((node) => node.textContent === name).click(), name);
+  await openPlaylist('Empty fixture playlist');
+  await until('empty playlist has a message', () => hasText('This playlist has no playable tracks.'));
+  await click('Back to playlists');
+  await openPlaylist('Recoverable fixture playlist');
+  await until('playlist outage is visible', () => hasText('Could not load playlist tracks'));
+  assert.equal(await hasText('This playlist has no playable tracks.'), false);
+  spotifyAvailable = true;
+  await click('Try Again');
+  await until('playlist retry recovers', () => hasText('Recovered playlist track'));
+  console.log('PASS Spotify playlist empty state, outage and retry');
 
   await monitor();
   await click('Search');
-  await evaluate(() => document.querySelector('main input').focus());
-  await win.webContents.insertText('network');
-  await evaluate(() => document.querySelector('main form').requestSubmit());
+  await search('slow');
+  const pidFile = path.join(process.env.E2E_TMP, 'slow-search.pid');
+  await until('debounced search starts yt-dlp', () => fs.existsSync(pidFile));
+  const searchPid = Number(fs.readFileSync(pidFile, 'utf8'));
+  assert.ok(Number.isInteger(searchPid) && searchPid > 0);
+  process.kill(searchPid, 0);
+  await search('net');
+  await search('network');
   await until('network fixture search result', () => hasText('Network fixture'));
+  const queries = fs.readFileSync(path.join(process.env.E2E_TMP, 'searches'), 'utf8').trim().split('\n');
+  assert.equal(queries.includes('net'), false);
+  assert.equal(queries.filter((query) => query === 'network').length, 1);
+  await until('obsolete yt-dlp process exits', () => processExited(searchPid));
+  fs.unlinkSync(pidFile);
+  await search('slow');
+  await until('a new search starts before leaving the route', () => fs.existsSync(pidFile));
+  const departedSearchPid = Number(fs.readFileSync(pidFile, 'utf8'));
+  await click('Home');
+  await until('leaving search terminates yt-dlp without a replacement request', () => processExited(departedSearchPid));
+  await click('Search');
+
+  await search('recover', true);
+  await until('offline search error', () => hasText('Could not search YouTube Music'));
+  assert.equal(await hasText('No results for "recover"'), false);
+  fs.writeFileSync(path.join(process.env.E2E_TMP, 'search-online'), '');
+  await click('Retry Search');
+  await until('search retry results', () => hasText('Recovered search fixture'));
+  await search('empty', true);
+  await until('successful empty search', () => hasText('No results for "empty"'));
+  await search('');
+  await until('clearing search returns to the prompt', () =>
+    evaluate(() => !document.querySelector('main input[type="search"]').value && !document.querySelector('main [role="alert"]')));
+  assert.equal(await hasText('No results for "empty"'), false);
+  await search('network', true);
+  await until('cached network search result', () => hasText('Network fixture'));
+  console.log('PASS search debounce, yt-dlp cancellation, offline retry and empty state');
+
   await playRow('Network fixture');
   await until('replacement stream requested', () => fullRequests > 0, 15000);
   await until('recovered stream is playing', async () => await button('Pause') && await position() > 3);
@@ -221,6 +372,21 @@ async function run() {
   assert.equal(await evaluate(() => window.testEnds.length), 0);
   assert.equal(await evaluate(() => window.testProgress.some(({ phase, position }) => phase === 'loading' && position > 0)), true);
   console.log('PASS dropped HTTP stream refresh and position recovery');
+
+  let finishLateSearch;
+  mock('ytmusic:search', async (_event, query) => {
+    if (query === 'late') await new Promise((resolve) => { finishLateSearch = resolve; });
+    return { ok: true, data: [{ id: query, title: `Result for ${query}`, artist: 'Fixture artist', duration: 10 }] };
+  });
+  await search('late', true);
+  await until('late search has started', () => Boolean(finishLateSearch));
+  await search('latest', true);
+  await until('latest search is showing', () => hasText('Result for latest'));
+  finishLateSearch();
+  await delay(250);
+  assert.equal(await hasText('Result for latest'), true);
+  assert.equal(await evaluate(() => [...document.querySelectorAll('main p')].some((item) => item.textContent === 'Result for late')), false);
+  console.log('PASS an out-of-order IPC search reply cannot overwrite the latest result');
 
   const invalid = await evaluate(() => window.electronAPI.player.configure({ speed: 9 }));
   assert.equal(invalid.ok, false);

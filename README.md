@@ -98,7 +98,7 @@ npm test
 npm run test:e2e
 ```
 
-The headless Electron suite requires Linux, `mpv`, `xvfb-run`, and `xauth`. It uses generated audio files, a loopback HTTP server, and mpv's null audio output.
+The headless Electron suite requires Linux, `mpv`, `xvfb-run`, `xauth`, and `dbus-run-session`. It uses generated audio files, a loopback HTTP server, and mpv's null audio output.
 
 ---
 
