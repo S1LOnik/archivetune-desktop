@@ -1,66 +1,62 @@
 import { create } from 'zustand';
+import type { AudioTrack } from '../../player-api';
+import { readPlayerSession, writePlayerSession, type PlayerSession } from './player-session';
 
-export interface Track {
-  id: string;
-  title: string;
-  artist: string;
+export interface Track extends AudioTrack {
   album?: string;
   thumbnail?: string;
-  duration: number;
-  source: 'youtube' | 'local' | 'spotify';
-  path?: string; // for local files
 }
 
-interface PlayerState {
-  currentTrack: Track | null;
-  queue: Track[];
-  originalQueue: Track[]; // for shuffle undo (fixes #1317)
-  queueIndex: number;
+interface PlayerState extends PlayerSession {
   isPlaying: boolean;
   position: number;
   duration: number;
-  volume: number;
-  repeat: 'none' | 'one' | 'all';
-  shuffle: boolean;
   loading: boolean;
-  speed: number;
-  normalization: boolean;
-  crossfade: number; // 0 to 20 seconds (fixes #504)
-  sleepTimer: number | 'track' | null; // minutes remaining, 'track' for end-of-song, or null if off
-  history: Track[]; // recently played
-  lyricsOffset: number; // in milliseconds (-5000 to +5000, fixes #987)
+  playbackError: string | null;
+  crossfade: number;
+  sleepTimer: number | 'track' | null;
+  sleepDeadline: number | null;
+  history: Track[];
+  lyricsOffset: number;
   lyricsFontSize: 'small' | 'medium' | 'large';
 
-  // Actions
-  setCurrentTrack: (track: Track) => void;
   setQueue: (tracks: Track[], startIndex?: number) => void;
+  selectQueueIndex: (index: number) => void;
   addToQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
-  setIsPlaying: (playing: boolean) => void;
-  setPosition: (pos: number) => void;
-  setDuration: (dur: number) => void;
-  setVolume: (vol: number) => void;
-  setRepeat: (mode: 'none' | 'one' | 'all') => void;
+  setRepeat: (mode: PlayerSession['repeat']) => void;
   toggleShuffle: () => void;
-  setLoading: (loading: boolean) => void;
-  setSpeed: (speed: number) => void;
-  setNormalization: (norm: boolean) => void;
   setCrossfade: (seconds: number) => void;
   setSleepTimer: (minutes: number | 'track' | null) => void;
   setLyricsOffset: (offset: number) => void;
   setLyricsFontSize: (size: 'small' | 'medium' | 'large') => void;
-  addToHistory: (track: Track) => void;
-  nextTrack: () => Track | null;
-  prevTrack: () => Track | null;
 }
 
-export const usePlayerStore = create<PlayerState>((set, get) => ({
+function shuffledQueue(queue: Track[], index: number) {
+  const current = queue[index];
+  const rest = queue.filter((_, offset) => offset !== index);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return current ? [current, ...rest] : rest;
+}
+
+function getStorage() {
+  if (typeof window === 'undefined') return undefined;
+  try { return window.localStorage; } catch { return undefined; }
+}
+
+const storage = getStorage();
+
+export const usePlayerStore = create<PlayerState>((set) => ({
   currentTrack: null,
   queue: [],
   originalQueue: [],
-  queueIndex: 0,
+  queueIndex: -1,
+  queueDetached: true,
   isPlaying: false,
   position: 0,
   duration: 0,
@@ -68,108 +64,93 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   repeat: 'none',
   shuffle: false,
   loading: false,
+  playbackError: null,
   speed: 1.0,
   normalization: false,
   crossfade: 0,
   sleepTimer: null,
+  sleepDeadline: null,
   history: [],
   lyricsOffset: 0,
   lyricsFontSize: 'medium',
+  ...(storage ? readPlayerSession(storage) : {}),
 
-  setCurrentTrack: (track) => {
-    set({ currentTrack: track });
-    get().addToHistory(track);
-  },
-  setQueue: (tracks, startIndex = 0) =>
-    set({ queue: [...tracks], originalQueue: [...tracks], queueIndex: startIndex }),
-  addToQueue: (track) =>
-    set((s) => ({ queue: [...s.queue, track], originalQueue: [...s.originalQueue, track] })),
-  removeFromQueue: (index) =>
-    set((s) => {
-      const newQueue = s.queue.filter((_, i) => i !== index);
-      const newIndex = index < s.queueIndex ? s.queueIndex - 1 : s.queueIndex;
-      return { queue: newQueue, queueIndex: Math.max(0, newIndex) };
-    }),
-  reorderQueue: (fromIndex, toIndex) =>
-    set((s) => {
-      const newQueue = [...s.queue];
-      const [moved] = newQueue.splice(fromIndex, 1);
-      newQueue.splice(toIndex, 0, moved);
-      return { queue: newQueue };
-    }),
-  clearQueue: () => set({ queue: [], originalQueue: [], queueIndex: 0 }),
-  setIsPlaying: (isPlaying) => set({ isPlaying }),
-  setPosition: (position) => set({ position }),
-  setDuration: (duration) => set({ duration }),
-  setVolume: (volume) => set({ volume }),
+  setQueue: (tracks, startIndex = 0) => set((state) => {
+    // Each queue occurrence has its own identity, even when a song appears twice.
+    const originalQueue = tracks.map((track) => ({ ...track }));
+    const last = originalQueue.length - 1;
+    const index = Math.min(last, Math.max(0, startIndex));
+    const queue = state.shuffle ? shuffledQueue(originalQueue, index) : [...originalQueue];
+    return { queue, originalQueue, queueIndex: state.shuffle && index >= 0 ? 0 : index, queueDetached: index < 0 };
+  }),
+  selectQueueIndex: (index) => set((state) => state.queue[index]
+    ? { queueIndex: index, queueDetached: false }
+    : state),
+  addToQueue: (track) => set((state) => {
+    const entry = { ...track };
+    return { queue: [...state.queue, entry], originalQueue: [...state.originalQueue, entry] };
+  }),
+  removeFromQueue: (index) => set((state) => {
+    const removed = state.queue[index];
+    if (!removed) return state;
+    return {
+      queue: state.queue.filter((track) => track !== removed),
+      originalQueue: state.originalQueue.filter((track) => track !== removed),
+      queueIndex: index <= state.queueIndex ? state.queueIndex - 1 : state.queueIndex,
+      queueDetached: state.queueDetached || index === state.queueIndex,
+    };
+  }),
+  reorderQueue: (fromIndex, toIndex) => set((state) => {
+    if (!state.queue[fromIndex] || !state.queue[toIndex] || fromIndex === toIndex) return state;
+    const anchor = state.queue[state.queueIndex];
+    const queue = [...state.queue];
+    const [moved] = queue.splice(fromIndex, 1);
+    queue.splice(toIndex, 0, moved);
+    return {
+      queue,
+      queueIndex: anchor ? queue.indexOf(anchor) : -1,
+      originalQueue: state.shuffle ? state.originalQueue : [...queue],
+    };
+  }),
+  clearQueue: () => set({ queue: [], originalQueue: [], queueIndex: -1, queueDetached: true }),
   setRepeat: (repeat) => set({ repeat }),
-  toggleShuffle: () =>
-    set((s) => {
-      if (!s.shuffle) {
-        // Turning shuffle ON: keep current track at index 0, shuffle the rest
-        const current = s.queue[s.queueIndex];
-        const others = s.queue.filter((_, i) => i !== s.queueIndex);
-        for (let i = others.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [others[i], others[j]] = [others[j], others[i]];
-        }
-        return {
-          shuffle: true,
-          queue: current ? [current, ...others] : others,
-          queueIndex: 0,
-        };
-      } else {
-        // Turning shuffle OFF (Shuffle Undo): restore original order!
-        const current = s.queue[s.queueIndex];
-        const originalIdx = current ? s.originalQueue.findIndex((t) => t.id === current.id) : 0;
-        return {
-          shuffle: false,
-          queue: [...s.originalQueue],
-          queueIndex: Math.max(0, originalIdx),
-        };
-      }
-    }),
-  setLoading: (loading) => set({ loading }),
-  setSpeed: (speed) => set({ speed }),
-  setNormalization: (normalization) => set({ normalization }),
+  toggleShuffle: () => set((state) => {
+    const current = state.queueDetached ? undefined : state.queue[state.queueIndex];
+    const queue = state.shuffle
+      ? [...state.originalQueue]
+      : shuffledQueue(state.queue, current ? state.queueIndex : -1);
+    return { shuffle: !state.shuffle, queue, queueIndex: current ? queue.indexOf(current) : -1 };
+  }),
   setCrossfade: (crossfade) => set({ crossfade }),
-  setSleepTimer: (sleepTimer) => set({ sleepTimer }),
+  setSleepTimer: (sleepTimer) => set({
+    sleepTimer,
+    sleepDeadline: typeof sleepTimer === 'number' ? Date.now() + sleepTimer * 60000 : null,
+  }),
   setLyricsOffset: (lyricsOffset) => set({ lyricsOffset }),
   setLyricsFontSize: (lyricsFontSize) => set({ lyricsFontSize }),
-  addToHistory: (track) =>
-    set((s) => {
-      const filtered = s.history.filter((t) => t.id !== track.id);
-      return { history: [track, ...filtered].slice(0, 30) };
-    }),
-
-  nextTrack: () => {
-    const { queue, queueIndex, repeat, shuffle } = get();
-    if (queue.length === 0) return null;
-    if (repeat === 'one') return queue[queueIndex];
-    let next: number;
-    if (shuffle) {
-      next = Math.floor(Math.random() * queue.length);
-    } else {
-      next = queueIndex + 1;
-    }
-    if (next >= queue.length) {
-      if (repeat === 'all') next = 0;
-      else return null;
-    }
-    set({ queueIndex: next });
-    return queue[next];
-  },
-
-  prevTrack: () => {
-    const { queue, queueIndex, position } = get();
-    if (queue.length === 0) return null;
-    // If more than 3s in, restart current track
-    if (position > 3) return queue[queueIndex];
-    const prev = Math.max(0, queueIndex - 1);
-    set({ queueIndex: prev });
-    return queue[prev];
-  },
 }));
+
+if (storage) {
+  let pending = false;
+  usePlayerStore.subscribe((state, previous) => {
+    if (!pending && (state.queue !== previous.queue || state.currentTrack !== previous.currentTrack ||
+      state.queueIndex !== previous.queueIndex || state.queueDetached !== previous.queueDetached ||
+      state.repeat !== previous.repeat || state.shuffle !== previous.shuffle ||
+      state.volume !== previous.volume || state.speed !== previous.speed || state.normalization !== previous.normalization)) {
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        writePlayerSession(storage, usePlayerStore.getState());
+      });
+    }
+  });
+}
+
+export function nextQueueIndex(state: PlayerSession, automatic: boolean) {
+  if (automatic && state.repeat === 'one' && !state.queueDetached) return state.queueIndex;
+  if (state.queueIndex + 1 < state.queue.length) return state.queueIndex + 1;
+  return state.repeat === 'all' && state.queue.length ? 0 : -1;
+}
 
 interface UIState {
   page: string;

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { setupPlayerIPC, cleanupMpv } from './player';
+import { setupPlayerIPC } from './player';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupLibraryIPC } from './library';
 import { setupLyricsIPC } from './lyrics';
@@ -26,6 +26,7 @@ if (!gotTheLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let cleanupPlayback = () => {};
 const isDev = process.env.NODE_ENV === 'development';
 
 let cachedIconPath: string | null = null;
@@ -49,7 +50,7 @@ function resolveIconPath(): string {
 function createWindow() {
   const iconPath = resolveIconPath();
 
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 900,
@@ -62,40 +63,29 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false, // Required for streaming audio URLs
     },
     icon: iconPath || undefined,
   });
+  mainWindow = win;
 
-  // Fast display: show immediately once ready, or after 150ms max to prevent perceived delay
-  let shown = false;
-  const showWindow = () => {
-    if (!shown && mainWindow && !mainWindow.isDestroyed()) {
-      shown = true;
-      mainWindow.show();
-    }
-  };
-
-  mainWindow.once('ready-to-show', showWindow);
-  setTimeout(showWindow, 150);
-
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.error(`Renderer failed to load: [${code}] ${desc} at ${url}`);
   });
-  mainWindow.on('close', () => {
-    console.log('Main window received close event');
+  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) cleanupPlayback();
+  });
+  win.webContents.on('render-process-gone', () => cleanupPlayback());
+  win.on('closed', () => {
+    mainWindow = null;
+    cleanupPlayback();
   });
 
-  if (isDev) {
-    mainWindow.loadURL('http://localhost:5173').catch(() => {
-      mainWindow?.loadFile(path.join(__dirname, '../renderer/index.html'));
-    });
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
-  }
-
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+  const loadFile = () => win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  const load = isDev ? win.loadURL('http://localhost:5173').catch(() => {
+    if (!win.isDestroyed()) return loadFile();
+  }) : loadFile();
+  void load.catch((error) => {
+    if (!win.isDestroyed()) console.error('Could not open ArchiveTune:', error);
   });
 }
 
@@ -120,10 +110,8 @@ process.on('unhandledRejection', (reason) => {
 });
 
 app.whenReady().then(() => {
-  createWindow();
-
   // Register all IPC handlers
-  setupPlayerIPC();
+  cleanupPlayback = setupPlayerIPC(() => mainWindow?.webContents);
   setupYTMusicIPC();
   setupLibraryIPC();
   setupLyricsIPC();
@@ -161,23 +149,20 @@ app.whenReady().then(() => {
 
   // Open external URL in default browser
   ipcMain.on('shell:openExternal', (_event, url: string) => {
-    shell.openExternal(url);
+    const target = URL.canParse(url) ? new URL(url) : null;
+    if (target && (target.protocol === 'https:' || target.protocol === 'http:')) {
+      void shell.openExternal(target.href).catch((error) => console.error('Could not open link:', error));
+    }
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!mainWindow) createWindow();
   });
+  createWindow();
 });
 
-app.on('before-quit', () => {
-  cleanupMpv();
-});
-
-app.on('will-quit', () => {
-  cleanupMpv();
-});
+app.on('before-quit', () => cleanupPlayback());
 
 app.on('window-all-closed', () => {
-  cleanupMpv();
   if (process.platform !== 'darwin') app.quit();
 });

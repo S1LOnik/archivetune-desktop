@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Play,
   Pause,
@@ -13,7 +13,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
-import { usePlayer } from '../lib/usePlayer';
+import { playerActions } from '../lib/player-controller';
+import TrackArtwork from './TrackArtwork';
 
 function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -32,12 +33,19 @@ export default function MiniPlayer() {
     sleepTimer,
     speed,
     normalization,
+    loading,
+    playbackError,
   } = usePlayerStore();
 
-  const { pause, resume, seek, skipNext, skipPrev, downloadCurrentTrack } = usePlayer();
+  const { pause, resume, seek, skipNext, skipPrev, downloadCurrentTrack } = playerActions;
   const { setShowNowPlaying } = useUIStore();
   const [downloading, setDownloading] = useState(false);
   const [downloadDone, setDownloadDone] = useState(false);
+  useEffect(() => {
+    if (!downloadDone) return;
+    const timer = setTimeout(() => setDownloadDone(false), 3000);
+    return () => clearTimeout(timer);
+  }, [downloadDone]);
 
   const handleSeek = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -46,21 +54,12 @@ export default function MiniPlayer() {
     [seek]
   );
 
-  const handleVolume = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const vol = parseFloat(e.target.value);
-    usePlayerStore.getState().setVolume(vol);
-    await window.electronAPI?.player.setVolume(vol);
-  }, []);
-
   const handleQuickDownload = async () => {
     if (downloading || !currentTrack) return;
     setDownloading(true);
     const res = await downloadCurrentTrack();
     setDownloading(false);
-    if (res?.ok) {
-      setDownloadDone(true);
-      setTimeout(() => setDownloadDone(false), 3000);
-    }
+    if (res?.ok) setDownloadDone(true);
   };
 
   if (!currentTrack) return null;
@@ -80,7 +79,9 @@ export default function MiniPlayer() {
           min={0}
           max={duration || 1}
           step={0.5}
-          value={position}
+          value={Math.min(position, duration || 1)}
+          disabled={loading || duration <= 0}
+          aria-label="Seek"
           onChange={handleSeek}
           className="absolute inset-0 opacity-0 w-full cursor-pointer"
         />
@@ -90,18 +91,17 @@ export default function MiniPlayer() {
         {/* Thumbnail + info */}
         <button
           onClick={() => setShowNowPlaying(true)}
+          aria-label="Open now playing"
           className="flex items-center gap-3 flex-1 min-w-0 hover:opacity-85 transition-opacity text-left"
         >
           <div className="w-10 h-10 rounded-lg bg-surface-container-high overflow-hidden shrink-0 relative">
-            {currentTrack.thumbnail ? (
-              <img src={currentTrack.thumbnail} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-primary">♪</div>
-            )}
+            <TrackArtwork src={currentTrack.thumbnail} />
           </div>
           <div className="min-w-0">
             <p className="text-sm font-semibold text-on-surface truncate">{currentTrack.title}</p>
-            <p className="text-xs text-on-surface-variant truncate">{currentTrack.artist}</p>
+            <p className="text-xs text-on-surface-variant truncate" title={playbackError ?? undefined}>
+              {playbackError ?? (loading ? 'Loading audio…' : currentTrack.artist)}
+            </p>
           </div>
           <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
         </button>
@@ -163,6 +163,7 @@ export default function MiniPlayer() {
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={skipPrev}
+            aria-label="Previous track"
             className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
           >
             <SkipBack size={18} />
@@ -170,13 +171,16 @@ export default function MiniPlayer() {
 
           <button
             onClick={isPlaying ? pause : resume}
-            className="w-10 h-10 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 shadow-md transition-opacity"
+            disabled={loading}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            className="w-10 h-10 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 disabled:opacity-50 shadow-md transition-opacity"
           >
             {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
           </button>
 
           <button
             onClick={skipNext}
+            aria-label="Next track"
             className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
           >
             <SkipForward size={18} />
@@ -197,7 +201,8 @@ export default function MiniPlayer() {
             max={1}
             step={0.01}
             value={volume}
-            onChange={handleVolume}
+            onChange={(event) => playerActions.changeVolume(parseFloat(event.target.value))}
+            aria-label="Volume"
             className="w-20 accent-primary cursor-pointer"
           />
         </div>

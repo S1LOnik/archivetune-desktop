@@ -3,13 +3,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Heart, ListMusic, LogIn, LogOut, Key, CheckCircle2, AlertCircle, Play, ChevronLeft } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
 import { Track } from '../store';
-import { usePlayer } from '../lib/usePlayer';
+import { playerActions } from '../lib/player-controller';
 import { usePlayerStore } from '../store';
 
 export default function SpotifyPage() {
   const queryClient = useQueryClient();
-  const { playTrack } = usePlayer();
-  const { setQueue } = usePlayerStore();
+  const { playTrack } = playerActions;
+  const { setQueue } = usePlayerStore.getState();
 
   const [activeTab, setActiveTab] = useState<'liked' | 'playlists'>('liked');
   const [selectedPlaylist, setSelectedPlaylist] = useState<{ id: string; name: string } | null>(null);

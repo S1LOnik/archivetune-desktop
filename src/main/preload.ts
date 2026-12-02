@@ -1,4 +1,27 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { PlayerAPI, PlayerEnded, PlayerStatus } from '../player-api';
+
+const player: PlayerAPI = {
+  play: (track, id, position) => ipcRenderer.invoke('player:play', track, id, position),
+  prepare: (id, next) => ipcRenderer.invoke('player:prepare', id, next),
+  pause: (id) => ipcRenderer.invoke('player:pause', id),
+  resume: (id) => ipcRenderer.invoke('player:resume', id),
+  stop: (id) => ipcRenderer.invoke('player:stop', id),
+  seek: (id, seconds) => ipcRenderer.invoke('player:seek', id, seconds),
+  configure: (settings) => ipcRenderer.invoke('player:configure', settings),
+  downloadTrack: (track) => ipcRenderer.invoke('player:downloadTrack', track),
+  onProgress: (callback) => {
+    const handler = (_event: IpcRendererEvent, status: PlayerStatus) => callback(status);
+    ipcRenderer.on('player:progress', handler);
+    return () => { ipcRenderer.removeListener('player:progress', handler); };
+  },
+  onEnded: (callback) => {
+    const handler = (_event: IpcRendererEvent, ended: PlayerEnded) => callback(ended);
+    ipcRenderer.on('player:ended', handler);
+    return () => { ipcRenderer.removeListener('player:ended', handler); };
+  },
+};
+
 
 /**
  * Expose a safe API to the renderer via contextBridge.
@@ -10,29 +33,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   maximize: () => ipcRenderer.send('window:maximize'),
   close: () => ipcRenderer.send('window:close'),
 
-  // Player
-  player: {
-    play: (url: string, meta: object) => ipcRenderer.invoke('player:play', url, meta),
-    pause: () => ipcRenderer.invoke('player:pause'),
-    resume: () => ipcRenderer.invoke('player:resume'),
-    stop: () => ipcRenderer.invoke('player:stop'),
-    seek: (seconds: number) => ipcRenderer.invoke('player:seek', seconds),
-    setVolume: (vol: number) => ipcRenderer.invoke('player:setVolume', vol),
-    setSpeed: (speed: number) => ipcRenderer.invoke('player:setSpeed', speed),
-    setNormalization: (enabled: boolean) => ipcRenderer.invoke('player:setNormalization', enabled),
-    downloadTrack: (track: object) => ipcRenderer.invoke('player:downloadTrack', track),
-    getStatus: () => ipcRenderer.invoke('player:getStatus'),
-    onProgress: (cb: (info: object) => void) => {
-      const handler = (_e: any, info: any) => cb(info);
-      ipcRenderer.on('player:progress', handler);
-      return () => ipcRenderer.removeListener('player:progress', handler);
-    },
-    onEnded: (cb: () => void) => {
-      const handler = () => cb();
-      ipcRenderer.on('player:ended', handler);
-      return () => ipcRenderer.removeListener('player:ended', handler);
-    },
-  },
+  player,
 
   // YouTube Music Live
   ytmusic: {

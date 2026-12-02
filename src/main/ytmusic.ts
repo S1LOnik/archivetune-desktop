@@ -11,6 +11,7 @@
 import { ipcMain } from 'electron';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { cacheLiveCategories } from './live-category-cache';
 
 const execFileAsync = promisify(execFile);
 const YT_DLP = 'yt-dlp';
@@ -110,11 +111,8 @@ async function parseYtdlpOutput(stdout: string, filterDuration = true): Promise<
   }).filter(Boolean) as SearchResult[];
 }
 
-const categoryCache = new Map<string, { data: SearchResult[]; timestamp: number }>();
-const CACHE_TTL_MS = 8 * 60 * 1000; // 8 minutes live cache
-
 async function fetchCategoryOnline(category: string): Promise<SearchResult[]> {
-  const queries = CATEGORY_QUERIES[category] || [`ytsearch30:${category} top songs 2026 -jukebox`];
+  const queries = Object.hasOwn(CATEGORY_QUERIES, category) ? CATEGORY_QUERIES[category] : [`ytsearch30:${category} top songs 2026 -jukebox`];
   const filterDuration = category !== 'mixes';
 
   for (const target of queries) {
@@ -135,11 +133,8 @@ async function fetchCategoryOnline(category: string): Promise<SearchResult[]> {
     try {
       const { stdout } = await execFileAsync(YT_DLP, args, { timeout: 35000, maxBuffer: 15 * 1024 * 1024 });
       const results = await parseYtdlpOutput(stdout, filterDuration);
-      if (results.length > 0) {
-        categoryCache.set(category, { data: results, timestamp: Date.now() });
-        return results;
-      }
-    } catch (err) {
+      if (results.length > 0) return results;
+    } catch {
       console.warn(`Query ${target} failed, trying next...`);
     }
   }
@@ -147,23 +142,10 @@ async function fetchCategoryOnline(category: string): Promise<SearchResult[]> {
   return [];
 }
 
-export async function getLiveCategory(category = 'trending', forceRefresh = false): Promise<SearchResult[]> {
-  const cached = categoryCache.get(category);
-  if (!forceRefresh && cached && cached.data.length > 0 && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.data;
-  }
+const loadCategory = cacheLiveCategories(fetchCategoryOnline);
 
-  const live = await fetchCategoryOnline(category);
-  if (live.length > 0) {
-    return live;
-  }
-
-  // If live fetch failed but we have cached data, fallback to cache
-  if (cached && cached.data.length > 0) {
-    return cached.data;
-  }
-
-  return [];
+export function getLiveCategory(category = 'trending', forceRefresh = false): Promise<SearchResult[]> {
+  return loadCategory(category, forceRefresh);
 }
 
 export async function searchYouTubeMusic(query: string): Promise<SearchResult[]> {
@@ -180,7 +162,7 @@ export async function searchYouTubeMusic(query: string): Promise<SearchResult[]>
   return await parseYtdlpOutput(stdout);
 }
 
-export async function getStreamUrl(videoId: string): Promise<string> {
+export async function getStreamUrl(videoId: string, signal?: AbortSignal): Promise<string> {
   const url = `https://www.youtube.com/watch?v=${videoId}`;
   const { stdout } = await execFileAsync(YT_DLP, [
     '--no-playlist',
@@ -188,7 +170,7 @@ export async function getStreamUrl(videoId: string): Promise<string> {
     '--get-url',
     '--quiet',
     url,
-  ], { timeout: 30000 });
+  ], { timeout: 30000, signal });
 
   const streamUrl = stdout.trim().split('\n')[0];
   if (!streamUrl) throw new Error('Failed to resolve audio stream URL');

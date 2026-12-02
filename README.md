@@ -89,6 +89,17 @@ npm run dist:linux
 ```
 The output package (`ArchiveTune-1.0.0.AppImage` / `.deb`) will be located in the `release/` directory.
 
+### Verification
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run test:e2e
+```
+
+The headless Electron suite requires Linux, `mpv`, `xvfb-run`, and `xauth`. It uses generated audio files, a loopback HTTP server, and mpv's null audio output.
+
 ---
 
 ## 🛠️ Architecture
@@ -98,7 +109,9 @@ archivetune-linux/
 ├── src/
 │   ├── main/                  # Electron Main Process (Node.js)
 │   │   ├── index.ts           # Window lifecycle, IPC registration
-│   │   ├── player.ts          # mpv IPC socket engine (--idle, gapless)
+│   │   ├── player.ts          # Playback IPC handlers and stream resolution
+│   │   ├── playback.ts        # Track sessions, native playlist and recovery
+│   │   ├── mpv.ts             # mpv process and JSON IPC transport
 │   │   ├── ytmusic.ts         # yt-dlp YouTube Music resolver & search
 │   │   ├── library.ts         # Local music directory recursive scanner
 │   │   ├── lyrics.ts          # LRCLib synced lyrics fetcher & LRC parser
@@ -109,7 +122,7 @@ archivetune-linux/
 │       ├── components/        # TitleBar, Sidebar, MiniPlayer, NowPlayingOverlay, TrackRow
 │       ├── pages/             # HomePage, SearchPage, LibraryPage, SettingsPage
 │       ├── store/             # Zustand player, UI, and library stores
-│       ├── lib/               # usePlayer React hook
+│       ├── lib/               # Playback actions and app-level event subscription
 │       └── styles/            # globals.css with Material You CSS variables
 │
 ├── assets/                    # App icons & branding resources

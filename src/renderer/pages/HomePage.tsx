@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Flame, Globe2, Music, Sparkles, Coffee, Radio, Play, RefreshCw, History, Heart, Disc3 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
 import { Track } from '../store';
-import { usePlayer } from '../lib/usePlayer';
+import { playerActions } from '../lib/player-controller';
 import { usePlayerStore } from '../store';
 
 const CATEGORIES = [
@@ -21,8 +21,9 @@ export default function HomePage() {
   const queryClient = useQueryClient();
   const [selectedCategory, setSelectedCategory] = useState('trending');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const { playTrack } = usePlayer();
-  const { setQueue, history } = usePlayerStore();
+  const { playTrack } = playerActions;
+  const { setQueue } = usePlayerStore.getState();
+  const history = usePlayerStore((state) => state.history);
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours();

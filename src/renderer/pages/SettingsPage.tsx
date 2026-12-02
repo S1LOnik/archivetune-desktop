@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, usePlayerStore } from '../store';
-import { usePlayer } from '../lib/usePlayer';
+import { playerActions } from '../lib/player-controller';
 
 const SEED_COLORS = [
   { name: 'Lavender', hex: '#cbb9f5' },
@@ -36,7 +36,7 @@ export default function SettingsPage() {
     lyricsOffset,
     setLyricsOffset,
   } = usePlayerStore();
-  const { toggleNormalization } = usePlayer();
+  const { toggleNormalization } = playerActions;
 
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');

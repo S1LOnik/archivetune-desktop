@@ -11,7 +11,6 @@ import {
   Moon,
   Download,
   Gauge,
-  Sliders,
   ChevronUp,
   ChevronDown,
   Trash2,
@@ -20,9 +19,11 @@ import {
   Music2,
   Sparkles,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { usePlayerStore, useUIStore } from '../store';
-import { usePlayer } from '../lib/usePlayer';
+import { playerActions } from '../lib/player-controller';
+import { useShallow } from 'zustand/react/shallow';
+import TrackArtwork from './TrackArtwork';
 
 interface LyricLine {
   time: number;
@@ -52,6 +53,8 @@ export default function NowPlayingOverlay() {
     isPlaying,
     position,
     duration,
+    loading,
+    playbackError,
     repeat,
     shuffle,
     speed,
@@ -77,7 +80,7 @@ export default function NowPlayingOverlay() {
     changeSpeed,
     toggleNormalization,
     downloadCurrentTrack,
-  } = usePlayer();
+  } = playerActions;
 
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [lyricsSource, setLyricsSource] = useState('');
@@ -100,16 +103,19 @@ export default function NowPlayingOverlay() {
   // Fetch lyrics when track changes
   useEffect(() => {
     if (!currentTrack) return;
+    let active = true;
     setLyrics([]);
     setLyricsSource('');
     window.electronAPI?.lyrics
       .get(currentTrack.title, currentTrack.artist, currentTrack.duration)
       .then((res) => {
+        if (!active) return;
         setLyrics(res.synced || []);
         setLyricsSource(res.source || '');
       })
       .catch(() => {});
-  }, [currentTrack?.id, currentTrack?.title]);
+    return () => { active = false; };
+  }, [currentTrack]);
 
   // Auto-scroll lyrics smoothly to center
   useEffect(() => {
@@ -133,18 +139,21 @@ export default function NowPlayingOverlay() {
       if (res?.ok) {
         setDownloadState('done');
         setDownloadMsg('Saved to ~/Music');
-        setTimeout(() => setDownloadState('idle'), 4000);
       } else {
         setDownloadState('error');
         setDownloadMsg(res?.error || 'Download failed');
-        setTimeout(() => setDownloadState('idle'), 4000);
       }
     } catch {
       setDownloadState('error');
       setDownloadMsg('Download failed');
-      setTimeout(() => setDownloadState('idle'), 4000);
     }
   };
+
+  useEffect(() => {
+    if (downloadState !== 'done' && downloadState !== 'error') return;
+    const timer = setTimeout(() => setDownloadState('idle'), 4000);
+    return () => clearTimeout(timer);
+  }, [downloadState]);
 
   if (!currentTrack) return null;
 
@@ -178,11 +187,9 @@ export default function NowPlayingOverlay() {
       >
         <div className="absolute inset-0 bg-surface/85 backdrop-blur-3xl" />
         <div className="relative z-10 w-full max-w-sm aspect-square rounded-3xl overflow-hidden shadow-2xl now-playing-glow border border-outline-variant/30">
-          {currentTrack.thumbnail ? (
-            <img src={currentTrack.thumbnail} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <div className="w-full h-full bg-surface-container-highest flex items-center justify-center text-8xl">🎵</div>
-          )}
+          <div className="h-full bg-surface-container-highest text-8xl">
+            <TrackArtwork src={currentTrack.thumbnail} fallback="♫" />
+          </div>
         </div>
       </div>
 
@@ -338,6 +345,9 @@ export default function NowPlayingOverlay() {
         <div className="mb-4">
           <h1 className="text-2xl font-bold text-on-surface mb-1 truncate">{currentTrack.title}</h1>
           <p className="text-base text-on-surface-variant truncate">{currentTrack.artist}</p>
+          {(loading || playbackError) && (
+            <p role="status" className="text-sm text-on-surface-variant">{playbackError ?? 'Loading audio…'}</p>
+          )}
           {currentTrack.album && (
             <p className="text-xs text-on-surface-variant/80 mt-0.5 truncate">{currentTrack.album}</p>
           )}
@@ -350,7 +360,9 @@ export default function NowPlayingOverlay() {
             min={0}
             max={duration || 1}
             step={0.5}
-            value={position}
+            value={Math.min(position, duration || 1)}
+            disabled={loading || duration <= 0}
+            aria-label="Seek"
             onChange={(e) => seek(parseFloat(e.target.value))}
             className="w-full accent-primary cursor-pointer"
           />
@@ -379,7 +391,9 @@ export default function NowPlayingOverlay() {
           </button>
           <button
             onClick={isPlaying ? pause : resume}
-            className="w-14 h-14 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 shadow-xl transition-all"
+            disabled={loading}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            className="w-14 h-14 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 disabled:opacity-50 shadow-xl transition-all"
           >
             {isPlaying ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
           </button>
@@ -531,8 +545,11 @@ export default function NowPlayingOverlay() {
 }
 
 function QueueList() {
-  const { queue, queueIndex, setQueue, reorderQueue, removeFromQueue, clearQueue } = usePlayerStore();
-  const { playTrack } = usePlayer();
+  const { queue, queueIndex, queueDetached } = usePlayerStore(useShallow(({ queue, queueIndex, queueDetached }) => ({
+    queue, queueIndex, queueDetached,
+  })));
+  const { selectQueueIndex, reorderQueue, removeFromQueue, clearQueue } = usePlayerStore.getState();
+  const { playTrack } = playerActions;
 
   if (queue.length === 0) {
     return (
@@ -558,7 +575,7 @@ function QueueList() {
       </div>
 
       {queue.map((track, i) => {
-        const isCurrent = i === queueIndex;
+        const isCurrent = !queueDetached && i === queueIndex;
         return (
           <div
             key={`${track.id}-${i}`}
@@ -571,17 +588,13 @@ function QueueList() {
             {/* Play indicator / Thumbnail */}
             <button
               onClick={() => {
-                setQueue(queue, i);
+                selectQueueIndex(i);
                 playTrack(track);
               }}
               className="flex items-center gap-3 flex-1 min-w-0 text-left"
             >
               <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-surface-container-high relative">
-                {track.thumbnail ? (
-                  <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-primary">♪</div>
-                )}
+                <TrackArtwork src={track.thumbnail} />
                 {isCurrent && (
                   <div className="absolute inset-0 bg-primary/40 flex items-center justify-center">
                     <div className="w-2 h-2 rounded-full bg-white animate-ping" />

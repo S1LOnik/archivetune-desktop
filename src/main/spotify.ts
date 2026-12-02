@@ -196,7 +196,7 @@ async function getValidToken(): Promise<string> {
   try {
     const token = await refreshWebTokenSilently();
     return token;
-  } catch (err) {
+  } catch {
     // If we have an existing accessToken, fall back to it
     if (cfg.accessToken) {
       return cfg.accessToken;
@@ -227,7 +227,7 @@ async function spotifyApi(endpoint: string, retries = 2): Promise<any> {
  * SpotifyPlaybackResolver:
  * Resolves a Spotify track (title, artist) to a YouTube Music stream URL via yt-dlp
  */
-export async function resolveSpotifyTrackToStream(track: { title: string; artist: string }): Promise<{ url: string; id: string }> {
+export async function resolveSpotifyTrackToStream(track: { title: string; artist: string }, signal?: AbortSignal): Promise<{ url: string; id: string }> {
   const query = `ytsearch1:${track.artist} - ${track.title} official audio`;
 
   const searchOut = await execFileAsync('yt-dlp', [
@@ -237,7 +237,7 @@ export async function resolveSpotifyTrackToStream(track: { title: string; artist
     'ytsearch',
     '--no-playlist',
     '--quiet',
-  ], { timeout: 30000 });
+  ], { timeout: 30000, signal });
 
   const info = JSON.parse(searchOut.stdout);
   const videoId = info.id;
@@ -249,10 +249,10 @@ export async function resolveSpotifyTrackToStream(track: { title: string; artist
     '--get-url',
     '--quiet',
     `https://www.youtube.com/watch?v=${videoId}`,
-  ], { timeout: 30000 });
+  ], { timeout: 30000, signal });
 
   return {
-    url: urlOut.stdout.trim(),
+    url: urlOut.stdout.trim().split('\n')[0],
     id: videoId,
   };
 }

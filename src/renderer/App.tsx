@@ -10,8 +10,8 @@ import SearchPage from './pages/SearchPage';
 import SpotifyPage from './pages/SpotifyPage';
 import LibraryPage from './pages/LibraryPage';
 import SettingsPage from './pages/SettingsPage';
-import { useUIStore } from './store';
-import { usePlayer, usePlayerEvents } from './lib/usePlayer';
+import { usePlayerStore, useUIStore } from './store';
+import { usePlayerEvents } from './lib/usePlayer';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,7 +22,7 @@ const queryClient = new QueryClient({
 function AppContent() {
   usePlayerEvents();
   const { showNowPlaying } = useUIStore();
-  const { currentTrack } = usePlayer();
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
 
   return (
     <div className="flex flex-col h-full bg-surface text-on-surface overflow-hidden select-none">
