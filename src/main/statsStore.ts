@@ -197,9 +197,17 @@ export class StatsStore {
     const incoming = Array.isArray(req.events) ? req.events : [];
 
     const justPushedUuids = new Set<string>();
+    const stalePeerUuids = new Set<string>();
     for (const ev of incoming) {
-      if (ev && typeof ev.eventUuid === 'string') {
-        justPushedUuids.add(ev.eventUuid);
+      if (ev && typeof ev.eventUuid === 'string' && ev.eventUuid) {
+        const incomingPlayTime = Math.max(0, Math.round(Number(ev.playTimeMs) || 0));
+        const existing = this.eventsMap.get(ev.eventUuid);
+        if (!existing || incomingPlayTime >= existing.playTimeMs) {
+          justPushedUuids.add(ev.eventUuid);
+        } else {
+          // Desktop holds strictly larger playTimeMs: do not suppress, ensure peer receives it
+          stalePeerUuids.add(ev.eventUuid);
+        }
       }
     }
 
@@ -210,7 +218,10 @@ export class StatsStore {
 
     const matching: ConnectStatsEvent[] = [];
     for (const ev of this.eventsMap.values()) {
-      if (ev.updatedAtMs > sinceCursor && !justPushedUuids.has(ev.eventUuid)) {
+      if (
+        stalePeerUuids.has(ev.eventUuid) ||
+        (ev.updatedAtMs > sinceCursor && !justPushedUuids.has(ev.eventUuid))
+      ) {
         matching.push(ev);
       }
     }

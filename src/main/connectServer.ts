@@ -295,23 +295,16 @@ export class ConnectServer {
       this.avahiProc = null;
     }
 
-    // 2. UDP broadcast beacon fallback on port 27482
+    // 2. UDP broadcast beacon fallback on port 27482 (all IPv4 subnets + 255.255.255.255)
     try {
       const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
       sock.on('error', () => {
         /* ignore UDP beacon errors in restricted environments */
       });
-      sock.bind(() => {
-        try {
-          sock.setBroadcast(true);
-        } catch {
-          /* ignore */
-        }
-      });
       this.udpSocket = sock;
 
       const sendBeacon = () => {
-        if (!this.udpSocket || !this.running) return;
+        if (!this.udpSocket || this.udpSocket !== sock || !this.running) return;
         const packet = Buffer.from(
           JSON.stringify({
             type: 'archivetune_beacon',
@@ -322,15 +315,27 @@ export class ConnectServer {
           }),
           'utf8'
         );
-        try {
-          this.udpSocket.send(packet, 0, packet.length, UDP_BEACON_PORT, '255.255.255.255');
-        } catch {
-          /* ignore */
+        const targets = getBroadcastAddresses();
+        for (const targetIp of targets) {
+          try {
+            sock.send(packet, 0, packet.length, UDP_BEACON_PORT, targetIp);
+          } catch {
+            /* ignore per-interface send errors */
+          }
         }
       };
 
-      sendBeacon();
-      this.udpTimer = setInterval(sendBeacon, UDP_BEACON_INTERVAL_MS);
+      sock.bind(() => {
+        if (!this.running || this.udpSocket !== sock) return;
+        try {
+          sock.setBroadcast(true);
+        } catch {
+          /* ignore */
+        }
+        sendBeacon();
+        if (this.udpTimer) clearInterval(this.udpTimer);
+        this.udpTimer = setInterval(sendBeacon, UDP_BEACON_INTERVAL_MS);
+      });
     } catch {
       this.udpSocket = null;
     }
@@ -552,10 +557,14 @@ export class ConnectServer {
         });
 
         if (msg.state) {
-          this.remoteStates.set(deviceId, msg.state);
           if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
             this.switchActiveDevice(deviceId, 'hello-active');
           }
+          this.remoteStates.set(deviceId, {
+            ...msg.state,
+            deviceId,
+            isActive: this.activeDeviceId === deviceId,
+          });
         }
 
         const welcome: WsWelcomeMessage = {
@@ -585,15 +594,22 @@ export class ConnectServer {
       case 'state_update': {
         if (!msg.state) return;
         const deviceId = msg.state.deviceId || client.auth.deviceId;
-        this.remoteStates.set(deviceId, msg.state);
 
         if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
           this.switchActiveDevice(deviceId, 'local-play');
+          this.broadcastDevicesUpdate();
         }
+
+        const normalizedState: PlaybackState = {
+          ...msg.state,
+          deviceId,
+          isActive: this.activeDeviceId === deviceId,
+        };
+        this.remoteStates.set(deviceId, normalizedState);
 
         const broadcast: WsStateUpdateMessage = {
           type: 'state_update',
-          state: msg.state,
+          state: normalizedState,
         };
         this.wsServer?.broadcastJson(broadcast, client.id);
         this.emitStatus();
@@ -993,6 +1009,44 @@ export class ConnectServer {
       req.on('error', () => resolve(null));
     });
   }
+}
+
+export function ipv4ToBroadcast(address: string, netmask: string): string | null {
+  const ipParts = address.split('.').map(Number);
+  const maskParts = netmask.split('.').map(Number);
+  if (
+    ipParts.length !== 4 ||
+    maskParts.length !== 4 ||
+    ipParts.some((n) => Number.isNaN(n) || n < 0 || n > 255) ||
+    maskParts.some((n) => Number.isNaN(n) || n < 0 || n > 255)
+  ) {
+    return null;
+  }
+  const ipInt = ((ipParts[0] << 24) | (ipParts[1] << 16) | (ipParts[2] << 8) | ipParts[3]) >>> 0;
+  const maskInt = ((maskParts[0] << 24) | (maskParts[1] << 16) | (maskParts[2] << 8) | maskParts[3]) >>> 0;
+  const bcastInt = (ipInt | (~maskInt >>> 0)) >>> 0;
+  return [
+    (bcastInt >>> 24) & 255,
+    (bcastInt >>> 16) & 255,
+    (bcastInt >>> 8) & 255,
+    bcastInt & 255,
+  ].join('.');
+}
+
+export function getBroadcastAddresses(): string[] {
+  const targets = new Set<string>(['255.255.255.255']);
+  const ifaces = os.networkInterfaces();
+  for (const addrs of Object.values(ifaces)) {
+    if (!addrs) continue;
+    for (const addr of addrs) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (addr.netmask) {
+        const bcast = ipv4ToBroadcast(addr.address, addr.netmask);
+        if (bcast) targets.add(bcast);
+      }
+    }
+  }
+  return Array.from(targets);
 }
 
 export function getLocalAddresses(): Array<{

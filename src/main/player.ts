@@ -15,6 +15,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import { shouldEmitPlayerEnded } from '../shared/playerHelpers';
+
+export { shouldEmitPlayerEnded };
 
 const execFileAsync = promisify(execFile);
 const SOCKET_PATH = path.join(os.tmpdir(), `archivetune-mpv-${process.pid}.sock`);
@@ -191,9 +194,14 @@ async function startMpv(): Promise<void> {
           }
         }
         if (msg.event === 'end-file') {
-          isPlaying = false;
-          const win = BrowserWindow.getAllWindows()[0];
-          win?.webContents.send('player:ended');
+          if (shouldEmitPlayerEnded(msg)) {
+            isPlaying = false;
+            const win = BrowserWindow.getAllWindows()[0];
+            win?.webContents.send('player:ended');
+          } else if (msg.reason === 'error') {
+            isPlaying = false;
+            notifyProgress();
+          }
         }
         if (msg.event === 'playback-restart') {
           if (pendingAutoPlay) {

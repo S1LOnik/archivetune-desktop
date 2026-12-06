@@ -19,9 +19,13 @@ import {
   Check,
   Music2,
   Sparkles,
+  Smartphone,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { usePlayerStore, useUIStore } from '../store';
+import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
+import { createTrailingDebounce } from '../../shared/playerHelpers';
+import type { ConnectTrack } from '../../shared/connectProtocol';
 import { usePlayer } from '../lib/usePlayer';
 import VisualizerCanvas from './VisualizerCanvas';
 import ConnectDevicePopover from './ConnectDevicePopover';
@@ -81,6 +85,68 @@ export default function NowPlayingOverlay() {
     downloadCurrentTrack,
   } = usePlayer();
 
+  const connectStatus = useConnectStore((s) => s.status);
+  const localDeviceId = connectStatus?.deviceId ?? null;
+  const activeDeviceId = connectStatus?.activeDeviceId ?? localDeviceId;
+  const activeDevice = connectStatus?.devices.find((d) => d.deviceId === activeDeviceId);
+  const isRemoteControl = Boolean(
+    activeDeviceId && localDeviceId && activeDeviceId !== localDeviceId && activeDevice?.isOnline
+  );
+  const remoteState = isRemoteControl && activeDeviceId ? connectStatus?.states?.[activeDeviceId] : undefined;
+
+  const [remotePosSec, setRemotePosSec] = useState(0);
+  const [draggingSeek, setDraggingSeek] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isRemoteControl || !remoteState) return;
+    const update = () => {
+      setRemotePosSec(computeEffectivePositionMs(remoteState) / 1000);
+    };
+    update();
+    if (!remoteState.isPlaying) return;
+    const timer = setInterval(update, 250);
+    return () => clearInterval(timer);
+  }, [isRemoteControl, remoteState]);
+
+  const effectiveTrack =
+    isRemoteControl && remoteState?.currentTrack
+      ? {
+          id: remoteState.currentTrack.id,
+          title: remoteState.currentTrack.title,
+          artist: remoteState.currentTrack.artist,
+          album: remoteState.currentTrack.album ?? undefined,
+          thumbnail: remoteState.currentTrack.thumbnailUrl ?? undefined,
+          duration: remoteState.currentTrack.durationMs / 1000,
+          source: remoteState.currentTrack.source,
+        }
+      : currentTrack;
+
+  const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
+  const effectivePosition = draggingSeek ?? (isRemoteControl && remoteState ? remotePosSec : position);
+  const effectiveDuration =
+    isRemoteControl && remoteState?.currentTrack
+      ? remoteState.currentTrack.durationMs / 1000
+      : duration;
+  const effectiveRepeat: 'none' | 'one' | 'all' =
+    isRemoteControl && remoteState
+      ? remoteState.repeatMode === 'off'
+        ? 'none'
+        : remoteState.repeatMode
+      : repeat;
+  const effectiveShuffle = isRemoteControl && remoteState ? remoteState.shuffle : shuffle;
+  const effectiveQueueCount = isRemoteControl && remoteState ? remoteState.queue.length : queue.length;
+
+  const debouncedRemoteSeekRef = useRef(
+    createTrailingDebounce(150, (deviceId: string, sec: number) => {
+      window.electronAPI?.connect?.sendCommand(deviceId, 'seek', Math.round(sec * 1000));
+    })
+  );
+
+  useEffect(() => {
+    const d = debouncedRemoteSeekRef.current;
+    return () => d.cancel();
+  }, []);
+
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [lyricsSource, setLyricsSource] = useState('');
   const [showQueue, setShowQueue] = useState(false);
@@ -93,25 +159,25 @@ export default function NowPlayingOverlay() {
   const activeLyricRef = useRef<HTMLDivElement>(null);
 
   // Calculate active lyric with lyrics sync offset
-  const effectivePosition = position + (lyricsOffset / 1000);
+  const lyricPosition = effectivePosition + (lyricsOffset / 1000);
   const activeIndex = lyrics.reduce((acc, line, i) => {
-    if (line.time <= effectivePosition) return i;
+    if (line.time <= lyricPosition) return i;
     return acc;
   }, -1);
 
-  // Fetch lyrics when track changes
+  // Fetch lyrics when track changes (works for both local and remote tracks)
   useEffect(() => {
-    if (!currentTrack) return;
+    if (!effectiveTrack) return;
     setLyrics([]);
     setLyricsSource('');
     window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration)
+      .get(effectiveTrack.title, effectiveTrack.artist, effectiveTrack.duration)
       .then((res) => {
         setLyrics(res.synced || []);
         setLyricsSource(res.source || '');
       })
       .catch(() => {});
-  }, [currentTrack?.id, currentTrack?.title]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, effectiveTrack?.duration]);
 
   // Auto-scroll lyrics smoothly to center
   useEffect(() => {
@@ -120,10 +186,70 @@ export default function NowPlayingOverlay() {
     }
   }, [activeIndex]);
 
+  const handleSeekChange = (sec: number) => {
+    setDraggingSeek(sec);
+    if (isRemoteControl && activeDeviceId) {
+      setRemotePosSec(sec);
+      debouncedRemoteSeekRef.current.call(activeDeviceId, sec);
+      return;
+    }
+    seek(sec);
+  };
+
+  const handleSeekCommit = (sec: number) => {
+    setDraggingSeek(null);
+    if (isRemoteControl && activeDeviceId) {
+      debouncedRemoteSeekRef.current.cancel();
+      setRemotePosSec(sec);
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'seek', Math.round(sec * 1000));
+      return;
+    }
+    seek(sec);
+  };
+
+  const handleTogglePlay = () => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play');
+      return;
+    }
+    if (isPlaying) pause();
+    else resume();
+  };
+
+  const handleSkipPrev = () => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'previous');
+      return;
+    }
+    skipPrev();
+  };
+
+  const handleSkipNext = () => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'next');
+      return;
+    }
+    skipNext();
+  };
+
+  const handleToggleShuffle = () => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_shuffle', !effectiveShuffle);
+      return;
+    }
+    toggleShuffle();
+  };
+
   const nextRepeat = () => {
     const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
-    const idx = modes.indexOf(repeat);
-    setRepeat(modes[(idx + 1) % modes.length]);
+    const idx = modes.indexOf(effectiveRepeat);
+    const next = modes[(idx + 1) % modes.length];
+    if (isRemoteControl && activeDeviceId) {
+      const wireNext = next === 'none' ? 'off' : next;
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_repeat', wireNext);
+      return;
+    }
+    setRepeat(next);
   };
 
   const handleDownload = async () => {
@@ -148,7 +274,7 @@ export default function NowPlayingOverlay() {
     }
   };
 
-  if (!currentTrack) return null;
+  if (!effectiveTrack) return null;
 
   const fontSizes = {
     small: 'text-sm leading-relaxed',
@@ -173,15 +299,15 @@ export default function NowPlayingOverlay() {
       <div
         className="w-1/2 flex items-center justify-center p-12 bg-surface-container relative overflow-hidden"
         style={{
-          backgroundImage: currentTrack.thumbnail ? `url(${currentTrack.thumbnail})` : undefined,
+          backgroundImage: effectiveTrack.thumbnail ? `url(${effectiveTrack.thumbnail})` : undefined,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
         }}
       >
         <div className="absolute inset-0 bg-surface/85 backdrop-blur-3xl" />
         <div className="relative z-10 w-full max-w-sm aspect-square rounded-3xl overflow-hidden shadow-2xl now-playing-glow border border-outline-variant/30">
-          {currentTrack.thumbnail ? (
-            <img src={currentTrack.thumbnail} alt="" className="w-full h-full object-cover" />
+          {effectiveTrack.thumbnail ? (
+            <img src={effectiveTrack.thumbnail} alt="" className="w-full h-full object-cover" />
           ) : (
             <div className="w-full h-full bg-surface-container-highest flex items-center justify-center text-8xl">🎵</div>
           )}
@@ -364,12 +490,29 @@ export default function NowPlayingOverlay() {
           </div>
         )}
 
+        {isRemoteControl && activeDevice && (
+          <div className="flex items-center justify-between px-3.5 py-2 mb-3 rounded-xl bg-[#1DB954]/15 border border-[#1DB954]/30 text-xs">
+            <div className="flex items-center gap-2 text-[#1DB954] font-medium">
+              <Smartphone size={14} />
+              <span>Listening on {activeDevice.deviceName}</span>
+            </div>
+            {localDeviceId && (
+              <button
+                onClick={() => window.electronAPI?.connect?.transferPlayback(localDeviceId, true)}
+                className="px-2.5 py-1 rounded-full bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all"
+              >
+                Transfer to PC
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Track Title and Artist */}
         <div className="mb-4">
-          <h1 className="text-2xl font-bold text-on-surface mb-1 truncate">{currentTrack.title}</h1>
-          <p className="text-base text-on-surface-variant truncate">{currentTrack.artist}</p>
-          {currentTrack.album && (
-            <p className="text-xs text-on-surface-variant/80 mt-0.5 truncate">{currentTrack.album}</p>
+          <h1 className="text-2xl font-bold text-on-surface mb-1 truncate">{effectiveTrack.title}</h1>
+          <p className="text-base text-on-surface-variant truncate">{effectiveTrack.artist}</p>
+          {effectiveTrack.album && (
+            <p className="text-xs text-on-surface-variant/80 mt-0.5 truncate">{effectiveTrack.album}</p>
           )}
         </div>
 
@@ -378,43 +521,47 @@ export default function NowPlayingOverlay() {
           <input
             type="range"
             min={0}
-            max={duration || 1}
+            max={effectiveDuration || 1}
             step={0.5}
-            value={position}
-            onChange={(e) => seek(parseFloat(e.target.value))}
+            value={effectivePosition}
+            onChange={(e) => handleSeekChange(parseFloat(e.target.value))}
+            onMouseUp={(e) => handleSeekCommit(parseFloat((e.target as HTMLInputElement).value))}
+            onTouchEnd={(e) => handleSeekCommit(parseFloat((e.target as HTMLInputElement).value))}
             className="w-full accent-primary cursor-pointer"
           />
           <div className="flex justify-between text-xs text-on-surface-variant mt-1 tabular-nums">
-            <span>{formatTime(position)}</span>
-            <span>{formatTime(duration)}</span>
+            <span>{formatTime(effectivePosition)}</span>
+            <span>{formatTime(effectiveDuration)}</span>
           </div>
         </div>
 
         {/* Controls */}
         <div className="flex items-center justify-center gap-3 my-2">
           <button
-            onClick={toggleShuffle}
+            onClick={handleToggleShuffle}
             className={`w-10 h-10 flex items-center justify-center rounded-full transition-colors ${
-              shuffle ? 'text-primary' : 'text-on-surface-variant hover:bg-surface-container-high'
+              effectiveShuffle ? 'text-primary' : 'text-on-surface-variant hover:bg-surface-container-high'
             }`}
-            title={shuffle ? 'Shuffle On (Click to Undo)' : 'Shuffle Off'}
+            title={effectiveShuffle ? 'Shuffle On (Click to Undo)' : 'Shuffle Off'}
           >
             <Shuffle size={18} />
           </button>
           <button
-            onClick={skipPrev}
+            onClick={handleSkipPrev}
             className="w-12 h-12 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface transition-colors"
           >
             <SkipBack size={22} />
           </button>
           <button
-            onClick={isPlaying ? pause : resume}
-            className="w-14 h-14 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 shadow-xl transition-all"
+            onClick={handleTogglePlay}
+            className={`w-14 h-14 flex items-center justify-center rounded-full hover:opacity-90 shadow-xl transition-all ${
+              isRemoteControl ? 'bg-[#1DB954] text-black' : 'bg-primary text-on-primary'
+            }`}
           >
-            {isPlaying ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
+            {effectiveIsPlaying ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
           </button>
           <button
-            onClick={skipNext}
+            onClick={handleSkipNext}
             className="w-12 h-12 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface transition-colors"
           >
             <SkipForward size={22} />
@@ -422,12 +569,12 @@ export default function NowPlayingOverlay() {
           <button
             onClick={nextRepeat}
             className={`w-10 h-10 flex items-center justify-center rounded-full transition-colors relative ${
-              repeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:bg-surface-container-high'
+              effectiveRepeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:bg-surface-container-high'
             }`}
-            title={`Repeat: ${repeat}`}
+            title={`Repeat: ${effectiveRepeat}`}
           >
             <Repeat size={18} />
-            {repeat === 'one' && (
+            {effectiveRepeat === 'one' && (
               <span className="absolute bottom-0 right-0 text-[9px] font-bold bg-primary text-on-primary rounded-full w-4 h-4 flex items-center justify-center">
                 1
               </span>
@@ -456,7 +603,7 @@ export default function NowPlayingOverlay() {
                   : 'text-on-surface-variant hover:bg-surface-container-high'
               }`}
             >
-              <List size={14} /> Queue ({queue.length})
+              <List size={14} /> Queue ({effectiveQueueCount})
             </button>
           </div>
 
@@ -521,7 +668,7 @@ export default function NowPlayingOverlay() {
                   <div
                     key={i}
                     ref={i === activeIndex ? activeLyricRef : null}
-                    onClick={() => seek(line.time)}
+                    onClick={() => handleSeekCommit(line.time)}
                     className={`cursor-pointer transition-all duration-300 rounded-xl px-3 py-1.5 ${
                       i === activeIndex
                         ? `${activeFontSizes[lyricsFontSize]} text-primary scale-[1.03] shadow-sm bg-primary/10 font-bold`
@@ -552,7 +699,12 @@ export default function NowPlayingOverlay() {
         {/* Content area: Queue */}
         {showQueue && (
           <div className="flex-1 overflow-y-auto pr-1">
-            <QueueList />
+            <QueueList
+              isRemoteControl={isRemoteControl}
+              activeDeviceId={activeDeviceId}
+              remoteQueue={remoteState?.queue}
+              remoteIndex={remoteState?.currentIndex ?? -1}
+            />
           </div>
         )}
       </div>
@@ -560,9 +712,77 @@ export default function NowPlayingOverlay() {
   );
 }
 
-function QueueList() {
+function QueueList({
+  isRemoteControl,
+  activeDeviceId,
+  remoteQueue,
+  remoteIndex,
+}: {
+  isRemoteControl: boolean;
+  activeDeviceId: string | null;
+  remoteQueue?: ConnectTrack[];
+  remoteIndex: number;
+}) {
   const { queue, queueIndex, setQueue, reorderQueue, removeFromQueue, clearQueue } = usePlayerStore();
   const { playTrack } = usePlayer();
+
+  if (isRemoteControl) {
+    const items = remoteQueue ?? [];
+    if (items.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center h-full text-on-surface-variant text-sm py-12 gap-2">
+          <List size={32} className="text-primary/40" />
+          <p>Remote queue is empty</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-1.5 pb-8">
+        <div className="flex items-center justify-between pb-2 px-1">
+          <span className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+            Remote Queue ({items.length})
+          </span>
+        </div>
+
+        {items.map((track, i) => {
+          const isCurrent = i === remoteIndex;
+          return (
+            <button
+              key={`${track.id}-${i}`}
+              onClick={() => {
+                if (activeDeviceId) {
+                  window.electronAPI?.connect?.sendCommand(activeDeviceId, 'jump_to_index', i);
+                }
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl transition-colors text-left ${
+                isCurrent
+                  ? 'bg-[#1DB954]/15 text-on-surface font-medium border border-[#1DB954]/30'
+                  : 'hover:bg-surface-container-high text-on-surface-variant'
+              }`}
+            >
+              <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-surface-container-high relative">
+                {track.thumbnailUrl ? (
+                  <img src={track.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-primary">♪</div>
+                )}
+                {isCurrent && (
+                  <div className="absolute inset-0 bg-[#1DB954]/30 flex items-center justify-center">
+                    <div className="w-2 h-2 rounded-full bg-[#1DB954] animate-ping" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm truncate text-on-surface">{track.title}</p>
+                <p className="text-xs truncate opacity-70">{track.artist}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   if (queue.length === 0) {
     return (

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerStore, Track } from '../store';
 import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
+import { computeHandoffStartPositionSec } from '../../shared/playerHelpers';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
@@ -136,17 +137,22 @@ export function usePlayer() {
   const startTimeRef = useRef<number>(0);
 
   const playTrack = useCallback(
-    async (track: Track, options?: { startPositionSec?: number; autoPlay?: boolean }) => {
+    async (
+      track: Track,
+      options?: { startPositionSec?: number; autoPlay?: boolean; handoffSnapshot?: PlaybackState }
+    ) => {
       const api = window.electronAPI;
       if (!api) return;
 
-      const startSec = options?.startPositionSec ?? 0;
+      const initialStartSec = options?.handoffSnapshot
+        ? computeHandoffStartPositionSec(options.handoffSnapshot)
+        : (options?.startPositionSec ?? 0);
       const autoPlay = options?.autoPlay !== false;
 
       setLoading(true);
       setCurrentTrack(track);
       setIsPlaying(false);
-      setPosition(startSec);
+      setPosition(initialStartSec);
 
       try {
         let url: string;
@@ -165,6 +171,12 @@ export function usePlayer() {
           url = res.url;
         }
 
+        // Compute handoff position AFTER stream URL resolves so yt-dlp latency causes zero drift
+        const startSec = options?.handoffSnapshot
+          ? computeHandoffStartPositionSec(options.handoffSnapshot)
+          : (options?.startPositionSec ?? 0);
+        setPosition(startSec);
+
         await api.player.play(url, {
           id: track.id,
           title: track.title,
@@ -176,7 +188,7 @@ export function usePlayer() {
           autoPlay,
         });
 
-        await api.player.setVolume(volume);
+        await api.player.setVolume(usePlayerStore.getState().volume);
         setIsPlaying(autoPlay);
         setLoading(false);
         startTimeRef.current = Math.floor(Date.now() / 1000);
@@ -197,7 +209,7 @@ export function usePlayer() {
         setLoading(false);
       }
     },
-    [volume, setCurrentTrack, setIsPlaying, setPosition, setLoading]
+    [setCurrentTrack, setIsPlaying, setPosition, setLoading]
   );
 
   const pause = useCallback(async () => {
@@ -213,6 +225,7 @@ export function usePlayer() {
   const seek = useCallback(async (seconds: number) => {
     await window.electronAPI?.player.seek(seconds);
     setPosition(seconds);
+    window.electronAPI?.connect?.updateLocalState(buildLocalSnapshot());
   }, [setPosition]);
 
   const skipNext = useCallback(async () => {
@@ -369,6 +382,7 @@ export function usePlayerEvents() {
   const finalizePlaySession = useCallback(() => {
     const session = playSessionRef.current;
     playSessionRef.current = null;
+    lastTrackIdRef.current = null;
     if (!session) return;
     if (session.accumulatedPlayMs >= 10_000) {
       window.electronAPI?.stats
@@ -452,7 +466,7 @@ export function usePlayerEvents() {
       api.connect.updateLocalState(buildLocalSnapshot());
     }, 80);
     return () => clearTimeout(timer);
-  }, [currentTrack?.id, isPlaying, queue.length, queueIndex, volume, repeat, shuffle]);
+  }, [currentTrack?.id, isPlaying, queue, queueIndex, volume, repeat, shuffle]);
 
   // Periodic 5s Connect state sync ticker while playing
   useEffect(() => {
@@ -657,7 +671,7 @@ export function usePlayerEvents() {
             tracks[idx] ?? (snap.currentTrack ? fromConnectTrack(snap.currentTrack) : null);
           if (!targetTrack) break;
 
-          const startPosSec = computeEffectivePositionMs(snap) / 1000;
+          const initialPosSec = computeHandoffStartPositionSec(snap);
           st.setQueue(tracks.length > 0 ? tracks : [targetTrack], idx);
           st.setRepeat(fromWireRepeat(snap.repeatMode ?? 'off'));
           if (Boolean(snap.shuffle) !== usePlayerStore.getState().shuffle) {
@@ -667,7 +681,8 @@ export function usePlayerEvents() {
             st.setVolume(snap.volume);
           }
           playTrack(targetTrack, {
-            startPositionSec: startPosSec,
+            startPositionSec: initialPosSec,
+            handoffSnapshot: snap,
             autoPlay: msg.playImmediately,
           });
           break;

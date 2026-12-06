@@ -1,0 +1,271 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const {
+  ConnectServer,
+  ipv4ToBroadcast,
+  getBroadcastAddresses,
+} = require('../dist/main/connectServer.js');
+const { StatsStore } = require('../dist/main/statsStore.js');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+function makeTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'archivetune-connect-test-'));
+}
+
+function connectWs(url) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const messages = [];
+    const waiters = [];
+
+    ws.addEventListener('message', (ev) => {
+      const parsed = JSON.parse(String(ev.data));
+      if (waiters.length > 0) {
+        const idx = waiters.findIndex((w) => w.pred(parsed));
+        if (idx >= 0) {
+          const [w] = waiters.splice(idx, 1);
+          clearTimeout(w.timer);
+          w.resolve(parsed);
+          return;
+        }
+      }
+      messages.push(parsed);
+    });
+
+    ws.addEventListener('open', () => {
+      resolve({
+        ws,
+        nextMessage(pred = () => true, timeoutMs = 3000) {
+          const existingIdx = messages.findIndex(pred);
+          if (existingIdx >= 0) {
+            return Promise.resolve(messages.splice(existingIdx, 1)[0]);
+          }
+          return new Promise((res, rej) => {
+            const timer = setTimeout(() => {
+              const i = waiters.findIndex((w) => w.resolve === res);
+              if (i >= 0) waiters.splice(i, 1);
+              rej(new Error('Timed out waiting for WS message'));
+            }, timeoutMs);
+            waiters.push({ pred, resolve: res, timer });
+          });
+        },
+        sendJson(obj) {
+          ws.send(JSON.stringify(obj));
+        },
+        close() {
+          ws.close();
+        },
+      });
+    });
+
+    ws.addEventListener('error', (err) => reject(err));
+  });
+}
+
+test('ipv4ToBroadcast & getBroadcastAddresses compute subnet broadcasts', () => {
+  assert.equal(ipv4ToBroadcast('192.168.1.42', '255.255.255.0'), '192.168.1.255');
+  assert.equal(ipv4ToBroadcast('100.64.12.5', '255.192.0.0'), '100.127.255.255');
+  assert.equal(ipv4ToBroadcast('10.0.5.10', '255.255.0.0'), '10.0.255.255');
+  assert.equal(ipv4ToBroadcast('invalid', '255.255.255.0'), null);
+
+  const bcasts = getBroadcastAddresses();
+  assert.ok(bcasts.includes('255.255.255.255'));
+});
+
+test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', async () => {
+  const tmpDir = makeTempDir();
+  const port = await getFreePort();
+  const stats = new StatsStore(tmpDir, 'desktop-test');
+
+  let assumedPlayback = null;
+  const server = new ConnectServer(tmpDir, stats, {
+    onAssumePlayback: (msg) => {
+      assumedPlayback = msg;
+    },
+  });
+
+  await server.updateSettings({
+    enabled: true,
+    port,
+    deviceName: 'Test-PC',
+    autoTrustLocalNetwork: false,
+  });
+
+  try {
+    const status = server.getStatus();
+    assert.equal(status.running, true);
+    assert.equal(status.port, port);
+
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. /api/connect/info
+    const infoRes = await fetch(`${baseUrl}/api/connect/info`);
+    assert.equal(infoRes.status, 200);
+    const info = await infoRes.json();
+    assert.equal(info.protocolVersion, 1);
+    assert.equal(info.deviceName, 'Test-PC');
+    assert.equal(info.requiresPin, true);
+
+    // 2. /api/connect/pair with wrong PIN -> 401
+    const badPairRes = await fetch(`${baseUrl}/api/connect/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'android-1',
+        deviceName: 'Galaxy S21',
+        platform: 'android',
+        pin: '000000',
+      }),
+    });
+    assert.equal(badPairRes.status, 401);
+
+    // 3. /api/connect/pair with valid PIN -> 200 + authToken
+    const pairRes = await fetch(`${baseUrl}/api/connect/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'android-1',
+        deviceName: 'Galaxy S21',
+        platform: 'android',
+        pin: status.pairingPin,
+      }),
+    });
+    assert.equal(pairRes.status, 200);
+    const pairData = await pairRes.json();
+    assert.ok(pairData.authToken);
+
+    // 4. Protected endpoint rejects missing token
+    const unauthState = await fetch(`${baseUrl}/api/connect/state`);
+    assert.equal(unauthState.status, 401);
+
+    // 5. Protected endpoint accepts Bearer token
+    const authState = await fetch(`${baseUrl}/api/connect/state`, {
+      headers: { Authorization: `Bearer ${pairData.authToken}` },
+    });
+    assert.equal(authState.status, 200);
+
+    // 6. WebSocket hello -> welcome
+    const client = await connectWs(`ws://127.0.0.1:${port}/ws/connect?token=${pairData.authToken}`);
+    const track = {
+      id: 'yt-123',
+      title: 'Night Drive',
+      artist: 'Synthwave',
+      durationMs: 210_000,
+      source: 'youtube',
+    };
+
+    client.sendJson({
+      type: 'hello',
+      protocolVersion: 1,
+      deviceId: 'android-1',
+      deviceName: 'Galaxy S21',
+      platform: 'android',
+      state: {
+        deviceId: 'android-1',
+        deviceName: 'Galaxy S21',
+        platform: 'android',
+        isActive: false,
+        currentTrack: track,
+        positionMs: 12_000,
+        updatedAtMs: Date.now(),
+        isPlaying: false,
+        queue: [track],
+        currentIndex: 0,
+        volume: 0.7,
+        repeatMode: 'off',
+        shuffle: false,
+      },
+    });
+
+    const welcome = await client.nextMessage((m) => m.type === 'welcome');
+    assert.equal(welcome.protocolVersion, 1);
+    assert.equal(welcome.devices.length, 2);
+
+    // 7. Android starts playing -> Desktop must switch activeDeviceId & broadcast devices_update
+    client.sendJson({
+      type: 'state_update',
+      state: {
+        deviceId: 'android-1',
+        deviceName: 'Galaxy S21',
+        platform: 'android',
+        isActive: true,
+        currentTrack: track,
+        positionMs: 45_000,
+        updatedAtMs: Date.now(),
+        isPlaying: true,
+        queue: [track],
+        currentIndex: 0,
+        volume: 0.75,
+        repeatMode: 'off',
+        shuffle: false,
+      },
+    });
+
+    const devUpdate = await client.nextMessage(
+      (m) => m.type === 'devices_update' && m.activeDeviceId === 'android-1',
+    );
+    assert.equal(devUpdate.activeDeviceId, 'android-1');
+
+    // 8. Android pauses -> activeDeviceId MUST remain 'android-1' and isActive remains true
+    client.sendJson({
+      type: 'state_update',
+      state: {
+        deviceId: 'android-1',
+        deviceName: 'Galaxy S21',
+        platform: 'android',
+        isActive: false,
+        currentTrack: track,
+        positionMs: 50_000,
+        updatedAtMs: Date.now(),
+        isPlaying: false,
+        queue: [track],
+        currentIndex: 0,
+        volume: 0.75,
+        repeatMode: 'off',
+        shuffle: false,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const afterPause = server.getStatus();
+    assert.equal(afterPause.activeDeviceId, 'android-1');
+    assert.equal(afterPause.states['android-1'].isActive, true);
+    assert.equal(afterPause.states['android-1'].isPlaying, false);
+
+    // 9. Desktop sends remote command to paused Android device -> Android receives it
+    const cmdRes = server.sendCommandFromDesktop('android-1', 'toggle_play');
+    assert.equal(cmdRes.ok, true);
+    const receivedCmd = await client.nextMessage((m) => m.type === 'command');
+    assert.equal(receivedCmd.action, 'toggle_play');
+
+    // 10. Transfer playback from Android to Desktop
+    const transferRes = server.transferFromDesktop(status.deviceId, true);
+    assert.equal(transferRes.ok, true);
+    const pauseHandoff = await client.nextMessage((m) => m.type === 'pause_for_handoff');
+    assert.equal(pauseHandoff.newActiveDeviceId, status.deviceId);
+    assert.ok(assumedPlayback);
+    assert.equal(assumedPlayback.snapshot.currentTrack.id, 'yt-123');
+    assert.equal(assumedPlayback.snapshot.positionMs, 50_000);
+
+    client.close();
+  } finally {
+    server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

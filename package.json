@@ -18,6 +18,7 @@
     "test:wasm": "cargo +stable test --manifest-path rust-wasm/Cargo.toml",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.main.json",
+    "test": "npm run build:main && node --test tests/*.test.mjs",
     "dist": "npm run build && electron-builder",
     "dist:linux": "npm run build && electron-builder --linux",
     "lint": "eslint src --ext .ts,.tsx",

@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router-dom';
 import { useUIStore, usePlayerStore } from '../store';
 import { useConnectStore } from '../store/connectStore';
 import { usePlayer } from '../lib/usePlayer';
+import QrCodeSvg from '../components/QrCodeSvg';
 
 const SEED_COLORS = [
   { name: 'Lavender', hex: '#cbb9f5' },
@@ -554,30 +555,41 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {/* 6-digit PIN & Pairing URI */}
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-container-high/60 border border-outline-variant/20">
-              <div>
-                <p className="text-xs text-on-surface-variant">6-digit Pairing PIN</p>
-                <p className="text-2xl font-bold tracking-[0.25em] text-on-surface font-mono mt-0.5">
-                  {connectStatus.pairingPin}
+            {/* 6-digit PIN, Pairing URI & QR Code */}
+            <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-high/60 border border-outline-variant/20">
+              <div className="flex-1 min-w-[200px] space-y-2.5">
+                <div>
+                  <p className="text-xs text-on-surface-variant">6-digit Pairing PIN</p>
+                  <p className="text-2xl font-bold tracking-[0.25em] text-on-surface font-mono mt-0.5">
+                    {connectStatus.pairingPin}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => window.electronAPI?.connect?.regeneratePin()}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                  >
+                    <RefreshCw size={13} />
+                    Обновить PIN
+                  </button>
+                  <button
+                    onClick={handleCopyPairingUri}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                  >
+                    {copiedUri ? <Check size={13} className="text-[#1DB954]" /> : <Copy size={13} />}
+                    {copiedUri ? 'Copied URI' : 'Copy Pair Link'}
+                  </button>
+                </div>
+                <p className="text-[10px] text-on-surface-variant/75 font-mono truncate max-w-md" title={pairingUri}>
+                  {pairingUri}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => window.electronAPI?.connect?.regeneratePin()}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
-                >
-                  <RefreshCw size={13} />
-                  Обновить PIN
-                </button>
-                <button
-                  onClick={handleCopyPairingUri}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
-                >
-                  {copiedUri ? <Check size={13} className="text-[#1DB954]" /> : <Copy size={13} />}
-                  {copiedUri ? 'Copied URI' : 'Copy Pair Link'}
-                </button>
-              </div>
+              {pairingUri && (
+                <div className="flex flex-col items-center gap-1 shrink-0">
+                  <QrCodeSvg value={pairingUri} size={128} />
+                  <span className="text-[10px] text-on-surface-variant">Scan on Android</span>
+                </div>
+              )}
             </div>
 
             {/* Auto-trust Local Network */}

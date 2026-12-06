@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
 import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
+import { createTrailingDebounce } from '../../shared/playerHelpers';
 import { usePlayer } from '../lib/usePlayer';
 import VisualizerCanvas from './VisualizerCanvas';
 import ConnectDevicePopover from './ConnectDevicePopover';
@@ -44,6 +45,8 @@ export default function MiniPlayer() {
   const [downloading, setDownloading] = useState(false);
   const [downloadDone, setDownloadDone] = useState(false);
   const [remotePosSec, setRemotePosSec] = useState(0);
+  const [draggingSeek, setDraggingSeek] = useState<number | null>(null);
+  const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
 
   const localDeviceId = connectStatus?.deviceId ?? null;
   const activeDeviceId = connectStatus?.activeDeviceId ?? localDeviceId;
@@ -74,17 +77,39 @@ export default function MiniPlayer() {
     : currentTrack;
 
   const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
-  const effectivePosition = isRemoteControl && remoteState ? remotePosSec : position;
+  const effectivePosition = draggingSeek ?? (isRemoteControl && remoteState ? remotePosSec : position);
   const effectiveDuration =
     isRemoteControl && remoteState?.currentTrack
       ? remoteState.currentTrack.durationMs / 1000
       : duration;
-  const effectiveVolume = isRemoteControl && remoteState ? remoteState.volume : volume;
+  const effectiveVolume = draggingVolume ?? (isRemoteControl && remoteState ? remoteState.volume : volume);
 
-  const handleSeek = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const sec = parseFloat(e.target.value);
+  const debouncedRemoteSeekRef = useRef(
+    createTrailingDebounce(150, (deviceId: string, sec: number) => {
+      window.electronAPI?.connect?.sendCommand(deviceId, 'seek', Math.round(sec * 1000));
+    })
+  );
+
+  const debouncedRemoteVolumeRef = useRef(
+    createTrailingDebounce(120, (deviceId: string, vol: number) => {
+      window.electronAPI?.connect?.sendCommand(deviceId, 'set_volume', vol);
+    })
+  );
+
+  useEffect(() => {
+    const seekDebouncer = debouncedRemoteSeekRef.current;
+    const volDebouncer = debouncedRemoteVolumeRef.current;
+    return () => {
+      seekDebouncer.cancel();
+      volDebouncer.cancel();
+    };
+  }, []);
+
+  const commitSeek = useCallback(
+    (sec: number) => {
+      setDraggingSeek(null);
       if (isRemoteControl && activeDeviceId) {
+        debouncedRemoteSeekRef.current.cancel();
         setRemotePosSec(sec);
         window.electronAPI?.connect?.sendCommand(activeDeviceId, 'seek', Math.round(sec * 1000));
         return;
@@ -94,11 +119,40 @@ export default function MiniPlayer() {
     [seek, isRemoteControl, activeDeviceId]
   );
 
+  const handleSeek = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const sec = parseFloat(e.target.value);
+      setDraggingSeek(sec);
+      if (isRemoteControl && activeDeviceId) {
+        setRemotePosSec(sec);
+        debouncedRemoteSeekRef.current.call(activeDeviceId, sec);
+        return;
+      }
+      seek(sec);
+    },
+    [seek, isRemoteControl, activeDeviceId]
+  );
+
+  const commitVolume = useCallback(
+    async (vol: number) => {
+      setDraggingVolume(null);
+      if (isRemoteControl && activeDeviceId) {
+        debouncedRemoteVolumeRef.current.cancel();
+        await window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_volume', vol);
+        return;
+      }
+      usePlayerStore.getState().setVolume(vol);
+      await window.electronAPI?.player.setVolume(vol);
+    },
+    [isRemoteControl, activeDeviceId]
+  );
+
   const handleVolume = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const vol = parseFloat(e.target.value);
+      setDraggingVolume(vol);
       if (isRemoteControl && activeDeviceId) {
-        await window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_volume', vol);
+        debouncedRemoteVolumeRef.current.call(activeDeviceId, vol);
         return;
       }
       usePlayerStore.getState().setVolume(vol);
@@ -183,6 +237,8 @@ export default function MiniPlayer() {
           step={0.5}
           value={effectivePosition}
           onChange={handleSeek}
+          onMouseUp={(e) => commitSeek(parseFloat((e.target as HTMLInputElement).value))}
+          onTouchEnd={(e) => commitSeek(parseFloat((e.target as HTMLInputElement).value))}
           className="absolute inset-0 opacity-0 w-full cursor-pointer"
         />
       </div>
@@ -190,7 +246,7 @@ export default function MiniPlayer() {
       <div className="flex items-center gap-4 px-4 h-16">
         {/* Thumbnail + info */}
         <button
-          onClick={() => !isRemoteControl && setShowNowPlaying(true)}
+          onClick={() => setShowNowPlaying(true)}
           className="flex items-center gap-3 flex-1 min-w-0 hover:opacity-85 transition-opacity text-left"
         >
           <div className="w-10 h-10 rounded-lg bg-surface-container-high overflow-hidden shrink-0 relative">
@@ -204,9 +260,7 @@ export default function MiniPlayer() {
             <p className="text-sm font-semibold text-on-surface truncate">{effectiveTrack.title}</p>
             <p className="text-xs text-on-surface-variant truncate">{effectiveTrack.artist}</p>
           </div>
-          {!isRemoteControl && (
-            <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
-          )}
+          <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
         </button>
 
         {/* Compact Rust WASM Spectrum */}
@@ -311,6 +365,8 @@ export default function MiniPlayer() {
             step={0.01}
             value={effectiveVolume}
             onChange={handleVolume}
+            onMouseUp={(e) => commitVolume(parseFloat((e.target as HTMLInputElement).value))}
+            onTouchEnd={(e) => commitVolume(parseFloat((e.target as HTMLInputElement).value))}
             className="w-20 accent-primary cursor-pointer"
           />
         </div>

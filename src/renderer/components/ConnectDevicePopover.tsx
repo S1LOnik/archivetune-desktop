@@ -1,7 +1,22 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Monitor, Smartphone, MonitorSpeaker, Wifi, ArrowRightLeft } from 'lucide-react';
+import {
+  Monitor,
+  Smartphone,
+  MonitorSpeaker,
+  Wifi,
+  ArrowRightLeft,
+  QrCode,
+  Copy,
+  Check,
+  Play,
+  Pause,
+  SkipForward,
+  Maximize2,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useConnectStore } from '../store/connectStore';
+import { useUIStore } from '../store';
+import QrCodeSvg from './QrCodeSvg';
 
 interface ConnectDevicePopoverProps {
   placement?: 'top' | 'bottom';
@@ -14,8 +29,11 @@ export default function ConnectDevicePopover({
 }: ConnectDevicePopoverProps) {
   const [open, setOpen] = useState(false);
   const [transferringId, setTransferringId] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
+  const [copiedUri, setCopiedUri] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const setShowNowPlaying = useUIStore((s) => s.setShowNowPlaying);
 
   const status = useConnectStore((s) => s.status);
   const devices = status?.devices ?? [];
@@ -24,6 +42,20 @@ export default function ConnectDevicePopover({
 
   const remoteOnline = devices.some((d) => d.deviceId !== localDeviceId && d.isOnline);
   const isRemoteActive = Boolean(activeDeviceId && localDeviceId && activeDeviceId !== localDeviceId);
+  const activeRemoteState = isRemoteActive && activeDeviceId ? status?.states?.[activeDeviceId] : undefined;
+
+  const primaryIp = status?.addresses?.[0]?.address ?? '127.0.0.1';
+  const pairingUri = status
+    ? `archivetune-connect://pair?host=${encodeURIComponent(primaryIp)}&port=${status.port}&pin=${status.pairingPin}&deviceId=${encodeURIComponent(status.deviceId)}&name=${encodeURIComponent(status.deviceName)}`
+    : '';
+
+  const handleCopyPairingUri = () => {
+    if (!pairingUri) return;
+    navigator.clipboard?.writeText(pairingUri).then(() => {
+      setCopiedUri(true);
+      setTimeout(() => setCopiedUri(false), 2000);
+    }).catch(() => {});
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -73,7 +105,7 @@ export default function ConnectDevicePopover({
 
       {open && (
         <div
-          className={`absolute right-0 z-50 w-72 rounded-2xl bg-surface-container-high border border-outline-variant/40 shadow-2xl p-3 space-y-2.5 ${
+          className={`absolute right-0 z-50 w-80 rounded-2xl bg-surface-container-high border border-outline-variant/40 shadow-2xl p-3 space-y-2.5 ${
             placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'
           }`}
         >
@@ -84,15 +116,29 @@ export default function ConnectDevicePopover({
                 ArchiveTune Connect
               </span>
             </div>
-            <span className="text-[11px] text-on-surface-variant">
-              {status?.running ? `:${status.port}` : 'Offline'}
-            </span>
+            <div className="flex items-center gap-2">
+              {pairingUri && (
+                <button
+                  onClick={() => setShowQr((v) => !v)}
+                  className={`p-1 rounded-lg transition-colors ${
+                    showQr ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                  title="Pair with QR Code & PIN"
+                >
+                  <QrCode size={13} />
+                </button>
+              )}
+              <span className="text-[11px] text-on-surface-variant">
+                {status?.running ? `:${status.port}` : 'Offline'}
+              </span>
+            </div>
           </div>
 
           <div className="space-y-1.5">
             {devices.map((dev) => {
               const isLocal = dev.deviceId === localDeviceId;
               const isActive = dev.deviceId === activeDeviceId;
+              const devState = status?.states?.[dev.deviceId];
               const DevIcon = dev.platform === 'desktop' ? Monitor : Smartphone;
               const transferLabel =
                 dev.platform === 'desktop' ? 'Слушать на ПК' : 'Слушать на телефоне';
@@ -115,13 +161,17 @@ export default function ConnectDevicePopover({
                       <p className="text-xs font-medium text-on-surface truncate">
                         {isLocal ? `Этот ПК (${dev.deviceName})` : dev.deviceName}
                       </p>
-                      <p className="text-[10px] text-on-surface-variant flex items-center gap-1">
+                      <p className="text-[10px] text-on-surface-variant flex items-center gap-1 truncate">
                         <span
-                          className={`inline-block w-1.5 h-1.5 rounded-full ${
+                          className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
                             isActive ? 'bg-[#1DB954]' : 'bg-primary'
                           }`}
                         />
-                        {isActive ? 'Активно' : 'Онлайн'}
+                        {isActive
+                          ? devState?.currentTrack
+                            ? `${devState.isPlaying ? 'Играет' : 'На паузе'}: ${devState.currentTrack.title}`
+                            : 'Активно'
+                          : 'Онлайн'}
                       </p>
                     </div>
                   </div>
@@ -140,18 +190,97 @@ export default function ConnectDevicePopover({
               );
             })}
 
+            {/* Remote Quick Controls (works whether remote is playing or paused) */}
+            {isRemoteActive && activeDeviceId && activeRemoteState?.currentTrack && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-surface-container border border-outline-variant/20">
+                <div className="flex items-center gap-2 min-w-0">
+                  {activeRemoteState.currentTrack.thumbnailUrl && (
+                    <img
+                      src={activeRemoteState.currentTrack.thumbnailUrl}
+                      alt=""
+                      className="w-8 h-8 rounded-md object-cover shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-on-surface truncate">
+                      {activeRemoteState.currentTrack.title}
+                    </p>
+                    <p className="text-[10px] text-on-surface-variant truncate">
+                      {activeRemoteState.currentTrack.artist}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play')}
+                    className="w-7 h-7 rounded-full bg-[#1DB954] text-black flex items-center justify-center hover:brightness-110"
+                    title={activeRemoteState.isPlaying ? 'Pause' : 'Play'}
+                  >
+                    {activeRemoteState.isPlaying ? (
+                      <Pause size={13} fill="currentColor" />
+                    ) : (
+                      <Play size={13} fill="currentColor" />
+                    )}
+                  </button>
+                  <button
+                    onClick={() => window.electronAPI?.connect?.sendCommand(activeDeviceId, 'next')}
+                    className="w-7 h-7 rounded-full hover:bg-surface-container-highest text-on-surface-variant flex items-center justify-center"
+                    title="Next"
+                  >
+                    <SkipForward size={13} />
+                  </button>
+                  <button
+                    onClick={() => {
+                      setOpen(false);
+                      setShowNowPlaying(true);
+                    }}
+                    className="w-7 h-7 rounded-full hover:bg-surface-container-highest text-on-surface-variant flex items-center justify-center"
+                    title="Open Now Playing & Lyrics"
+                  >
+                    <Maximize2 size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showQr && pairingUri && status && (
+              <div className="p-2.5 rounded-xl bg-surface-container border border-outline-variant/20 flex flex-col items-center gap-2">
+                <QrCodeSvg value={pairingUri} size={132} />
+                <div className="flex items-center justify-between w-full text-[11px]">
+                  <span className="text-on-surface-variant font-mono">
+                    PIN: <strong className="text-on-surface">{status.pairingPin}</strong>
+                  </span>
+                  <button
+                    onClick={handleCopyPairingUri}
+                    className="flex items-center gap-1 text-primary hover:underline font-medium"
+                  >
+                    {copiedUri ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedUri ? 'Copied' : 'Copy Link'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!remoteOnline && (
               <div className="px-2.5 py-2 rounded-xl bg-surface-container/60 text-[11px] text-on-surface-variant space-y-1">
                 <p>Телефон не подключён.</p>
-                <button
-                  onClick={() => {
-                    setOpen(false);
-                    navigate('/settings');
-                  }}
-                  className="text-primary hover:underline font-medium"
-                >
-                  Настроить Connect и PIN →
-                </button>
+                <div className="flex items-center justify-between">
+                  <button
+                    onClick={() => setShowQr((v) => !v)}
+                    className="text-[#1DB954] hover:underline font-medium"
+                  >
+                    {showQr ? 'Скрыть QR' : 'Показать QR и PIN'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setOpen(false);
+                      navigate('/settings');
+                    }}
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Настройки →
+                  </button>
+                </div>
               </div>
             )}
           </div>
