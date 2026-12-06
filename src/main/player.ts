@@ -55,15 +55,35 @@ function connectSocket(retries = 15): Promise<net.Socket> {
   });
 }
 
+export interface PlayerTrackMeta {
+  id?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  thumbnail?: string;
+  duration?: number;
+}
+
+export interface PlayerHooks {
+  onTrackStart?: (meta: PlayerTrackMeta) => void;
+  onProgressUpdate?: (info: { position: number; duration: number; isPlaying: boolean }) => void;
+  onSeek?: (seconds: number) => void;
+  onVolumeChange?: (volume: number) => void;
+}
+
+let playerHooks: PlayerHooks = {};
+
 function notifyProgress() {
+  const info = {
+    position: currentProgress,
+    duration: currentDuration,
+    isPlaying,
+  };
   const win = BrowserWindow.getAllWindows()[0];
   if (win && !win.isDestroyed()) {
-    win.webContents.send('player:progress', {
-      position: currentProgress,
-      duration: currentDuration,
-      isPlaying,
-    });
+    win.webContents.send('player:progress', info);
   }
+  playerHooks.onProgressUpdate?.(info);
 }
 
 export function cleanupMpv() {
@@ -183,8 +203,10 @@ function startProgressPolling() {
   }, 250);
 }
 
-export function setupPlayerIPC() {
-  ipcMain.handle('player:play', async (_e, url: string, _meta: object) => {
+export function setupPlayerIPC(hooks: PlayerHooks = {}) {
+  playerHooks = hooks;
+
+  ipcMain.handle('player:play', async (_e, url: string, meta: PlayerTrackMeta) => {
     try {
       if (!mpvProcess || !mpvSocket || mpvSocket.destroyed) {
         await startMpv();
@@ -192,13 +214,20 @@ export function setupPlayerIPC() {
       await sendMpvCommand({ command: ['loadfile', url, 'replace'] });
       isPlaying = true;
       currentProgress = 0;
+      currentDuration = meta?.duration ?? 0;
       startProgressPolling();
+      playerHooks.onTrackStart?.(meta || {});
+      notifyProgress();
       return { ok: true };
     } catch {
       await startMpv();
       await sendMpvCommand({ command: ['loadfile', url, 'replace'] });
       isPlaying = true;
+      currentProgress = 0;
+      currentDuration = meta?.duration ?? 0;
       startProgressPolling();
+      playerHooks.onTrackStart?.(meta || {});
+      notifyProgress();
       return { ok: true };
     }
   });
@@ -242,6 +271,7 @@ export function setupPlayerIPC() {
       await sendMpvCommand({ command: ['seek', seconds, 'absolute'] });
       currentProgress = seconds;
       notifyProgress();
+      playerHooks.onSeek?.(seconds);
       return { ok: true };
     } catch {
       return { ok: false };
@@ -251,6 +281,7 @@ export function setupPlayerIPC() {
   ipcMain.handle('player:setVolume', async (_e, vol: number) => {
     try {
       await sendMpvCommand({ command: ['set_property', 'volume', Math.round(vol * 100)] });
+      playerHooks.onVolumeChange?.(vol);
       return { ok: true };
     } catch {
       return { ok: false };

@@ -32,12 +32,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('player:ended', handler);
       return () => ipcRenderer.removeListener('player:ended', handler);
     },
+    onRemoteCommand: (cb: (cmd: { type: string; value?: unknown }) => void) => {
+      const handler = (_e: any, cmd: any) => cb(cmd);
+      ipcRenderer.on('player:remoteCommand', handler);
+      return () => ipcRenderer.removeListener('player:remoteCommand', handler);
+    },
   },
 
   // YouTube Music Live
   ytmusic: {
     search: (query: string) => ipcRenderer.invoke('ytmusic:search', query),
     getStreamUrl: (videoId: string) => ipcRenderer.invoke('ytmusic:getStreamUrl', videoId),
+    preResolve: (videoId: string) => ipcRenderer.invoke('ytmusic:preResolve', videoId),
     getHome: () => ipcRenderer.invoke('ytmusic:getHome'),
     getCategory: (category: string, forceRefresh = false) =>
       ipcRenderer.invoke('ytmusic:getCategory', category, forceRefresh),
@@ -79,6 +85,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('scrobble:configure', apiKey, apiSecret, sessionKey),
     updateNowPlaying: (track: object) => ipcRenderer.invoke('scrobble:nowPlaying', track),
     scrobble: (track: object) => ipcRenderer.invoke('scrobble:scrobble', track),
+  },
+
+  // Desktop integration (Tray, Waybar, Live Lyrics)
+  desktop: {
+    setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('desktop:setCloseToTray', enabled),
+    setWaybarExport: (enabled: boolean) => ipcRenderer.invoke('desktop:setWaybarExport', enabled),
+    setActiveLyric: (line: string) => ipcRenderer.send('desktop:setActiveLyric', line),
+    getWaybarPath: () => ipcRenderer.invoke('desktop:getWaybarPath'),
   },
 
   // Shell

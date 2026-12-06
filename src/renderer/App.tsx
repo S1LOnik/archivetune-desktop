@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Sidebar from './components/Sidebar';
 import TitleBar from './components/TitleBar';
 import MiniPlayer from './components/MiniPlayer';
 import NowPlayingOverlay from './components/NowPlayingOverlay';
+import QuickSearchModal from './components/QuickSearchModal';
 import HomePage from './pages/HomePage';
 import SearchPage from './pages/SearchPage';
 import SpotifyPage from './pages/SpotifyPage';
@@ -21,8 +22,19 @@ const queryClient = new QueryClient({
 
 function AppContent() {
   usePlayerEvents();
-  const { showNowPlaying } = useUIStore();
+  const { showNowPlaying, setShowQuickSearch } = useUIStore();
   const { currentTrack } = usePlayer();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickSearch(!useUIStore.getState().showQuickSearch);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setShowQuickSearch]);
 
   return (
     <div className="flex flex-col h-full bg-surface text-on-surface overflow-hidden select-none">
@@ -52,6 +64,9 @@ function AppContent() {
 
       {/* Full Now Playing Overlay */}
       {showNowPlaying && <NowPlayingOverlay />}
+
+      {/* Global Ctrl+K Hybrid Quick Search */}
+      <QuickSearchModal />
     </div>
   );
 }

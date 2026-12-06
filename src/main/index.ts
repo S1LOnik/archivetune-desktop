@@ -7,6 +7,16 @@ import { setupLibraryIPC } from './library';
 import { setupLyricsIPC } from './lyrics';
 import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC } from './spotify';
+import { MprisService } from './mpris';
+import { TrayService } from './tray';
+import {
+  cleanupWaybar,
+  getWaybarJsonPath,
+  setWaybarEnabled,
+  updateWaybarLyric,
+  updateWaybarPlayback,
+  updateWaybarTrack,
+} from './waybar';
 
 // Ensure rock-solid stability and instant cold-boot across all Linux drivers (Intel/AMD/Nvidia).
 if (process.platform === 'linux') {
@@ -26,7 +36,31 @@ if (!gotTheLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let isQuitting = false;
+let closeToTray = true;
+let mprisService: MprisService | null = null;
+let trayService: TrayService | null = null;
 const isDev = process.env.NODE_ENV === 'development';
+
+function sendRemoteCommand(type: string, value?: unknown) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('player:remoteCommand', { type, value });
+  }
+}
+
+function toggleMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isVisible()) {
+    mainWindow.hide();
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+}
 
 let cachedIconPath: string | null = null;
 function resolveIconPath(): string {
@@ -82,8 +116,11 @@ function createWindow() {
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.error(`Renderer failed to load: [${code}] ${desc} at ${url}`);
   });
-  mainWindow.on('close', () => {
-    console.log('Main window received close event');
+  mainWindow.on('close', (e) => {
+    if (!isQuitting && closeToTray && trayService?.isActive()) {
+      e.preventDefault();
+      mainWindow?.hide();
+    }
   });
 
   if (isDev) {
@@ -122,13 +159,91 @@ process.on('unhandledRejection', (reason) => {
 app.whenReady().then(() => {
   createWindow();
 
+  const iconPath = resolveIconPath();
+
+  mprisService = new MprisService({
+    onPlay: () => sendRemoteCommand('play'),
+    onPause: () => sendRemoteCommand('pause'),
+    onPlayPause: () => sendRemoteCommand('playPause'),
+    onStop: () => sendRemoteCommand('stop'),
+    onNext: () => sendRemoteCommand('next'),
+    onPrevious: () => sendRemoteCommand('previous'),
+    onSeek: (offset) => sendRemoteCommand('seekRelative', offset),
+    onSetPosition: (pos) => sendRemoteCommand('setPosition', pos),
+    onSetVolume: (vol) => sendRemoteCommand('setVolume', vol),
+    onRaise: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    },
+    onQuit: () => {
+      isQuitting = true;
+      app.quit();
+    },
+  });
+  mprisService.start();
+
+  trayService = new TrayService(iconPath, {
+    onToggleWindow: () => toggleMainWindow(),
+    onPlayPause: () => sendRemoteCommand('playPause'),
+    onNext: () => sendRemoteCommand('next'),
+    onPrevious: () => sendRemoteCommand('previous'),
+    onSleepTimer: (val) => sendRemoteCommand('sleepTimer', val),
+    onQuit: () => {
+      isQuitting = true;
+      app.quit();
+    },
+  });
+  trayService.start();
+
   // Register all IPC handlers
-  setupPlayerIPC();
+  setupPlayerIPC({
+    onTrackStart: (meta) => {
+      const track = {
+        id: meta.id || 'unknown',
+        title: meta.title || 'Unknown Title',
+        artist: meta.artist || 'Unknown Artist',
+        album: meta.album,
+        thumbnail: meta.thumbnail,
+        duration: meta.duration || 0,
+      };
+      mprisService?.updateTrack(track);
+      updateWaybarTrack(track);
+      trayService?.updateTrack(track, true);
+    },
+    onProgressUpdate: (info) => {
+      mprisService?.updatePlayback(info.isPlaying, info.position, info.duration);
+      updateWaybarPlayback(info.isPlaying, info.position, info.duration);
+      trayService?.updatePlayback(info.isPlaying);
+    },
+    onSeek: (seconds) => {
+      mprisService?.emitSeeked(seconds);
+    },
+    onVolumeChange: (vol) => {
+      mprisService?.updateVolume(vol);
+    },
+  });
   setupYTMusicIPC();
   setupLibraryIPC();
   setupLyricsIPC();
   setupScrobbleIPC();
   setupSpotifyIPC();
+
+  // Desktop integration IPC
+  ipcMain.handle('desktop:setCloseToTray', (_e, enabled: boolean) => {
+    closeToTray = Boolean(enabled);
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:setWaybarExport', (_e, enabled: boolean) => {
+    setWaybarEnabled(Boolean(enabled));
+    return { ok: true };
+  });
+  ipcMain.on('desktop:setActiveLyric', (_e, line: string) => {
+    updateWaybarLyric(typeof line === 'string' ? line : '');
+  });
+  ipcMain.handle('desktop:getWaybarPath', () => getWaybarJsonPath());
 
   // Window control handlers
   ipcMain.on('window:minimize', () => mainWindow?.minimize());
@@ -170,14 +285,24 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  isQuitting = true;
   cleanupMpv();
+  mprisService?.stop();
+  trayService?.destroy();
+  cleanupWaybar();
 });
 
 app.on('will-quit', () => {
   cleanupMpv();
+  mprisService?.stop();
+  trayService?.destroy();
+  cleanupWaybar();
 });
 
 app.on('window-all-closed', () => {
+  if (closeToTray && trayService?.isActive() && !isQuitting) {
+    return;
+  }
   cleanupMpv();
   if (process.platform !== 'darwin') app.quit();
 });

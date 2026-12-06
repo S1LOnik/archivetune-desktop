@@ -23,6 +23,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import VisualizerCanvas from './VisualizerCanvas';
 
 interface LyricLine {
   time: number;
@@ -67,7 +68,7 @@ export default function NowPlayingOverlay() {
     setLyricsFontSize,
   } = usePlayerStore();
 
-  const { setShowNowPlaying } = useUIStore();
+  const { setShowNowPlaying, visualizerMode, setVisualizerMode } = useUIStore();
   const {
     pause,
     resume,
@@ -183,6 +184,31 @@ export default function NowPlayingOverlay() {
           ) : (
             <div className="w-full h-full bg-surface-container-highest flex items-center justify-center text-8xl">🎵</div>
           )}
+        </div>
+
+        {/* Rust WASM Real-Time Audio Visualizer */}
+        <div className="relative z-10 w-full max-w-sm mt-5 flex flex-col items-center gap-2">
+          {visualizerMode !== 'off' && (
+            <VisualizerCanvas
+              variant="full"
+              className="w-full h-24 rounded-2xl bg-surface-container/40 backdrop-blur-md border border-outline-variant/20 px-2 py-1"
+            />
+          )}
+          <div className="flex items-center gap-1 bg-surface-container/60 backdrop-blur-md rounded-full p-1 border border-outline-variant/20">
+            {(['bars', 'wave', 'orb', 'off'] as const).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setVisualizerMode(mode)}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium capitalize transition-colors ${
+                  visualizerMode === mode
+                    ? 'bg-primary text-on-primary'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

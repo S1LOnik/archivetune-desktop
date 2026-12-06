@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Palette,
   Radio,
@@ -10,6 +10,8 @@ import {
   Sparkles,
   FolderDown,
   Clock,
+  Monitor,
+  Activity,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, usePlayerStore } from '../store';
@@ -28,7 +30,25 @@ const SEED_COLORS = [
 
 export default function SettingsPage() {
   const navigate = useNavigate();
-  const { theme, setTheme, seedColor, setSeedColor } = useUIStore();
+  const {
+    theme,
+    setTheme,
+    seedColor,
+    setSeedColor,
+    visualizerMode,
+    setVisualizerMode,
+    closeToTray,
+    setCloseToTray,
+    waybarExport,
+    setWaybarExport,
+  } = useUIStore();
+  const [waybarPath, setWaybarPath] = useState('$XDG_RUNTIME_DIR/archivetune/waybar.json');
+
+  useEffect(() => {
+    window.electronAPI?.desktop?.getWaybarPath().then((p) => {
+      if (p) setWaybarPath(p);
+    }).catch(() => {});
+  }, []);
   const {
     normalization,
     crossfade,
@@ -219,6 +239,82 @@ export default function SettingsPage() {
             <span className="text-xs font-mono bg-surface-container-highest px-3 py-1.5 rounded-lg text-on-surface">
               ~/Music
             </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Linux Desktop Integration & Rust WASM Visualizer */}
+      <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
+        <div className="flex items-center gap-3">
+          <Monitor className="text-primary" size={22} />
+          <div>
+            <h2 className="text-base font-semibold text-on-surface">Linux Desktop & Rust WASM Visualizer</h2>
+            <p className="text-xs text-on-surface-variant">MPRIS2 media keys, Close-to-Tray, Waybar live lyrics, and WASM spectrum</p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
+            <div>
+              <span className="text-sm font-medium text-on-surface">Close to System Tray</span>
+              <p className="text-xs text-on-surface-variant">Keep mpv playing in the background when closing the window</p>
+            </div>
+            <button
+              onClick={() => {
+                const next = !closeToTray;
+                setCloseToTray(next);
+                window.electronAPI?.desktop?.setCloseToTray(next);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                closeToTray ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+              }`}
+            >
+              {closeToTray ? 'Enabled' : 'Disabled'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
+            <div className="min-w-0 pr-3">
+              <span className="text-sm font-medium text-on-surface">Waybar / Hyprland Live JSON & Lyrics</span>
+              <p className="text-xs text-on-surface-variant truncate">Exports live track & synced lyric to <span className="font-mono text-primary">{waybarPath}</span></p>
+            </div>
+            <button
+              onClick={() => {
+                const next = !waybarExport;
+                setWaybarExport(next);
+                window.electronAPI?.desktop?.setWaybarExport(next);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                waybarExport ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+              }`}
+            >
+              {waybarExport ? 'Enabled' : 'Disabled'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
+            <div className="flex items-center gap-2.5">
+              <Activity size={18} className="text-primary" />
+              <div>
+                <span className="text-sm font-medium text-on-surface">Rust WASM Visualizer Mode</span>
+                <p className="text-xs text-on-surface-variant">Real-time 60fps spectrum, waveform, or beat-reactive orb</p>
+              </div>
+            </div>
+            <div className="flex gap-1 bg-surface-container-highest p-1 rounded-xl">
+              {(['bars', 'wave', 'orb', 'off'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  onClick={() => setVisualizerMode(mode)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium capitalize transition-colors ${
+                    visualizerMode === mode
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>

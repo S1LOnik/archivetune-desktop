@@ -175,26 +175,42 @@ interface UIState {
   page: string;
   showNowPlaying: boolean;
   showLyrics: boolean;
+  showQuickSearch: boolean;
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  visualizerMode: 'bars' | 'wave' | 'orb' | 'off';
+  closeToTray: boolean;
+  waybarExport: boolean;
 
   setPage: (page: string) => void;
   setShowNowPlaying: (show: boolean) => void;
   setShowLyrics: (show: boolean) => void;
+  setShowQuickSearch: (show: boolean) => void;
   setTheme: (theme: 'dark' | 'light' | 'amoled') => void;
   setSeedColor: (color: string) => void;
+  setVisualizerMode: (mode: 'bars' | 'wave' | 'orb' | 'off') => void;
+  setCloseToTray: (enabled: boolean) => void;
+  setWaybarExport: (enabled: boolean) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
   page: 'home',
   showNowPlaying: false,
   showLyrics: false,
+  showQuickSearch: false,
   theme: 'dark',
   seedColor: '#cbb9f5',
+  visualizerMode: 'bars',
+  closeToTray: true,
+  waybarExport: true,
 
   setPage: (page) => set({ page }),
   setShowNowPlaying: (showNowPlaying) => set({ showNowPlaying }),
   setShowLyrics: (showLyrics) => set({ showLyrics }),
+  setShowQuickSearch: (showQuickSearch) => set({ showQuickSearch }),
+  setVisualizerMode: (visualizerMode) => set({ visualizerMode }),
+  setCloseToTray: (closeToTray) => set({ closeToTray }),
+  setWaybarExport: (waybarExport) => set({ waybarExport }),
   setTheme: (theme) => {
     set({ theme });
     if (theme === 'amoled') {

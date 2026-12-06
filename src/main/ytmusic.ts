@@ -180,19 +180,46 @@ export async function searchYouTubeMusic(query: string): Promise<SearchResult[]>
   return await parseYtdlpOutput(stdout);
 }
 
-export async function getStreamUrl(videoId: string): Promise<string> {
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const { stdout } = await execFileAsync(YT_DLP, [
-    '--no-playlist',
-    '--format', 'bestaudio[ext=webm]/bestaudio/best',
-    '--get-url',
-    '--quiet',
-    url,
-  ], { timeout: 30000 });
+const STREAM_CACHE_TTL_MS = 90 * 60 * 1000; // 90 minutes
+const streamCache = new Map<string, { url: string; expiresAt: number }>();
+const inflightResolves = new Map<string, Promise<string>>();
 
-  const streamUrl = stdout.trim().split('\n')[0];
-  if (!streamUrl) throw new Error('Failed to resolve audio stream URL');
-  return streamUrl;
+export async function getStreamUrl(videoId: string): Promise<string> {
+  const cached = streamCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+
+  const inflight = inflightResolves.get(videoId);
+  if (inflight) {
+    return inflight;
+  }
+
+  const promise = (async () => {
+    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const { stdout } = await execFileAsync(YT_DLP, [
+      '--no-playlist',
+      '--format', 'bestaudio[ext=webm]/bestaudio/best',
+      '--get-url',
+      '--quiet',
+      url,
+    ], { timeout: 30000 });
+
+    const streamUrl = stdout.trim().split('\n')[0];
+    if (!streamUrl) throw new Error('Failed to resolve audio stream URL');
+
+    if (streamCache.size >= 50) {
+      const oldestKey = streamCache.keys().next().value;
+      if (oldestKey) streamCache.delete(oldestKey);
+    }
+    streamCache.set(videoId, { url: streamUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
+    return streamUrl;
+  })().finally(() => {
+    inflightResolves.delete(videoId);
+  });
+
+  inflightResolves.set(videoId, promise);
+  return promise;
 }
 
 export function setupYTMusicIPC() {
@@ -231,6 +258,16 @@ export function setupYTMusicIPC() {
     } catch (err: any) {
       console.error('ytmusic:getStreamUrl error', err);
       return { url: null, ok: false, error: err.message || String(err) };
+    }
+  });
+
+  ipcMain.handle('ytmusic:preResolve', async (_e, videoId: string) => {
+    if (!videoId) return { ok: false };
+    try {
+      await getStreamUrl(videoId);
+      return { ok: true };
+    } catch {
+      return { ok: false };
     }
   });
 }

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import VisualizerCanvas from './VisualizerCanvas';
 
 function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -105,6 +106,11 @@ export default function MiniPlayer() {
           </div>
           <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
         </button>
+
+        {/* Compact Rust WASM Spectrum */}
+        <div className="hidden lg:flex items-center shrink-0">
+          <VisualizerCanvas variant="mini" className="w-20 h-7 opacity-85" />
+        </div>
 
         {/* Feature Badges (Sleep Timer, Speed, Normalization) */}
         <div className="hidden md:flex items-center gap-1.5 shrink-0 text-[11px]">

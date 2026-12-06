@@ -23,10 +23,12 @@ declare global {
         getStatus: () => Promise<{ isPlaying: boolean; position: number; duration: number }>;
         onProgress: (cb: (info: { position: number; duration: number; isPlaying: boolean }) => void) => () => void;
         onEnded: (cb: () => void) => () => void;
+        onRemoteCommand: (cb: (cmd: { type: string; value?: unknown }) => void) => () => void;
       };
       ytmusic: {
         search: (query: string) => Promise<Track[]>;
         getStreamUrl: (videoId: string) => Promise<{ url: string; ok: boolean; error?: string }>;
+        preResolve: (videoId: string) => Promise<{ ok: boolean }>;
         getHome: () => Promise<{ trending: Track[] }>;
         getCategory: (category: string, forceRefresh?: boolean) => Promise<Track[]>;
         getSuggested: (videoId: string) => Promise<Track[]>;
@@ -60,6 +62,12 @@ declare global {
         configure: (apiKey: string, apiSecret: string, sessionKey: string) => Promise<{ ok: boolean }>;
         updateNowPlaying: (track: object) => Promise<{ ok: boolean }>;
         scrobble: (track: object) => Promise<{ ok: boolean }>;
+      };
+      desktop: {
+        setCloseToTray: (enabled: boolean) => Promise<{ ok: boolean }>;
+        setWaybarExport: (enabled: boolean) => Promise<{ ok: boolean }>;
+        setActiveLyric: (line: string) => void;
+        getWaybarPath: () => Promise<string>;
       };
       minimize: () => void;
       maximize: () => void;
@@ -103,9 +111,12 @@ export function usePlayer() {
       }
 
       await api.player.play(url, {
+        id: track.id,
         title: track.title,
         artist: track.artist,
         album: track.album ?? '',
+        thumbnail: track.thumbnail ?? '',
+        duration: track.duration ?? 0,
       });
 
       await api.player.setVolume(volume);
@@ -208,8 +219,40 @@ export function usePlayer() {
 let globalEventsRegistered = false;
 
 export function usePlayerEvents() {
-  const { setPosition, setDuration, skipNext, pause } = usePlayer();
+  const { setPosition, setDuration } = usePlayerStore();
+  const { skipNext, skipPrev, pause, resume, seek } = usePlayer();
   const startTimeRef = useRef<number>(0);
+  const preResolvedIdRef = useRef<string | null>(null);
+  const syncedLyricsRef = useRef<Array<{ time: number; text: string }>>([]);
+  const lastLyricSentRef = useRef<string>('');
+  const lastTrackIdRef = useRef<string | null>(null);
+
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+
+  // Fetch synced lyrics in background on track change for Waybar/Hyprland live export
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api || !currentTrack) {
+      syncedLyricsRef.current = [];
+      lastLyricSentRef.current = '';
+      api?.desktop?.setActiveLyric('');
+      return;
+    }
+    if (lastTrackIdRef.current === currentTrack.id) return;
+    lastTrackIdRef.current = currentTrack.id;
+    syncedLyricsRef.current = [];
+    lastLyricSentRef.current = '';
+    api.desktop?.setActiveLyric('');
+
+    api.lyrics
+      .get(currentTrack.title, currentTrack.artist, currentTrack.duration)
+      .then((res) => {
+        if (usePlayerStore.getState().currentTrack?.id === currentTrack.id) {
+          syncedLyricsRef.current = res.synced || [];
+        }
+      })
+      .catch(() => {});
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration]);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -219,6 +262,32 @@ export function usePlayerEvents() {
     const unsubProgress = api.player.onProgress((info: any) => {
       setPosition(info.position);
       setDuration(info.duration);
+
+      // Background pre-resolve next YouTube track ~20s before current track ends
+      const st = usePlayerStore.getState();
+      if (info.duration > 0 && info.duration - info.position <= 20) {
+        const nextIdx = st.queueIndex + 1;
+        const upcoming = st.queue[nextIdx];
+        if (upcoming && upcoming.source === 'youtube' && preResolvedIdRef.current !== upcoming.id) {
+          preResolvedIdRef.current = upcoming.id;
+          api.ytmusic.preResolve(upcoming.id).catch(() => {});
+        }
+      }
+
+      // Update Waybar/Hyprland live lyric line
+      const lines = syncedLyricsRef.current;
+      if (lines.length > 0) {
+        const effectivePos = info.position + st.lyricsOffset / 1000;
+        let activeText = '';
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].time <= effectivePos) activeText = lines[i].text;
+          else break;
+        }
+        if (activeText !== lastLyricSentRef.current) {
+          lastLyricSentRef.current = activeText;
+          api.desktop?.setActiveLyric(activeText);
+        }
+      }
     });
 
     const unsubEnded = api.player.onEnded(() => {
@@ -242,10 +311,58 @@ export function usePlayerEvents() {
       skipNext();
     });
 
+    const unsubRemote = api.player.onRemoteCommand((cmd) => {
+      const st = usePlayerStore.getState();
+      switch (cmd.type) {
+        case 'play':
+          resume();
+          break;
+        case 'pause':
+          pause();
+          break;
+        case 'playPause':
+          if (st.isPlaying) pause();
+          else resume();
+          break;
+        case 'stop':
+          api.player.stop();
+          st.setIsPlaying(false);
+          st.setPosition(0);
+          break;
+        case 'next':
+          skipNext();
+          break;
+        case 'previous':
+          skipPrev();
+          break;
+        case 'seekRelative':
+          if (typeof cmd.value === 'number') {
+            seek(Math.max(0, Math.min(st.duration || 9999, st.position + cmd.value)));
+          }
+          break;
+        case 'setPosition':
+          if (typeof cmd.value === 'number') {
+            seek(Math.max(0, cmd.value));
+          }
+          break;
+        case 'setVolume':
+          if (typeof cmd.value === 'number') {
+            const v = Math.max(0, Math.min(1, cmd.value));
+            st.setVolume(v);
+            api.player.setVolume(v);
+          }
+          break;
+        case 'sleepTimer':
+          st.setSleepTimer((cmd.value as number | 'track' | null) ?? null);
+          break;
+      }
+    });
+
     return () => {
       unsubProgress();
       unsubEnded();
+      unsubRemote();
       globalEventsRegistered = false;
     };
-  }, [setPosition, setDuration, skipNext, pause]);
+  }, [setPosition, setDuration, skipNext, skipPrev, pause, resume, seek]);
 }
