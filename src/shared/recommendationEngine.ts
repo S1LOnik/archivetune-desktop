@@ -252,3 +252,76 @@ export function buildSmartMixClusters<T extends LibrarySortableTrack>(params: {
 
   return { clusters: clusters.filter((c) => c.tracks.length > 0), blendedFeed };
 }
+
+/**
+ * TypeScript fallback for Section 1: "Mixes for you" (History 30 / 60 / 90).
+ * - Page 1: 9 diverse picks from last 30 history items.
+ * - Page 2: 9 diverse picks from last 60 history items (no dupes from Page 1).
+ * - Page 3: 9 diverse picks from last 90 history items (no dupes from Pages 1-2).
+ */
+export function buildMixesForYouPagesTS<T extends LibrarySortableTrack>(params: {
+  historyPool: T[];
+  spotifyRatio: number;
+  seed?: number;
+}): T[][] {
+  const { historyPool, spotifyRatio, seed = 1 } = params;
+  const windows = [30, 60, 90];
+  const usedIds = new Set<string>();
+  const pages: T[][] = [];
+
+  for (let p = 0; p < windows.length; p++) {
+    const rng = createSeededRng((seed ^ ((p + 1) * 0x9e3779b9)) >>> 0);
+    const eligible = historyPool
+      .slice(0, windows[p])
+      .filter((t) => t && t.id && !usedIds.has(t.id));
+
+    const spPool = eligible.filter((t) => t.source === 'spotify');
+    const ytPool = eligible.filter((t) => t.source !== 'spotify');
+    const pageTracks = blendPoolsByRatio(spPool, ytPool, spotifyRatio, 9, rng);
+    for (const t of pageTracks) {
+      usedIds.add(t.id);
+    }
+    pages.push(pageTracks);
+  }
+
+  return pages;
+}
+
+/**
+ * TypeScript fallback for Section 2: "Speed dial" (YouTube Music-style semi-random discovery).
+ * Combines YTM discovery/mixes/playlists with semi-random Spotify tracks/playlists
+ * across 3 pages x 9 tiles (no duplicates across pages).
+ */
+export function buildSpeedDialPagesTS<T extends LibrarySortableTrack>(params: {
+  youtubeDiscoveryPool: T[];
+  spotifyDiscoveryPool: T[];
+  spotifyRatio: number;
+  seed?: number;
+}): T[][] {
+  const { youtubeDiscoveryPool, spotifyDiscoveryPool, spotifyRatio, seed = 1 } = params;
+  const rng = createSeededRng((seed ^ 0x517cc1b7) >>> 0);
+  const usedIds = new Set<string>();
+  const pages: T[][] = [];
+
+  // Pre-shuffle both pools once for serendipitous discovery across pages
+  const shuffledSp = shuffleWithRng(
+    spotifyDiscoveryPool.filter((t) => t && t.id),
+    rng
+  );
+  const shuffledYt = shuffleWithRng(
+    youtubeDiscoveryPool.filter((t) => t && t.id),
+    rng
+  );
+
+  for (let p = 0; p < 3; p++) {
+    const availSp = shuffledSp.filter((t) => !usedIds.has(t.id));
+    const availYt = shuffledYt.filter((t) => !usedIds.has(t.id));
+    const pageTracks = blendPoolsByRatio(availSp, availYt, spotifyRatio, 9, rng);
+    for (const t of pageTracks) {
+      usedIds.add(t.id);
+    }
+    pages.push(pageTracks);
+  }
+
+  return pages;
+}

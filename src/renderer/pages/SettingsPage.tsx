@@ -54,8 +54,10 @@ export default function SettingsPage() {
     setWaybarExport,
     spotifyRatio,
     setSpotifyRatio,
-    recommendationMode,
-    setRecommendationMode,
+    showMixesForYou,
+    setShowMixesForYou,
+    showSpeedDial,
+    setShowSpeedDial,
   } = useUIStore();
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [waybarPath, setWaybarPath] = useState('$XDG_RUNTIME_DIR/archivetune/waybar.json');
@@ -319,26 +321,38 @@ export default function SettingsPage() {
             onChange={(e) => setSpotifyRatio(Number(e.target.value))}
             className="w-full accent-primary cursor-pointer"
           />
-          <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-            <span className="text-xs text-on-surface-variant">Default Mix Mode</span>
-            <div className="flex gap-1.5 flex-wrap">
-              {([
-                { id: 'smart', label: 'Smart Mixes' },
-                { id: 'fresh30', label: '9 из 30' },
-                { id: 'deep60', label: '9 из 60' },
-              ] as const).map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => setRecommendationMode(m.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                    recommendationMode === m.id
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+            <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container">
+              <div className="min-w-0 pr-2">
+                <p className="text-xs font-semibold text-on-surface">Mixes for you</p>
+                <p className="text-[11px] text-on-surface-variant">3×3 history grid (30 / 60 / 90)</p>
+              </div>
+              <button
+                onClick={() => setShowMixesForYou(!showMixesForYou)}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                  showMixesForYou
+                    ? 'bg-primary text-on-primary'
+                    : 'bg-surface-container-highest text-on-surface-variant'
+                }`}
+              >
+                {showMixesForYou ? 'On' : 'Off'}
+              </button>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container">
+              <div className="min-w-0 pr-2">
+                <p className="text-xs font-semibold text-on-surface">Speed dial</p>
+                <p className="text-[11px] text-on-surface-variant">YTM + Spotify semi-random 3×3</p>
+              </div>
+              <button
+                onClick={() => setShowSpeedDial(!showSpeedDial)}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                  showSpeedDial
+                    ? 'bg-primary text-on-primary'
+                    : 'bg-surface-container-highest text-on-surface-variant'
+                }`}
+              >
+                {showSpeedDial ? 'On' : 'Off'}
+              </button>
             </div>
           </div>
         </div>

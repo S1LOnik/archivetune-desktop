@@ -19,6 +19,8 @@ import {
   blendPoolsByRatio,
   buildPersonalMix,
   buildSmartMixClusters,
+  buildMixesForYouPagesTS,
+  buildSpeedDialPagesTS,
 } from '../dist/shared/recommendationEngine.js';
 
 test('Library merge interleaves Spotify and YouTube instead of dumping all Spotify first', () => {
@@ -144,4 +146,77 @@ test('Recommendation engine respects Spotify/YouTube ratio and builds 9-track mi
   });
   assert.ok(smart.clusters.length >= 2);
   assert.equal(smart.blendedFeed.length, 24);
+});
+
+test('Mixes for you TS fallback builds 30/60/90 pages with no cross-page duplicates', () => {
+  const historyPool = Array.from({ length: 100 }, (_, i) => ({
+    id: `hist-${i}`,
+    title: `Track ${i}`,
+    artist: `Artist ${i}`,
+    duration: 180,
+    source: i % 2 === 0 ? 'spotify' : 'youtube',
+  }));
+
+  const pages = buildMixesForYouPagesTS({
+    historyPool,
+    spotifyRatio: 50,
+    seed: 123,
+  });
+
+  assert.equal(pages.length, 3);
+  const seenIds = new Set();
+  const windows = [30, 60, 90];
+  pages.forEach((page, pIdx) => {
+    assert.equal(page.length, 9);
+    for (const track of page) {
+      const idx = Number(track.id.replace('hist-', ''));
+      assert.ok(idx < windows[pIdx], `page ${pIdx} picked ${idx} >= ${windows[pIdx]}`);
+      assert.ok(!seenIds.has(track.id), `duplicate ${track.id} across pages`);
+      seenIds.add(track.id);
+    }
+  });
+});
+
+test('Speed dial TS fallback builds 3x9 semi-random discovery pages and varies on re-roll', () => {
+  const sp = Array.from({ length: 30 }, (_, i) => ({
+    id: `sp-${i}`,
+    title: `SP ${i}`,
+    artist: `SpArtist ${i}`,
+    duration: 180,
+    source: 'spotify',
+  }));
+  const yt = Array.from({ length: 30 }, (_, i) => ({
+    id: `yt-${i}`,
+    title: `YT ${i}`,
+    artist: `YtArtist ${i}`,
+    duration: 180,
+    source: 'youtube',
+  }));
+
+  const pages1 = buildSpeedDialPagesTS({
+    youtubeDiscoveryPool: yt,
+    spotifyDiscoveryPool: sp,
+    spotifyRatio: 50,
+    seed: 1,
+  });
+  const pages2 = buildSpeedDialPagesTS({
+    youtubeDiscoveryPool: yt,
+    spotifyDiscoveryPool: sp,
+    spotifyRatio: 50,
+    seed: 2,
+  });
+
+  assert.equal(pages1.length, 3);
+  const seen = new Set();
+  for (const page of pages1) {
+    assert.equal(page.length, 9);
+    for (const track of page) {
+      assert.ok(!seen.has(track.id), `duplicate ${track.id} in Speed dial`);
+      seen.add(track.id);
+    }
+  }
+
+  const ids1 = pages1.flat().map((t) => t.id);
+  const ids2 = pages2.flat().map((t) => t.id);
+  assert.notDeepEqual(ids1, ids2, 're-roll should produce different Speed dial selection');
 });

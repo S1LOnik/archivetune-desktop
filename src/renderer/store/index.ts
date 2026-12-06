@@ -153,7 +153,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set((s) => {
       const stamped: Track = { ...track, lastPlayed: Date.now() };
       const filtered = s.history.filter((t) => t.id !== track.id);
-      return { history: [stamped, ...filtered].slice(0, 60) };
+      return { history: [stamped, ...filtered].slice(0, 100) };
     }),
 
   nextTrack: () => {
@@ -207,6 +207,16 @@ function readStoredString<T extends string>(key: string, allowed: readonly T[], 
   }
 }
 
+function readStoredBoolean(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
 interface UIState {
   page: string;
   showNowPlaying: boolean;
@@ -219,6 +229,8 @@ interface UIState {
   waybarExport: boolean;
   spotifyRatio: number; // 0..100 (% Spotify vs YouTube in recommendations)
   recommendationMode: RecommendationMode;
+  showMixesForYou: boolean;
+  showSpeedDial: boolean;
 
   setPage: (page: string) => void;
   setShowNowPlaying: (show: boolean) => void;
@@ -231,6 +243,8 @@ interface UIState {
   setWaybarExport: (enabled: boolean) => void;
   setSpotifyRatio: (ratio: number) => void;
   setRecommendationMode: (mode: RecommendationMode) => void;
+  setShowMixesForYou: (show: boolean) => void;
+  setShowSpeedDial: (show: boolean) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -245,6 +259,8 @@ export const useUIStore = create<UIState>((set) => ({
   waybarExport: true,
   spotifyRatio: Math.max(0, Math.min(100, readStoredNumber('archivetune_spotify_ratio', 50))),
   recommendationMode: readStoredString('archivetune_rec_mode', ['smart', 'fresh30', 'deep60'] as const, 'smart'),
+  showMixesForYou: readStoredBoolean('archivetune_show_mixes_for_you', true),
+  showSpeedDial: readStoredBoolean('archivetune_show_speed_dial', true),
 
   setPage: (page) => set({ page }),
   setShowNowPlaying: (showNowPlaying) => set({ showNowPlaying }),
@@ -261,6 +277,14 @@ export const useUIStore = create<UIState>((set) => ({
   setRecommendationMode: (mode) => {
     try { localStorage.setItem('archivetune_rec_mode', mode); } catch { /* ignore */ }
     set({ recommendationMode: mode });
+  },
+  setShowMixesForYou: (show) => {
+    try { localStorage.setItem('archivetune_show_mixes_for_you', String(show)); } catch { /* ignore */ }
+    set({ showMixesForYou: show });
+  },
+  setShowSpeedDial: (show) => {
+    try { localStorage.setItem('archivetune_show_speed_dial', String(show)); } catch { /* ignore */ }
+    set({ showSpeedDial: show });
   },
   setTheme: (theme) => {
     set({ theme });

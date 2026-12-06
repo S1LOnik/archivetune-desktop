@@ -1,16 +1,34 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Flame, Globe2, Music, Sparkles, Coffee, Radio, Play, RefreshCw, History, Heart, Disc3, Shuffle, SlidersHorizontal } from 'lucide-react';
-import TrackRow from '../components/TrackRow';
-import { Track, useLibraryStore, useUIStore } from '../store';
-import { usePlayer } from '../lib/usePlayer';
-import { usePlayerStore } from '../store';
-import { useConnectStore } from '../store/connectStore';
 import {
-  buildPersonalMix,
-  buildSmartMixClusters,
-  type RecommendationMode,
-} from '../../shared/recommendationEngine';
+  Flame,
+  Globe2,
+  Music,
+  Sparkles,
+  Coffee,
+  Radio,
+  Play,
+  RefreshCw,
+  History,
+  Heart,
+  Disc3,
+  Shuffle,
+  SlidersHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  Zap,
+  Layers,
+} from 'lucide-react';
+import TrackRow from '../components/TrackRow';
+import { Track, useLibraryStore, useUIStore, usePlayerStore } from '../store';
+import { usePlayer } from '../lib/usePlayer';
+import { useConnectStore } from '../store/connectStore';
+import { ensureWasmLoaded } from '../lib/wasmVisualizer';
+import {
+  generateMixesForYouPages,
+  generateSpeedDialPages,
+  type WeightedDiscoveryTrack,
+} from '../lib/wasmHomeEngine';
 
 const CATEGORIES = [
   { id: 'trending', label: 'Trending Now', icon: Flame },
@@ -23,18 +41,68 @@ const CATEGORIES = [
   { id: 'hiphop', label: 'Hip-Hop / Rap', icon: Disc3 },
 ];
 
-const REC_MODES: Array<{ id: RecommendationMode; label: string; hint: string }> = [
-  { id: 'smart', label: 'Умные миксы (YTM)', hint: 'Genre & artist clusters + discovery' },
-  { id: 'fresh30', label: 'Для тебя: 9 из 30', hint: 'Fresh mix from last 30 tracks' },
-  { id: 'deep60', label: 'Для тебя: 9 из 60', hint: 'Deep rediscovery from last 60' },
-];
+const MIXES_PAGE_LABELS = ['Last 30', 'Last 60', 'Last 90'] as const;
+
+interface SquareTileGridProps {
+  tracks: Track[];
+  keyPrefix: string;
+  onPlayTile: (track: Track, index: number) => void;
+}
+
+function SquareTileGrid({ tracks, keyPrefix, onPlayTile }: SquareTileGridProps) {
+  return (
+    <div className="grid grid-cols-3 gap-3">
+      {tracks.slice(0, 9).map((track, i) => (
+        <div
+          key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
+          onClick={() => onPlayTile(track, i)}
+          className="group relative rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer overflow-hidden border border-outline-variant/15 shadow-sm hover:shadow-md"
+        >
+          <div className="relative aspect-square w-full bg-surface-container-highest overflow-hidden">
+            {track.thumbnail ? (
+              <img
+                src={track.thumbnail}
+                alt=""
+                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-2xl text-primary">♪</div>
+            )}
+            <span
+              className={`absolute top-2 right-2 text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase backdrop-blur-md ${
+                track.source === 'spotify'
+                  ? 'bg-[#1DB954]/85 text-black'
+                  : 'bg-red-500/85 text-white'
+              }`}
+            >
+              {track.source === 'spotify' ? 'SP' : 'YT'}
+            </span>
+            <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+              <div className="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
+                <Play size={17} fill="currentColor" />
+              </div>
+            </div>
+          </div>
+          <div className="p-2.5 min-w-0">
+            <p className="text-xs font-bold text-on-surface truncate">{track.title}</p>
+            <p className="text-[11px] text-on-surface-variant truncate mt-0.5">{track.artist}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function HomePage() {
   const queryClient = useQueryClient();
   const [selectedCategory, setSelectedCategory] = useState('trending');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [mixSeed, setMixSeed] = useState(1);
+  const [mixesSeed, setMixesSeed] = useState(1);
+  const [mixesPage, setMixesPage] = useState(0);
+  const [speedDialSeed, setSpeedDialSeed] = useState(1);
+  const [speedDialPage, setSpeedDialPage] = useState(0);
   const [showBlendControls, setShowBlendControls] = useState(false);
+  const [wasmReady, setWasmReady] = useState(false);
   const { playTrack } = usePlayer();
   const { setQueue, history } = usePlayerStore();
   const savedTracks = useLibraryStore((s) => s.savedTracks);
@@ -42,9 +110,17 @@ export default function HomePage() {
   const {
     spotifyRatio,
     setSpotifyRatio,
-    recommendationMode,
-    setRecommendationMode,
+    showMixesForYou,
+    setShowMixesForYou,
+    showSpeedDial,
+    setShowSpeedDial,
   } = useUIStore();
+
+  useEffect(() => {
+    ensureWasmLoaded().then((exp) => {
+      if (exp) setWasmReady(true);
+    });
+  }, []);
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
@@ -61,9 +137,35 @@ export default function HomePage() {
 
   const { data: spotifyLiked = [] } = useQuery<Track[]>({
     queryKey: ['spotifyLiked'],
-    queryFn: () => window.electronAPI?.spotify.getLikedSongs(50) ?? Promise.resolve([]),
+    queryFn: () => window.electronAPI?.spotify.getLikedSongs(100) ?? Promise.resolve([]),
     enabled: Boolean(spotifyStatus?.connected),
     staleTime: 5 * 60_000,
+  });
+
+  const { data: spotifyPlaylistTracks = [] } = useQuery<Track[]>({
+    queryKey: ['spotifySpeedDialPlaylists'],
+    queryFn: async () => {
+      const playlists = await window.electronAPI?.spotify.getPlaylists(6);
+      if (!Array.isArray(playlists) || playlists.length === 0) return [];
+      const sample = playlists.slice(0, 3);
+      const lists = await Promise.all(
+        sample.map((pl: any) =>
+          window.electronAPI?.spotify.getPlaylistTracks(pl.id).catch(() => [])
+        )
+      );
+      return lists.flat().filter((t: any) => t && t.id) as Track[];
+    },
+    enabled: Boolean(spotifyStatus?.connected),
+    staleTime: 10 * 60_000,
+  });
+
+  const { data: ytmMixes = [] } = useQuery<Track[]>({
+    queryKey: ['ytmSpeedDialMixes'],
+    queryFn: async () => {
+      const res = await window.electronAPI?.ytmusic.getCategory('mixes', false);
+      return (res || []).map((t: any) => ({ ...t, source: 'youtube' as const }));
+    },
+    staleTime: 10 * 60_000,
   });
 
   const { data: tracks = [], isLoading, isFetching } = useQuery<Track[]>({
@@ -97,7 +199,7 @@ export default function HomePage() {
   const quickPicks = tracks.slice(0, 6);
   const featured = tracks.slice(0, 5);
 
-  const recentSeedPool = useMemo<Track[]>(() => {
+  const historySeedPool = useMemo<Track[]>(() => {
     const statsRecent: Track[] = (statsSummary?.recentEvents || []).map((ev) => ({
       id: ev.songId,
       title: ev.songMeta?.title || 'Unknown Title',
@@ -110,7 +212,7 @@ export default function HomePage() {
     }));
     const seen = new Set<string>();
     const combined: Track[] = [];
-    for (const t of [...history, ...savedTracks, ...statsRecent]) {
+    for (const t of [...history, ...statsRecent, ...savedTracks]) {
       if (t && t.id && !seen.has(t.id)) {
         seen.add(t.id);
         combined.push(t);
@@ -119,27 +221,56 @@ export default function HomePage() {
     return combined;
   }, [history, savedTracks, statsSummary?.recentEvents]);
 
-  const smartRecs = useMemo(() => {
-    if (recommendationMode === 'smart') {
-      const res = buildSmartMixClusters({
-        recentPool: recentSeedPool,
-        spotifyPool: spotifyLiked,
-        youtubePool: tracks,
-        spotifyRatio,
-        seed: mixSeed,
-      });
-      return { mode: 'smart' as const, clusters: res.clusters, mixTracks: res.blendedFeed };
-    }
-    const mixTracks = buildPersonalMix({
-      mode: recommendationMode,
-      recentPool: recentSeedPool,
-      spotifyCandidates: spotifyLiked,
-      youtubeCandidates: tracks,
+  // Section 1: "Mixes for you" (History 30 / 60 / 90, 3 pages x 9 tiles)
+  const mixesResult = useMemo(() => {
+    void wasmReady;
+    return generateMixesForYouPages({
+      historyPool: historySeedPool,
       spotifyRatio,
-      seed: mixSeed,
+      seed: mixesSeed,
     });
-    return { mode: recommendationMode, clusters: [], mixTracks };
-  }, [recommendationMode, recentSeedPool, spotifyLiked, tracks, spotifyRatio, mixSeed]);
+  }, [historySeedPool, spotifyRatio, mixesSeed, wasmReady]);
+
+  // Section 2: "Speed dial" (YTM + Spotify semi-random discovery, 3 pages x 9 tiles)
+  const speedDialResult = useMemo(() => {
+    void wasmReady;
+    const ytPool: WeightedDiscoveryTrack<Track>[] = [
+      ...ytmMixes.map((track) => ({ track, weight: 1.35 })),
+      ...tracks.map((track) => ({ track, weight: 1.1 })),
+      ...historySeedPool
+        .filter((t) => t.source !== 'spotify')
+        .map((track) => ({ track, weight: 0.8 })),
+    ];
+    const spPool: WeightedDiscoveryTrack<Track>[] = [
+      ...spotifyLiked.map((track) => ({ track, weight: 1.25 })),
+      ...spotifyPlaylistTracks.map((track) => ({ track, weight: 1.15 })),
+      ...savedTracks
+        .filter((t) => t.source === 'spotify')
+        .map((track) => ({ track, weight: 1.0 })),
+      ...historySeedPool
+        .filter((t) => t.source === 'spotify')
+        .map((track) => ({ track, weight: 0.8 })),
+    ];
+    return generateSpeedDialPages({
+      youtubeDiscoveryPool: ytPool,
+      spotifyDiscoveryPool: spPool,
+      spotifyRatio,
+      seed: speedDialSeed,
+    });
+  }, [
+    ytmMixes,
+    tracks,
+    historySeedPool,
+    spotifyLiked,
+    spotifyPlaylistTracks,
+    savedTracks,
+    spotifyRatio,
+    speedDialSeed,
+    wasmReady,
+  ]);
+
+  const activeMixPageTracks = mixesResult.pages[mixesPage] || [];
+  const activeSpeedDialTracks = speedDialResult.pages[speedDialPage] || [];
 
   const handlePlayTrack = (track: Track, index: number) => {
     setQueue(tracks, index);
@@ -168,175 +299,238 @@ export default function HomePage() {
         </button>
       </div>
 
-      {/* Smart Recommendation Engine */}
-      <section className="bg-surface-container/60 border border-outline-variant/25 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-wrap">
-            {REC_MODES.map((m) => {
-              const active = recommendationMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  onClick={() => setRecommendationMode(m.id)}
-                  title={m.hint}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
-                    active
-                      ? 'bg-primary text-on-primary shadow-md shadow-primary/20'
-                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowBlendControls((v) => !v)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
-                showBlendControls
-                  ? 'bg-primary/15 text-primary border-primary/40'
-                  : 'bg-surface-container-high text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
-              }`}
-              title="Adjust Spotify / YouTube recommendation blend"
-            >
-              <SlidersHorizontal size={13} />
-              <span>Spotify {spotifyRatio}% / YT {100 - spotifyRatio}%</span>
-            </button>
-
-            <button
-              onClick={() => setMixSeed((s) => s + 1)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface transition-colors"
-              title="Shuffle / Refresh Mix"
-            >
-              <Shuffle size={13} />
-              <span>Refresh Mix</span>
-            </button>
-
-            {smartRecs.mixTracks.length > 0 && (
-              <button
-                onClick={() => {
-                  setQueue(smartRecs.mixTracks, 0);
-                  playTrack(smartRecs.mixTracks[0]);
-                }}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-opacity"
-              >
-                <Play size={12} fill="currentColor" />
-                Play Mix
-              </button>
-            )}
-          </div>
+      {/* Home Sections & Blend Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => setShowMixesForYou(!showMixesForYou)}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+              showMixesForYou
+                ? 'bg-primary text-on-primary border-primary shadow-sm shadow-primary/20'
+                : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
+            }`}
+          >
+            <Layers size={13} />
+            <span>Mixes for you</span>
+          </button>
+          <button
+            onClick={() => setShowSpeedDial(!showSpeedDial)}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+              showSpeedDial
+                ? 'bg-primary text-on-primary border-primary shadow-sm shadow-primary/20'
+                : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
+            }`}
+          >
+            <Zap size={13} />
+            <span>Speed dial</span>
+          </button>
         </div>
 
-        {/* Spotify <-> YouTube Blend Slider Popover */}
-        {showBlendControls && (
-          <div className="bg-surface-container rounded-xl p-4 border border-outline-variant/30 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#1DB954]">Spotify {spotifyRatio}%</span>
-              <span className="text-on-surface-variant">Source Blend Ratio</span>
-              <span className="font-semibold text-red-400">YouTube {100 - spotifyRatio}%</span>
+        <button
+          onClick={() => setShowBlendControls((v) => !v)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
+            showBlendControls
+              ? 'bg-primary/15 text-primary border-primary/40'
+              : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
+          }`}
+          title="Adjust Spotify / YouTube blend"
+        >
+          <SlidersHorizontal size={13} />
+          <span>Spotify {spotifyRatio}% / YT {100 - spotifyRatio}%</span>
+        </button>
+      </div>
+
+      {/* Spotify <-> YouTube Blend Slider Popover */}
+      {showBlendControls && (
+        <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#1DB954]">Spotify {spotifyRatio}%</span>
+            <span className="text-on-surface-variant">Source Blend Ratio</span>
+            <span className="font-semibold text-red-400">YouTube {100 - spotifyRatio}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={spotifyRatio}
+            onChange={(e) => setSpotifyRatio(Number(e.target.value))}
+            className="w-full accent-primary cursor-pointer"
+          />
+          <div className="flex items-center gap-2 flex-wrap">
+            {[
+              { label: '100% Spotify', val: 100 },
+              { label: '70 / 30', val: 70 },
+              { label: '50 / 50', val: 50 },
+              { label: '30 / 70', val: 30 },
+              { label: '100% YouTube', val: 0 },
+            ].map((preset) => (
+              <button
+                key={preset.val}
+                onClick={() => setSpotifyRatio(preset.val)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                  spotifyRatio === preset.val
+                    ? 'bg-primary text-on-primary'
+                    : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Section 1: Mixes for you (History 30 / 60 / 90, 3x3 Grid, 3 Pages) */}
+      {showMixesForYou && (
+        <section className="bg-surface-container/60 border border-outline-variant/25 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Layers size={18} className="text-primary" />
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg font-bold text-on-surface tracking-tight">Mixes for you</h2>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
+                    {MIXES_PAGE_LABELS[mixesPage]}
+                  </span>
+                </div>
+                <p className="text-[11px] text-on-surface-variant">
+                  3×3 picks from your listening history (30 / 60 / 90)
+                </p>
+              </div>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={spotifyRatio}
-              onChange={(e) => setSpotifyRatio(Number(e.target.value))}
-              className="w-full accent-primary cursor-pointer"
-            />
-            <div className="flex items-center gap-2 flex-wrap">
-              {[
-                { label: '100% Spotify', val: 100 },
-                { label: '70 / 30', val: 70 },
-                { label: '50 / 50', val: 50 },
-                { label: '30 / 70', val: 30 },
-                { label: '100% YouTube', val: 0 },
-              ].map((preset) => (
+
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 bg-surface-container-high p-1 rounded-xl">
+                {(['30', '60', '90'] as const).map((label, idx) => (
+                  <button
+                    key={label}
+                    onClick={() => setMixesPage(idx)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                      mixesPage === idx
+                        ? 'bg-primary text-on-primary shadow-sm'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={() => setMixesSeed((s) => s + 1)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface transition-colors"
+                title="Shuffle Mixes for you"
+              >
+                <Shuffle size={13} />
+                <span>Refresh</span>
+              </button>
+
+              {activeMixPageTracks.length > 0 && (
                 <button
-                  key={preset.val}
-                  onClick={() => setSpotifyRatio(preset.val)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                    spotifyRatio === preset.val
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
-                  }`}
+                  onClick={() => {
+                    setQueue(activeMixPageTracks, 0);
+                    playTrack(activeMixPageTracks[0]);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-opacity"
                 >
-                  {preset.label}
+                  <Play size={12} fill="currentColor" />
+                  Play
                 </button>
-              ))}
+              )}
             </div>
           </div>
-        )}
 
-        {/* Smart Clusters (Mode 1) */}
-        {smartRecs.mode === 'smart' && smartRecs.clusters.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {smartRecs.clusters.map((cluster) => (
-              <div
-                key={cluster.id}
-                onClick={() => {
-                  setQueue(cluster.tracks, 0);
-                  playTrack(cluster.tracks[0]);
-                }}
-                className="group p-3.5 rounded-xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer border border-outline-variant/20 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-on-surface truncate">{cluster.title}</p>
-                  <p className="text-[11px] text-on-surface-variant truncate mt-0.5">
-                    {cluster.subtitle} · {cluster.tracks.length} tracks
-                  </p>
-                </div>
-                <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 opacity-90 group-hover:scale-105 transition-transform">
-                  <Play size={15} fill="currentColor" />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+          {activeMixPageTracks.length > 0 ? (
+            <SquareTileGrid
+              tracks={activeMixPageTracks}
+              keyPrefix={`mixes-p${mixesPage}`}
+              onPlayTile={(track, i) => {
+                setQueue(activeMixPageTracks, i);
+                playTrack(track);
+              }}
+            />
+          ) : (
+            <p className="text-xs text-on-surface-variant py-6 text-center">
+              Play a few songs to populate your 30 / 60 / 90 history mixes!
+            </p>
+          )}
+        </section>
+      )}
 
-        {/* Mix Tracks Grid / List */}
-        {smartRecs.mixTracks.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-            {smartRecs.mixTracks.slice(0, smartRecs.mode === 'smart' ? 9 : 9).map((track, i) => (
-              <div
-                key={`rec-${track.source}-${track.id}-${i}`}
-                onClick={() => {
-                  setQueue(smartRecs.mixTracks, i);
-                  playTrack(track);
-                }}
-                className="group flex items-center gap-3 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors cursor-pointer"
-              >
-                <div className="w-11 h-11 rounded-lg overflow-hidden bg-surface-container-highest shrink-0">
-                  {track.thumbnail ? (
-                    <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-sm text-primary">♪</div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
-                  <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
-                </div>
-                <span
-                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 ${
-                    track.source === 'spotify'
-                      ? 'bg-[#1DB954]/15 text-[#1DB954]'
-                      : 'bg-red-500/15 text-red-400'
-                  }`}
-                >
-                  {track.source === 'spotify' ? 'SP' : 'YT'}
-                </span>
+      {/* Section 2: Speed dial (YouTube Music-style semi-random discovery, 3x3 Grid, 3 Pages) */}
+      {showSpeedDial && (
+        <section className="bg-surface-container/60 border border-outline-variant/25 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Zap size={18} className="text-primary" />
+              <div>
+                <h2 className="text-lg font-bold text-on-surface tracking-tight">Speed dial</h2>
+                <p className="text-[11px] text-on-surface-variant">
+                  Semi-random YouTube Music &amp; Spotify discovery
+                </p>
               </div>
-            ))}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={() => setSpeedDialPage((p) => (p + 2) % 3)}
+                className="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
+                aria-label="Previous Speed dial page"
+              >
+                <ChevronLeft size={14} />
+              </button>
+
+              <div className="flex items-center gap-1.5 px-1" role="tablist" aria-label="Speed dial pages">
+                {[0, 1, 2].map((idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setSpeedDialPage(idx)}
+                    aria-label={`Speed dial page ${idx + 1}`}
+                    className={`h-2 rounded-full transition-all ${
+                      speedDialPage === idx
+                        ? 'w-5 bg-primary'
+                        : 'w-2 bg-on-surface-variant/40 hover:bg-on-surface-variant/70'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              <button
+                onClick={() => setSpeedDialPage((p) => (p + 1) % 3)}
+                className="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
+                aria-label="Next Speed dial page"
+              >
+                <ChevronRight size={14} />
+              </button>
+
+              <button
+                onClick={() => setSpeedDialSeed((s) => s + 1)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface transition-colors"
+                title="Re-roll Speed dial"
+              >
+                <Shuffle size={13} />
+                <span>Re-roll</span>
+              </button>
+            </div>
           </div>
-        ) : (
-          <p className="text-xs text-on-surface-variant py-4 text-center">
-            Play or like a few songs to build your personalized mix!
-          </p>
-        )}
-      </section>
+
+          {activeSpeedDialTracks.length > 0 ? (
+            <SquareTileGrid
+              tracks={activeSpeedDialTracks}
+              keyPrefix={`sd-p${speedDialPage}`}
+              onPlayTile={(track, i) => {
+                setQueue(activeSpeedDialTracks, i);
+                playTrack(track);
+              }}
+            />
+          ) : (
+            <p className="text-xs text-on-surface-variant py-6 text-center">
+              Loading YouTube Music &amp; Spotify discovery picks...
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Category Pills */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">

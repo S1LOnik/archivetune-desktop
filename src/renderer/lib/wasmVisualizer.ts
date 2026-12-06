@@ -22,6 +22,19 @@ export interface WasmVizExports {
   viz_get_mid: () => number;
   viz_get_treble: () => number;
   viz_get_beat: () => number;
+  mixes_sources_ptr: () => number;
+  mixes_artist_hashes_ptr: () => number;
+  mixes_track_hashes_ptr: () => number;
+  mixes_generate: (candidateCount: number, spotifyRatio: number, seed: number) => void;
+  mixes_out_indices_ptr: () => number;
+  mixes_out_counts_ptr: () => number;
+  sd_sources_ptr: () => number;
+  sd_artist_hashes_ptr: () => number;
+  sd_track_hashes_ptr: () => number;
+  sd_weights_ptr: () => number;
+  sd_generate: (candidateCount: number, spotifyRatio: number, seed: number) => void;
+  sd_out_indices_ptr: () => number;
+  sd_out_counts_ptr: () => number;
 }
 
 export interface VisualizerFrame {
@@ -75,6 +88,15 @@ export async function initWasmVisualizer(numBands = 48): Promise<WasmVizExports 
   }
 
   return instancePromise;
+}
+
+export function getWasmExports(): WasmVizExports | null {
+  return cachedExports;
+}
+
+export async function ensureWasmLoaded(): Promise<WasmVizExports | null> {
+  if (cachedExports) return cachedExports;
+  return initWasmVisualizer(currentBandCount);
 }
 
 export function stepWasmVisualizer(
