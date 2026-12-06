@@ -62,6 +62,8 @@ export interface PlayerTrackMeta {
   album?: string;
   thumbnail?: string;
   duration?: number;
+  startSec?: number;
+  autoPlay?: boolean;
 }
 
 export interface PlayerHooks {
@@ -72,6 +74,8 @@ export interface PlayerHooks {
 }
 
 let playerHooks: PlayerHooks = {};
+let pendingStartSec = 0;
+let pendingAutoPlay = true;
 
 function notifyProgress() {
   const info = {
@@ -172,13 +176,29 @@ async function startMpv(): Promise<void> {
         }
 
         // 3. Playback lifecycle events
+        if (msg.event === 'file-loaded') {
+          if (pendingStartSec > 0) {
+            const targetSec = pendingStartSec;
+            pendingStartSec = 0;
+            sendMpvCommand({ command: ['seek', targetSec, 'absolute'] }).catch(() => {});
+            currentProgress = targetSec;
+          }
+          if (!pendingAutoPlay) {
+            pendingAutoPlay = true;
+            sendMpvCommand({ command: ['set_property', 'pause', true] }).catch(() => {});
+            isPlaying = false;
+            notifyProgress();
+          }
+        }
         if (msg.event === 'end-file') {
           isPlaying = false;
           const win = BrowserWindow.getAllWindows()[0];
           win?.webContents.send('player:ended');
         }
         if (msg.event === 'playback-restart') {
-          isPlaying = true;
+          if (pendingAutoPlay) {
+            isPlaying = true;
+          }
           notifyProgress();
         }
       } catch {
@@ -207,27 +227,31 @@ export function setupPlayerIPC(hooks: PlayerHooks = {}) {
   playerHooks = hooks;
 
   ipcMain.handle('player:play', async (_e, url: string, meta: PlayerTrackMeta) => {
+    const startSec = typeof meta?.startSec === 'number' && meta.startSec > 0 ? meta.startSec : 0;
+    const autoPlay = meta?.autoPlay !== false;
+    pendingStartSec = startSec;
+    pendingAutoPlay = autoPlay;
+
+    const startPlayback = async () => {
+      await sendMpvCommand({ command: ['set_property', 'pause', !autoPlay] });
+      await sendMpvCommand({ command: ['loadfile', url, 'replace'] });
+      isPlaying = autoPlay;
+      currentProgress = startSec;
+      currentDuration = meta?.duration ?? 0;
+      startProgressPolling();
+      playerHooks.onTrackStart?.(meta || {});
+      notifyProgress();
+    };
+
     try {
       if (!mpvProcess || !mpvSocket || mpvSocket.destroyed) {
         await startMpv();
       }
-      await sendMpvCommand({ command: ['loadfile', url, 'replace'] });
-      isPlaying = true;
-      currentProgress = 0;
-      currentDuration = meta?.duration ?? 0;
-      startProgressPolling();
-      playerHooks.onTrackStart?.(meta || {});
-      notifyProgress();
+      await startPlayback();
       return { ok: true };
     } catch {
       await startMpv();
-      await sendMpvCommand({ command: ['loadfile', url, 'replace'] });
-      isPlaying = true;
-      currentProgress = 0;
-      currentDuration = meta?.duration ?? 0;
-      startProgressPolling();
-      playerHooks.onTrackStart?.(meta || {});
-      notifyProgress();
+      await startPlayback();
       return { ok: true };
     }
   });

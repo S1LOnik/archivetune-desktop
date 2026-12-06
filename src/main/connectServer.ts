@@ -1,0 +1,1037 @@
+/**
+ * connectServer.ts — ArchiveTune Connect Hub (HTTP + RFC 6455 WebSocket + mDNS + UDP Beacon)
+ *
+ * Runs on 0.0.0.0:27481 (configurable), zero external npm dependencies.
+ * Implements pairing, token auth, live PlaybackState sync, 1-click handoff,
+ * remote control routing, and /api/connect/stats/sync.
+ */
+
+import http from 'http';
+import dgram from 'dgram';
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { spawn, ChildProcess } from 'child_process';
+import { ZeroDepWsServer, WsClient } from './wsServer';
+import { StatsStore } from './statsStore';
+import type {
+  ConnectDeviceInfo,
+  ConnectInfoResponse,
+  ConnectServerStatus,
+  DevicePlatform,
+  PairedDeviceRecord,
+  PairRequest,
+  PairResponse,
+  PlaybackState,
+  StatsSyncRequest,
+  WsAssumePlaybackMessage,
+  WsCommandMessage,
+  WsDevicesUpdateMessage,
+  WsErrorMessage,
+  WsPauseForHandoffMessage,
+  WsPongMessage,
+  WsStateUpdateMessage,
+  WsStatsSyncHintMessage,
+  WsTransferRequestMessage,
+  WsWelcomeMessage,
+  WsWireMessage,
+} from '../shared/connectProtocol';
+
+const UDP_BEACON_PORT = 27482;
+const UDP_BEACON_INTERVAL_MS = 5000;
+const MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024; // 8 MB for stats sync batches
+
+interface ConnectConfigFile {
+  schemaVersion: 1;
+  enabled: boolean;
+  deviceId: string;
+  deviceName: string;
+  port: number;
+  pairingPin: string;
+  autoTrustLocalNetwork: boolean;
+  pairedDevices: PairedDeviceRecord[];
+}
+
+export interface ConnectServerHooks {
+  onStatusChange?: (status: ConnectServerStatus) => void;
+  onRemoteCommand?: (cmd: WsCommandMessage) => void;
+  onPauseForHandoff?: (msg: WsPauseForHandoffMessage) => void;
+  onAssumePlayback?: (msg: WsAssumePlaybackMessage) => void;
+  onStatsUpdated?: () => void;
+}
+
+export class ConnectServer {
+  private configPath: string;
+  private config: ConnectConfigFile;
+  private statsStore: StatsStore;
+  private hooks: ConnectServerHooks;
+
+  private httpServer: http.Server | null = null;
+  private wsServer: ZeroDepWsServer<PairedDeviceRecord> | null = null;
+  private udpSocket: dgram.Socket | null = null;
+  private udpTimer: NodeJS.Timeout | null = null;
+  private avahiProc: ChildProcess | null = null;
+
+  private running = false;
+  private lastError: string | null = null;
+
+  private activeDeviceId: string | null = null;
+  private desktopState: PlaybackState;
+  private remoteStates = new Map<string, PlaybackState>();
+  private connectedClients = new Map<
+    string,
+    {
+      client: WsClient<PairedDeviceRecord>;
+      deviceId: string;
+      deviceName: string;
+      platform: DevicePlatform;
+      lastSeenAtMs: number;
+    }
+  >();
+
+  constructor(userDataDir: string, statsStore: StatsStore, hooks: ConnectServerHooks = {}) {
+    this.configPath = path.join(userDataDir, 'connect_config.json');
+    this.statsStore = statsStore;
+    this.hooks = hooks;
+    this.config = this.loadOrInitConfig();
+    this.statsStore.setDeviceId(this.config.deviceId);
+    this.activeDeviceId = this.config.deviceId;
+    this.desktopState = {
+      deviceId: this.config.deviceId,
+      deviceName: this.config.deviceName,
+      platform: 'desktop',
+      isActive: true,
+      currentTrack: null,
+      positionMs: 0,
+      updatedAtMs: Date.now(),
+      isPlaying: false,
+      queue: [],
+      currentIndex: -1,
+      volume: 0.8,
+      repeatMode: 'off',
+      shuffle: false,
+    };
+  }
+
+  private generatePin(): string {
+    return String(crypto.randomInt(100000, 1000000));
+  }
+
+  private loadOrInitConfig(): ConnectConfigFile {
+    try {
+      if (fs.existsSync(this.configPath)) {
+        const raw = fs.readFileSync(this.configPath, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<ConnectConfigFile>;
+        if (parsed && typeof parsed.deviceId === 'string') {
+          return {
+            schemaVersion: 1,
+            enabled: parsed.enabled ?? true,
+            deviceId: parsed.deviceId,
+            deviceName: parsed.deviceName || os.hostname() || 'ArchiveTune Desktop',
+            port: typeof parsed.port === 'number' && parsed.port > 0 ? parsed.port : 27481,
+            pairingPin:
+              typeof parsed.pairingPin === 'string' && /^\d{6}$/.test(parsed.pairingPin)
+                ? parsed.pairingPin
+                : this.generatePin(),
+            autoTrustLocalNetwork: Boolean(parsed.autoTrustLocalNetwork),
+            pairedDevices: Array.isArray(parsed.pairedDevices) ? parsed.pairedDevices : [],
+          };
+        }
+      }
+    } catch (err) {
+      console.error('[ConnectServer] Failed to load connect_config.json:', err);
+    }
+
+    const fresh: ConnectConfigFile = {
+      schemaVersion: 1,
+      enabled: true,
+      deviceId: crypto.randomUUID(),
+      deviceName: os.hostname() || 'ArchiveTune Desktop',
+      port: 27481,
+      pairingPin: this.generatePin(),
+      autoTrustLocalNetwork: false,
+      pairedDevices: [],
+    };
+    this.saveConfig(fresh);
+    return fresh;
+  }
+
+  private saveConfig(cfg = this.config) {
+    try {
+      const dir = path.dirname(this.configPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const tmp = `${this.configPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
+      fs.renameSync(tmp, this.configPath);
+    } catch (err) {
+      console.error('[ConnectServer] Failed to save connect_config.json:', err);
+    }
+  }
+
+  public getDeviceId(): string {
+    return this.config.deviceId;
+  }
+
+  public getDeviceLookup(): Map<string, { deviceName: string; platform: DevicePlatform }> {
+    const map = new Map<string, { deviceName: string; platform: DevicePlatform }>();
+    map.set(this.config.deviceId, {
+      deviceName: this.config.deviceName,
+      platform: 'desktop',
+    });
+    for (const dev of this.config.pairedDevices) {
+      map.set(dev.deviceId, {
+        deviceName: dev.deviceName,
+        platform: dev.platform,
+      });
+    }
+    for (const conn of this.connectedClients.values()) {
+      map.set(conn.deviceId, {
+        deviceName: conn.deviceName,
+        platform: conn.platform,
+      });
+    }
+    return map;
+  }
+
+  public async start(): Promise<void> {
+    if (!this.config.enabled) {
+      this.stop();
+      return;
+    }
+    if (this.running) return;
+
+    this.lastError = null;
+    await new Promise<void>((resolve) => {
+      const server = http.createServer((req, res) => {
+        this.handleHttpRequest(req, res).catch((err) => {
+          console.error('[ConnectServer] HTTP handler error:', err);
+          if (!res.headersSent) {
+            this.sendJson(res, 500, { error: 'INTERNAL_ERROR' });
+          }
+        });
+      });
+
+      server.on('error', (err: NodeJS.ErrnoException) => {
+        this.lastError = err.message;
+        this.running = false;
+        console.error('[ConnectServer] HTTP server error:', err.message);
+        this.emitStatus();
+        resolve();
+      });
+
+      this.wsServer = new ZeroDepWsServer<PairedDeviceRecord>(server, {
+        pathPrefix: '/ws/connect',
+        authenticate: (req) => this.authenticateWsRequest(req),
+      });
+
+      this.wsServer.on('connection', (client: WsClient<PairedDeviceRecord>) => {
+        this.handleWsConnection(client);
+      });
+
+      this.wsServer.on('message', (client: WsClient<PairedDeviceRecord>, msg: WsWireMessage) => {
+        this.handleWsMessage(client, msg);
+      });
+
+      this.wsServer.on('disconnect', (client: WsClient<PairedDeviceRecord>) => {
+        this.handleWsDisconnect(client);
+      });
+
+      server.listen(this.config.port, '0.0.0.0', () => {
+        this.httpServer = server;
+        this.running = true;
+        this.startDiscovery();
+        this.emitStatus();
+        resolve();
+      });
+    });
+  }
+
+  public stop() {
+    this.stopDiscovery();
+    if (this.wsServer) {
+      this.wsServer.closeAll();
+      this.wsServer = null;
+    }
+    if (this.httpServer) {
+      try {
+        this.httpServer.close();
+      } catch {
+        /* ignore */
+      }
+      this.httpServer = null;
+    }
+    this.connectedClients.clear();
+    this.running = false;
+    this.emitStatus();
+  }
+
+  private startDiscovery() {
+    // 1. mDNS via avahi-publish-service (if available)
+    try {
+      this.avahiProc = spawn(
+        'avahi-publish-service',
+        [
+          '-s',
+          this.config.deviceName,
+          '_archivetune._tcp',
+          String(this.config.port),
+          'v=1',
+          `deviceId=${this.config.deviceId}`,
+          `name=${this.config.deviceName}`,
+          'platform=desktop',
+        ],
+        { stdio: 'ignore' }
+      );
+      this.avahiProc.on('error', () => {
+        this.avahiProc = null;
+      });
+      this.avahiProc.on('exit', () => {
+        this.avahiProc = null;
+      });
+    } catch {
+      this.avahiProc = null;
+    }
+
+    // 2. UDP broadcast beacon fallback on port 27482
+    try {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      sock.on('error', () => {
+        /* ignore UDP beacon errors in restricted environments */
+      });
+      sock.bind(() => {
+        try {
+          sock.setBroadcast(true);
+        } catch {
+          /* ignore */
+        }
+      });
+      this.udpSocket = sock;
+
+      const sendBeacon = () => {
+        if (!this.udpSocket || !this.running) return;
+        const packet = Buffer.from(
+          JSON.stringify({
+            type: 'archivetune_beacon',
+            v: 1,
+            deviceId: this.config.deviceId,
+            deviceName: this.config.deviceName,
+            port: this.config.port,
+          }),
+          'utf8'
+        );
+        try {
+          this.udpSocket.send(packet, 0, packet.length, UDP_BEACON_PORT, '255.255.255.255');
+        } catch {
+          /* ignore */
+        }
+      };
+
+      sendBeacon();
+      this.udpTimer = setInterval(sendBeacon, UDP_BEACON_INTERVAL_MS);
+    } catch {
+      this.udpSocket = null;
+    }
+  }
+
+  private stopDiscovery() {
+    if (this.avahiProc) {
+      try {
+        this.avahiProc.kill('SIGTERM');
+      } catch {
+        /* ignore */
+      }
+      this.avahiProc = null;
+    }
+    if (this.udpTimer) {
+      clearInterval(this.udpTimer);
+      this.udpTimer = null;
+    }
+    if (this.udpSocket) {
+      try {
+        this.udpSocket.close();
+      } catch {
+        /* ignore */
+      }
+      this.udpSocket = null;
+    }
+  }
+
+  private authenticateToken(token: string | null | undefined): PairedDeviceRecord | null {
+    if (!token) return null;
+    return this.config.pairedDevices.find((d) => d.authToken === token) ?? null;
+  }
+
+  private extractBearerToken(req: http.IncomingMessage): string | null {
+    const authHeader = req.headers['authorization'];
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    return null;
+  }
+
+  private authenticateWsRequest(req: http.IncomingMessage): PairedDeviceRecord | null {
+    const urlObj = new URL(req.url ?? '/', 'http://localhost');
+    const queryToken = urlObj.searchParams.get('token');
+    const token = queryToken || this.extractBearerToken(req);
+    return this.authenticateToken(token);
+  }
+
+  private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse) {
+    const method = (req.method ?? 'GET').toUpperCase();
+    const pathname = (req.url ?? '/').split('?')[0];
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/connect/info') {
+      const trusted =
+        this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
+      const info: ConnectInfoResponse = {
+        protocolVersion: 1,
+        deviceId: this.config.deviceId,
+        deviceName: this.config.deviceName,
+        platform: 'desktop',
+        port: this.config.port,
+        autoTrustLocalNetwork: this.config.autoTrustLocalNetwork,
+        requiresPin: !trusted,
+      };
+      this.sendJson(res, 200, info);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/connect/pair') {
+      const body = await this.readJsonBody<PairRequest>(req);
+      if (!body || !body.deviceId || !body.deviceName) {
+        this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
+        return;
+      }
+
+      const trusted =
+        this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
+      const pinValid = typeof body.pin === 'string' && body.pin.trim() === this.config.pairingPin;
+
+      if (!trusted && !pinValid) {
+        this.sendJson(res, 401, { error: 'INVALID_PIN' });
+        return;
+      }
+
+      const authToken = crypto.randomBytes(32).toString('hex');
+      const existingIdx = this.config.pairedDevices.findIndex(
+        (d) => d.deviceId === body.deviceId
+      );
+      const record: PairedDeviceRecord = {
+        deviceId: body.deviceId,
+        deviceName: body.deviceName,
+        platform: body.platform === 'desktop' ? 'desktop' : 'android',
+        authToken,
+        pairedAtMs: Date.now(),
+      };
+      if (existingIdx >= 0) {
+        this.config.pairedDevices[existingIdx] = record;
+      } else {
+        this.config.pairedDevices.push(record);
+      }
+      this.saveConfig();
+      this.emitStatus();
+
+      const resp: PairResponse = {
+        authToken,
+        serverDeviceId: this.config.deviceId,
+        serverDeviceName: this.config.deviceName,
+        protocolVersion: 1,
+      };
+      this.sendJson(res, 200, resp);
+      return;
+    }
+
+    // Protected endpoints require Bearer token
+    const token = this.extractBearerToken(req);
+    const authedDevice = this.authenticateToken(token);
+    if (!authedDevice) {
+      this.sendJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/connect/unpair') {
+      this.unpairDevice(authedDevice.deviceId);
+      this.sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/connect/state') {
+      this.sendJson(res, 200, {
+        activeDeviceId: this.activeDeviceId,
+        devices: this.getDevicesList(),
+        states: this.getAllStatesRecord(),
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/connect/stats/sync') {
+      const body = await this.readJsonBody<StatsSyncRequest>(req);
+      if (!body || typeof body.deviceId !== 'string') {
+        this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
+        return;
+      }
+      const response = this.statsStore.sync(body);
+      this.sendJson(res, 200, response);
+      this.hooks.onStatsUpdated?.();
+      this.emitStatus();
+      return;
+    }
+
+    this.sendJson(res, 404, { error: 'NOT_FOUND' });
+  }
+
+  private handleWsConnection(client: WsClient<PairedDeviceRecord>) {
+    // Wait for `hello` message to register device state
+    this.connectedClients.set(client.id, {
+      client,
+      deviceId: client.auth.deviceId,
+      deviceName: client.auth.deviceName,
+      platform: client.auth.platform,
+      lastSeenAtMs: Date.now(),
+    });
+  }
+
+  private handleWsDisconnect(client: WsClient<PairedDeviceRecord>) {
+    const entry = this.connectedClients.get(client.id);
+    if (!entry) return;
+    this.connectedClients.delete(client.id);
+
+    // If disconnected device was active, fall back activeDeviceId to desktop if no other client has same deviceId
+    const stillConnected = Array.from(this.connectedClients.values()).some(
+      (c) => c.deviceId === entry.deviceId
+    );
+    if (!stillConnected && this.activeDeviceId === entry.deviceId) {
+      this.activeDeviceId = this.config.deviceId;
+      this.desktopState.isActive = true;
+    }
+
+    this.broadcastDevicesUpdate();
+    this.emitStatus();
+  }
+
+  private handleWsMessage(client: WsClient<PairedDeviceRecord>, msg: WsWireMessage) {
+    if (!msg || typeof msg.type !== 'string') return;
+    const entry = this.connectedClients.get(client.id);
+    if (entry) {
+      entry.lastSeenAtMs = Date.now();
+    }
+
+    switch (msg.type) {
+      case 'hello': {
+        const deviceId = msg.deviceId || client.auth.deviceId;
+        const deviceName = msg.deviceName || client.auth.deviceName;
+        const platform = msg.platform || client.auth.platform;
+
+        // Close any stale socket for the same deviceId
+        for (const [otherClientId, other] of this.connectedClients.entries()) {
+          if (other.deviceId === deviceId && otherClientId !== client.id) {
+            this.connectedClients.delete(otherClientId);
+            other.client.close(1000, 'Replaced by newer connection');
+          }
+        }
+
+        this.connectedClients.set(client.id, {
+          client,
+          deviceId,
+          deviceName,
+          platform,
+          lastSeenAtMs: Date.now(),
+        });
+
+        if (msg.state) {
+          this.remoteStates.set(deviceId, msg.state);
+          if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
+            this.switchActiveDevice(deviceId, 'hello-active');
+          }
+        }
+
+        const welcome: WsWelcomeMessage = {
+          type: 'welcome',
+          protocolVersion: 1,
+          serverTimeMs: Date.now(),
+          activeDeviceId: this.activeDeviceId,
+          devices: this.getDevicesList(),
+          states: this.getAllStatesRecord(),
+        };
+        client.sendJson(welcome);
+        this.broadcastDevicesUpdate();
+        this.emitStatus();
+        break;
+      }
+
+      case 'ping': {
+        const pong: WsPongMessage = {
+          type: 'pong',
+          clientSentAtMs: msg.clientSentAtMs,
+          serverTimeMs: Date.now(),
+        };
+        client.sendJson(pong);
+        break;
+      }
+
+      case 'state_update': {
+        if (!msg.state) return;
+        const deviceId = msg.state.deviceId || client.auth.deviceId;
+        this.remoteStates.set(deviceId, msg.state);
+
+        if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
+          this.switchActiveDevice(deviceId, 'local-play');
+        }
+
+        const broadcast: WsStateUpdateMessage = {
+          type: 'state_update',
+          state: msg.state,
+        };
+        this.wsServer?.broadcastJson(broadcast, client.id);
+        this.emitStatus();
+        break;
+      }
+
+      case 'command': {
+        this.routeCommand(msg, client);
+        break;
+      }
+
+      case 'transfer_request': {
+        this.handleTransferRequest(msg, client);
+        break;
+      }
+    }
+  }
+
+  private switchActiveDevice(newActiveDeviceId: string, transferIdPrefix = 'auto') {
+    const prevActive = this.activeDeviceId;
+    if (prevActive && prevActive !== newActiveDeviceId) {
+      const pauseMsg: WsPauseForHandoffMessage = {
+        type: 'pause_for_handoff',
+        transferId: `${transferIdPrefix}-${Date.now()}`,
+        newActiveDeviceId,
+      };
+      this.deliverPauseForHandoff(prevActive, pauseMsg);
+    }
+    this.activeDeviceId = newActiveDeviceId;
+    this.desktopState.isActive = newActiveDeviceId === this.config.deviceId;
+  }
+
+  private deliverPauseForHandoff(targetDeviceId: string, msg: WsPauseForHandoffMessage) {
+    if (targetDeviceId === this.config.deviceId) {
+      this.desktopState.isActive = false;
+      this.desktopState.isPlaying = false;
+      this.hooks.onPauseForHandoff?.(msg);
+      return;
+    }
+    const target = this.findClientByDeviceId(targetDeviceId);
+    target?.client.sendJson(msg);
+    const st = this.remoteStates.get(targetDeviceId);
+    if (st) {
+      st.isActive = false;
+      st.isPlaying = false;
+    }
+  }
+
+  private routeCommand(cmd: WsCommandMessage, senderClient?: WsClient<PairedDeviceRecord>) {
+    if (cmd.targetDeviceId === this.config.deviceId) {
+      this.hooks.onRemoteCommand?.(cmd);
+      return;
+    }
+    const target = this.findClientByDeviceId(cmd.targetDeviceId);
+    if (!target) {
+      const err: WsErrorMessage = {
+        type: 'error',
+        code: 'DEVICE_OFFLINE',
+        message: 'Target device is offline',
+        refId: cmd.commandId,
+      };
+      senderClient?.sendJson(err);
+      return;
+    }
+    target.client.sendJson(cmd);
+  }
+
+  public handleTransferRequest(
+    req: WsTransferRequestMessage,
+    senderClient?: WsClient<PairedDeviceRecord>
+  ) {
+    const sourceState =
+      req.snapshot ??
+      (this.activeDeviceId ? this.getStateForDevice(this.activeDeviceId) : undefined) ??
+      this.getStateForDevice(req.fromDeviceId);
+
+    if (!sourceState || !sourceState.currentTrack) {
+      const err: WsErrorMessage = {
+        type: 'error',
+        code: 'TRANSFER_FAILED',
+        message: 'No active track to transfer',
+        refId: req.transferId,
+      };
+      senderClient?.sendJson(err);
+      return;
+    }
+
+    if (sourceState.currentTrack.source === 'local') {
+      const err: WsErrorMessage = {
+        type: 'error',
+        code: 'LOCAL_TRACK_UNSUPPORTED',
+        message: 'Local files cannot be transferred across devices',
+        refId: req.transferId,
+      };
+      senderClient?.sendJson(err);
+      return;
+    }
+
+    if (req.targetDeviceId !== this.config.deviceId) {
+      const targetClient = this.findClientByDeviceId(req.targetDeviceId);
+      if (!targetClient) {
+        const err: WsErrorMessage = {
+          type: 'error',
+          code: 'DEVICE_OFFLINE',
+          message: 'Target device is offline',
+          refId: req.transferId,
+        };
+        senderClient?.sendJson(err);
+        return;
+      }
+    }
+
+    const oldActive = this.activeDeviceId;
+    if (oldActive && oldActive !== req.targetDeviceId) {
+      this.deliverPauseForHandoff(oldActive, {
+        type: 'pause_for_handoff',
+        transferId: req.transferId,
+        newActiveDeviceId: req.targetDeviceId,
+      });
+    }
+
+    this.activeDeviceId = req.targetDeviceId;
+    this.desktopState.isActive = req.targetDeviceId === this.config.deviceId;
+    this.broadcastDevicesUpdate();
+
+    const assumeMsg: WsAssumePlaybackMessage = {
+      type: 'assume_playback',
+      transferId: req.transferId,
+      sourceDeviceId: sourceState.deviceId,
+      snapshot: sourceState,
+      playImmediately: req.playImmediately,
+    };
+
+    if (req.targetDeviceId === this.config.deviceId) {
+      this.hooks.onAssumePlayback?.(assumeMsg);
+    } else {
+      const target = this.findClientByDeviceId(req.targetDeviceId);
+      target?.client.sendJson(assumeMsg);
+    }
+
+    this.emitStatus();
+  }
+
+  public updateDesktopState(partial: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) {
+    const wasPlaying = this.desktopState.isPlaying;
+    const isNowActive =
+      partial.isPlaying && !wasPlaying && this.activeDeviceId !== this.config.deviceId;
+
+    if (isNowActive) {
+      this.switchActiveDevice(this.config.deviceId, 'desktop-play');
+      this.broadcastDevicesUpdate();
+    }
+
+    this.desktopState = {
+      ...partial,
+      deviceId: this.config.deviceId,
+      deviceName: this.config.deviceName,
+      platform: 'desktop',
+      isActive: this.activeDeviceId === this.config.deviceId,
+    };
+
+    const msg: WsStateUpdateMessage = {
+      type: 'state_update',
+      state: this.desktopState,
+    };
+    this.wsServer?.broadcastJson(msg);
+    this.emitStatus();
+  }
+
+  public sendCommandFromDesktop(
+    targetDeviceId: string,
+    action: WsCommandMessage['action'],
+    value?: WsCommandMessage['value'],
+    track?: WsCommandMessage['track']
+  ): { ok: boolean; error?: string } {
+    const cmd: WsCommandMessage = {
+      type: 'command',
+      commandId: crypto.randomUUID(),
+      fromDeviceId: this.config.deviceId,
+      targetDeviceId,
+      action,
+      value,
+      track,
+    };
+    const target = this.findClientByDeviceId(targetDeviceId);
+    if (!target) {
+      return { ok: false, error: 'DEVICE_OFFLINE' };
+    }
+    target.client.sendJson(cmd);
+    return { ok: true };
+  }
+
+  public transferFromDesktop(targetDeviceId: string, playImmediately = true): { ok: boolean; error?: string } {
+    const sourceId = this.activeDeviceId ?? this.config.deviceId;
+    const snapshot = this.getStateForDevice(sourceId) ?? this.desktopState;
+    const req: WsTransferRequestMessage = {
+      type: 'transfer_request',
+      transferId: crypto.randomUUID(),
+      fromDeviceId: this.config.deviceId,
+      targetDeviceId,
+      snapshot,
+      playImmediately,
+    };
+    this.handleTransferRequest(req);
+    return { ok: true };
+  }
+
+  public sendStatsSyncHint() {
+    const hint: WsStatsSyncHintMessage = { type: 'stats_sync_hint' };
+    this.wsServer?.broadcastJson(hint);
+  }
+
+  public regeneratePin(): string {
+    this.config.pairingPin = this.generatePin();
+    this.saveConfig();
+    this.emitStatus();
+    return this.config.pairingPin;
+  }
+
+  public async updateSettings(patch: {
+    enabled?: boolean;
+    deviceName?: string;
+    port?: number;
+    autoTrustLocalNetwork?: boolean;
+  }): Promise<ConnectServerStatus> {
+    let needsRestart = false;
+
+    if (typeof patch.deviceName === 'string' && patch.deviceName.trim()) {
+      this.config.deviceName = patch.deviceName.trim();
+      this.desktopState.deviceName = this.config.deviceName;
+      needsRestart = true;
+    }
+    if (typeof patch.port === 'number' && patch.port >= 1024 && patch.port <= 65535) {
+      if (this.config.port !== patch.port) {
+        this.config.port = patch.port;
+        needsRestart = true;
+      }
+    }
+    if (typeof patch.autoTrustLocalNetwork === 'boolean') {
+      this.config.autoTrustLocalNetwork = patch.autoTrustLocalNetwork;
+    }
+    if (typeof patch.enabled === 'boolean') {
+      if (this.config.enabled !== patch.enabled) {
+        this.config.enabled = patch.enabled;
+        needsRestart = true;
+      }
+    }
+
+    this.saveConfig();
+
+    if (needsRestart) {
+      this.stop();
+      if (this.config.enabled) {
+        await this.start();
+      }
+    } else {
+      this.emitStatus();
+    }
+
+    return this.getStatus();
+  }
+
+  public unpairDevice(deviceId: string) {
+    this.config.pairedDevices = this.config.pairedDevices.filter((d) => d.deviceId !== deviceId);
+    for (const [cid, conn] of this.connectedClients.entries()) {
+      if (conn.deviceId === deviceId) {
+        this.connectedClients.delete(cid);
+        conn.client.close(4001, 'Unpaired');
+      }
+    }
+    if (this.activeDeviceId === deviceId) {
+      this.activeDeviceId = this.config.deviceId;
+      this.desktopState.isActive = true;
+    }
+    this.saveConfig();
+    this.broadcastDevicesUpdate();
+    this.emitStatus();
+  }
+
+  public getStatus(): ConnectServerStatus {
+    return {
+      enabled: this.config.enabled,
+      running: this.running,
+      deviceId: this.config.deviceId,
+      deviceName: this.config.deviceName,
+      port: this.config.port,
+      pairingPin: this.config.pairingPin,
+      autoTrustLocalNetwork: this.config.autoTrustLocalNetwork,
+      addresses: getLocalAddresses(),
+      pairedDevices: this.config.pairedDevices.map(({ deviceId, deviceName, platform, pairedAtMs }) => ({
+        deviceId,
+        deviceName,
+        platform,
+        pairedAtMs,
+      })),
+      devices: this.getDevicesList(),
+      activeDeviceId: this.activeDeviceId,
+      states: this.getAllStatesRecord(),
+      error: this.lastError,
+    };
+  }
+
+  private getDevicesList(): ConnectDeviceInfo[] {
+    const list: ConnectDeviceInfo[] = [
+      {
+        deviceId: this.config.deviceId,
+        deviceName: this.config.deviceName,
+        platform: 'desktop',
+        isOnline: true,
+        isActive: this.activeDeviceId === this.config.deviceId,
+        lastSeenAtMs: Date.now(),
+      },
+    ];
+
+    const seen = new Set<string>([this.config.deviceId]);
+    for (const conn of this.connectedClients.values()) {
+      if (seen.has(conn.deviceId)) continue;
+      seen.add(conn.deviceId);
+      list.push({
+        deviceId: conn.deviceId,
+        deviceName: conn.deviceName,
+        platform: conn.platform,
+        isOnline: true,
+        isActive: this.activeDeviceId === conn.deviceId,
+        lastSeenAtMs: conn.lastSeenAtMs,
+      });
+    }
+
+    return list;
+  }
+
+  private getAllStatesRecord(): Record<string, PlaybackState> {
+    const record: Record<string, PlaybackState> = {
+      [this.config.deviceId]: this.desktopState,
+    };
+    for (const [devId, st] of this.remoteStates.entries()) {
+      record[devId] = st;
+    }
+    return record;
+  }
+
+  private getStateForDevice(deviceId: string): PlaybackState | undefined {
+    if (deviceId === this.config.deviceId) return this.desktopState;
+    return this.remoteStates.get(deviceId);
+  }
+
+  private findClientByDeviceId(deviceId: string) {
+    for (const entry of this.connectedClients.values()) {
+      if (entry.deviceId === deviceId) return entry;
+    }
+    return undefined;
+  }
+
+  private broadcastDevicesUpdate() {
+    const msg: WsDevicesUpdateMessage = {
+      type: 'devices_update',
+      activeDeviceId: this.activeDeviceId,
+      devices: this.getDevicesList(),
+    };
+    this.wsServer?.broadcastJson(msg);
+  }
+
+  private emitStatus() {
+    this.hooks.onStatusChange?.(this.getStatus());
+  }
+
+  private sendJson(res: http.ServerResponse, status: number, body: unknown) {
+    const json = JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(json, 'utf8'),
+    });
+    res.end(json);
+  }
+
+  private readJsonBody<T>(req: http.IncomingMessage): Promise<T | null> {
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      req.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > MAX_HTTP_BODY_BYTES) {
+          resolve(null);
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve(text ? (JSON.parse(text) as T) : null);
+        } catch {
+          resolve(null);
+        }
+      });
+      req.on('error', () => resolve(null));
+    });
+  }
+}
+
+export function getLocalAddresses(): Array<{
+  iface: string;
+  address: string;
+  isTailscale: boolean;
+}> {
+  const result: Array<{ iface: string; address: string; isTailscale: boolean }> = [];
+  const ifaces = os.networkInterfaces();
+  for (const [name, addrs] of Object.entries(ifaces)) {
+    if (!addrs) continue;
+    for (const addr of addrs) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      const isTailscale =
+        isTailscaleIp(addr.address) || name.toLowerCase().includes('tailscale');
+      result.push({ iface: name, address: addr.address, isTailscale });
+    }
+  }
+  return result.sort((a, b) => Number(b.isTailscale) - Number(a.isTailscale));
+}
+
+function isTailscaleIp(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+  // 100.64.0.0/10 -> 100.64.0.0 .. 100.127.255.255
+  return parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127;
+}
+
+export function isLocalOrTailscaleIp(rawAddress: string | undefined): boolean {
+  if (!rawAddress) return false;
+  const ip = rawAddress.startsWith('::ffff:') ? rawAddress.slice(7) : rawAddress;
+  if (ip === '::1' || ip === 'localhost') return true;
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+  const [a, b] = parts;
+  if (a === 127) return true; // 127.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (Tailscale CGNAT)
+  return false;
+}

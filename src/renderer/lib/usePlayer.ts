@@ -6,6 +6,17 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerStore, Track } from '../store';
+import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
+import type {
+  ConnectServerStatus,
+  ConnectStatsSongMeta,
+  ConnectTrack,
+  PlaybackState,
+  RemoteAction,
+  RepeatMode,
+  StatsSummary,
+  WsAssumePlaybackMessage,
+} from '../../shared/connectProtocol';
 
 declare global {
   interface Window {
@@ -69,6 +80,43 @@ declare global {
         setActiveLyric: (line: string) => void;
         getWaybarPath: () => Promise<string>;
       };
+      connect: {
+        getStatus: () => Promise<ConnectServerStatus | null>;
+        updateSettings: (patch: {
+          enabled?: boolean;
+          deviceName?: string;
+          port?: number;
+          autoTrustLocalNetwork?: boolean;
+        }) => Promise<ConnectServerStatus>;
+        regeneratePin: () => Promise<string | null>;
+        unpairDevice: (deviceId: string) => Promise<{ ok: boolean }>;
+        updateLocalState: (
+          state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>
+        ) => void;
+        sendCommand: (
+          targetDeviceId: string,
+          action: RemoteAction,
+          value?: unknown,
+          track?: ConnectTrack | null
+        ) => Promise<{ ok: boolean; error?: string }>;
+        transferPlayback: (
+          targetDeviceId: string,
+          playImmediately?: boolean
+        ) => Promise<{ ok: boolean; error?: string }>;
+        syncStatsHint: () => Promise<{ ok: boolean }>;
+        onStatusChanged: (cb: (status: ConnectServerStatus) => void) => () => void;
+        onStatsUpdated: (cb: () => void) => () => void;
+      };
+      stats: {
+        recordEvent: (event: {
+          eventUuid: string;
+          songId: string;
+          timestampMs: number;
+          playTimeMs: number;
+          songMeta: ConnectStatsSongMeta;
+        }) => Promise<{ accepted: boolean; updated: boolean }>;
+        getSummary: () => Promise<StatsSummary | null>;
+      };
       minimize: () => void;
       maximize: () => void;
       close: () => void;
@@ -87,56 +135,70 @@ export function usePlayer() {
   const scrobbleTimerRef = useRef<NodeJS.Timeout | null>(null);
   const startTimeRef = useRef<number>(0);
 
-  const playTrack = useCallback(async (track: Track) => {
-    const api = window.electronAPI;
-    if (!api) return;
+  const playTrack = useCallback(
+    async (track: Track, options?: { startPositionSec?: number; autoPlay?: boolean }) => {
+      const api = window.electronAPI;
+      if (!api) return;
 
-    setLoading(true);
-    setCurrentTrack(track);
-    setIsPlaying(false);
-    setPosition(0);
+      const startSec = options?.startPositionSec ?? 0;
+      const autoPlay = options?.autoPlay !== false;
 
-    try {
-      let url: string;
-      if (track.source === 'local' && track.path) {
-        url = `file://${track.path}`;
-      } else if (track.source === 'spotify') {
-        const resolved = await api.spotify.resolveTrack({ title: track.title, artist: track.artist });
-        if (!resolved.url) throw new Error('Could not resolve Spotify audio stream');
-        url = resolved.url;
-      } else {
-        const res = await api.ytmusic.getStreamUrl(track.id);
-        if (!res.ok || !res.url) throw new Error(res.error ?? 'No stream URL');
-        url = res.url;
+      setLoading(true);
+      setCurrentTrack(track);
+      setIsPlaying(false);
+      setPosition(startSec);
+
+      try {
+        let url: string;
+        if (track.source === 'local' && track.path) {
+          url = `file://${track.path}`;
+        } else if (track.source === 'spotify') {
+          const resolved = await api.spotify.resolveTrack({
+            title: track.title,
+            artist: track.artist,
+          });
+          if (!resolved.url) throw new Error('Could not resolve Spotify audio stream');
+          url = resolved.url;
+        } else {
+          const res = await api.ytmusic.getStreamUrl(track.id);
+          if (!res.ok || !res.url) throw new Error(res.error ?? 'No stream URL');
+          url = res.url;
+        }
+
+        await api.player.play(url, {
+          id: track.id,
+          title: track.title,
+          artist: track.artist,
+          album: track.album ?? '',
+          thumbnail: track.thumbnail ?? '',
+          duration: track.duration ?? 0,
+          startSec,
+          autoPlay,
+        });
+
+        await api.player.setVolume(volume);
+        setIsPlaying(autoPlay);
+        setLoading(false);
+        startTimeRef.current = Math.floor(Date.now() / 1000);
+
+        // Now-playing scrobble
+        api.scrobble
+          .updateNowPlaying({
+            artist: track.artist,
+            track: track.title,
+            album: track.album,
+            duration: track.duration,
+          })
+          .catch(() => {
+            /* ignore if not configured */
+          });
+      } catch (err) {
+        console.error('playTrack error', err);
+        setLoading(false);
       }
-
-      await api.player.play(url, {
-        id: track.id,
-        title: track.title,
-        artist: track.artist,
-        album: track.album ?? '',
-        thumbnail: track.thumbnail ?? '',
-        duration: track.duration ?? 0,
-      });
-
-      await api.player.setVolume(volume);
-      setIsPlaying(true);
-      setLoading(false);
-      startTimeRef.current = Math.floor(Date.now() / 1000);
-
-      // Now-playing scrobble
-      api.scrobble.updateNowPlaying({
-        artist: track.artist,
-        track: track.title,
-        album: track.album,
-        duration: track.duration,
-      }).catch(() => {/* ignore if not configured */});
-
-    } catch (err) {
-      console.error('playTrack error', err);
-      setLoading(false);
-    }
-  }, [volume, setCurrentTrack, setIsPlaying, setPosition, setLoading]);
+    },
+    [volume, setCurrentTrack, setIsPlaying, setPosition, setLoading]
+  );
 
   const pause = useCallback(async () => {
     await window.electronAPI?.player.pause();
@@ -216,29 +278,141 @@ export function usePlayer() {
   };
 }
 
+function toConnectTrack(t: Track): ConnectTrack {
+  return {
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    album: t.album ?? null,
+    thumbnailUrl: t.thumbnail ?? null,
+    durationMs: Math.max(0, Math.round((t.duration || 0) * 1000)),
+    source: t.source,
+  };
+}
+
+function fromConnectTrack(ct: ConnectTrack): Track {
+  return {
+    id: ct.id,
+    title: ct.title,
+    artist: ct.artist,
+    album: ct.album ?? undefined,
+    thumbnail: ct.thumbnailUrl ?? undefined,
+    duration: Math.max(0, Math.round(ct.durationMs / 1000)),
+    source: ct.source,
+  };
+}
+
+function toWireRepeat(r: 'none' | 'one' | 'all'): RepeatMode {
+  return r === 'none' ? 'off' : r;
+}
+
+function fromWireRepeat(r: RepeatMode): 'none' | 'one' | 'all' {
+  return r === 'off' ? 'none' : r;
+}
+
+function buildLocalSnapshot(): Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'> {
+  const st = usePlayerStore.getState();
+  const maxQueue = 200;
+  let slicedQueue = st.queue;
+  let adjustedIndex = st.queue.length > 0 ? st.queueIndex : -1;
+
+  if (st.queue.length > maxQueue) {
+    const half = Math.floor(maxQueue / 2);
+    const start = Math.max(0, Math.min(st.queue.length - maxQueue, st.queueIndex - half));
+    slicedQueue = st.queue.slice(start, start + maxQueue);
+    adjustedIndex = st.queueIndex - start;
+  }
+
+  return {
+    currentTrack: st.currentTrack ? toConnectTrack(st.currentTrack) : null,
+    positionMs: Math.max(0, Math.round(st.position * 1000)),
+    updatedAtMs: Date.now(),
+    isPlaying: st.isPlaying,
+    queue: slicedQueue.map(toConnectTrack),
+    currentIndex: adjustedIndex,
+    volume: st.volume,
+    repeatMode: toWireRepeat(st.repeat),
+    shuffle: st.shuffle,
+  };
+}
+
+interface ActivePlaySession {
+  eventUuid: string;
+  songId: string;
+  startedAtMs: number;
+  accumulatedPlayMs: number;
+  lastTickMs: number;
+  thresholdReached: boolean;
+  songMeta: ConnectStatsSongMeta;
+}
+
 let globalEventsRegistered = false;
 
 export function usePlayerEvents() {
   const { setPosition, setDuration } = usePlayerStore();
-  const { skipNext, skipPrev, pause, resume, seek } = usePlayer();
+  const { playTrack, skipNext, skipPrev, pause, resume, seek } = usePlayer();
   const startTimeRef = useRef<number>(0);
   const preResolvedIdRef = useRef<string | null>(null);
   const syncedLyricsRef = useRef<Array<{ time: number; text: string }>>([]);
   const lastLyricSentRef = useRef<string>('');
   const lastTrackIdRef = useRef<string | null>(null);
+  const playSessionRef = useRef<ActivePlaySession | null>(null);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const queue = usePlayerStore((s) => s.queue);
+  const queueIndex = usePlayerStore((s) => s.queueIndex);
+  const volume = usePlayerStore((s) => s.volume);
+  const repeat = usePlayerStore((s) => s.repeat);
+  const shuffle = usePlayerStore((s) => s.shuffle);
 
-  // Fetch synced lyrics in background on track change for Waybar/Hyprland live export
+  const finalizePlaySession = useCallback(() => {
+    const session = playSessionRef.current;
+    playSessionRef.current = null;
+    if (!session) return;
+    if (session.accumulatedPlayMs >= 10_000) {
+      window.electronAPI?.stats
+        ?.recordEvent({
+          eventUuid: session.eventUuid,
+          songId: session.songId,
+          timestampMs: session.startedAtMs,
+          playTimeMs: Math.round(session.accumulatedPlayMs),
+          songMeta: session.songMeta,
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  // Track active listening session & fetch synced lyrics on track change
   useEffect(() => {
     const api = window.electronAPI;
     if (!api || !currentTrack) {
+      finalizePlaySession();
       syncedLyricsRef.current = [];
       lastLyricSentRef.current = '';
       api?.desktop?.setActiveLyric('');
       return;
     }
     if (lastTrackIdRef.current === currentTrack.id) return;
+
+    finalizePlaySession();
+    playSessionRef.current = {
+      eventUuid: crypto.randomUUID(),
+      songId: currentTrack.id,
+      startedAtMs: Date.now(),
+      accumulatedPlayMs: 0,
+      lastTickMs: Date.now(),
+      thresholdReached: false,
+      songMeta: {
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album ?? null,
+        thumbnailUrl: currentTrack.thumbnail ?? null,
+        durationMs: Math.max(0, Math.round((currentTrack.duration || 0) * 1000)),
+        source: currentTrack.source,
+      },
+    };
+
     lastTrackIdRef.current = currentTrack.id;
     syncedLyricsRef.current = [];
     lastLyricSentRef.current = '';
@@ -252,16 +426,89 @@ export function usePlayerEvents() {
         }
       })
       .catch(() => {});
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration]);
+  }, [
+    currentTrack?.id,
+    currentTrack?.title,
+    currentTrack?.artist,
+    currentTrack?.album,
+    currentTrack?.thumbnail,
+    currentTrack?.duration,
+    currentTrack?.source,
+    finalizePlaySession,
+  ]);
+
+  // Reset lastTickMs on play/pause transitions
+  useEffect(() => {
+    if (playSessionRef.current) {
+      playSessionRef.current.lastTickMs = Date.now();
+    }
+  }, [isPlaying]);
+
+  // Push Connect PlaybackState immediately on key state changes (debounced 150ms for volume)
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.connect) return;
+    const timer = setTimeout(() => {
+      api.connect.updateLocalState(buildLocalSnapshot());
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [currentTrack?.id, isPlaying, queue.length, queueIndex, volume, repeat, shuffle]);
+
+  // Periodic 5s Connect state sync ticker while playing
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.connect || !isPlaying) return;
+    const interval = setInterval(() => {
+      api.connect.updateLocalState(buildLocalSnapshot());
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [isPlaying]);
 
   useEffect(() => {
     const api = window.electronAPI;
     if (!api || globalEventsRegistered) return;
     globalEventsRegistered = true;
 
+    useConnectStore.getState().fetchStatus();
+    useConnectStore.getState().fetchStatsSummary();
+
+    const unsubConnectStatus = api.connect?.onStatusChanged((status) => {
+      useConnectStore.getState().setStatus(status);
+    });
+    const unsubStatsUpdated = api.connect?.onStatsUpdated(() => {
+      useConnectStore.getState().fetchStatsSummary();
+    });
+
     const unsubProgress = api.player.onProgress((info: any) => {
       setPosition(info.position);
       setDuration(info.duration);
+
+      // Accumulate real play time for Unified Listening Stats
+      const session = playSessionRef.current;
+      if (session && info.isPlaying) {
+        const now = Date.now();
+        const delta = Math.max(0, Math.min(2000, now - session.lastTickMs));
+        session.lastTickMs = now;
+        session.accumulatedPlayMs += delta;
+        const thresholdMs = Math.min(
+          30_000,
+          Math.max(10_000, (session.songMeta.durationMs || 60_000) / 2)
+        );
+        if (!session.thresholdReached && session.accumulatedPlayMs >= thresholdMs) {
+          session.thresholdReached = true;
+          api.stats
+            ?.recordEvent({
+              eventUuid: session.eventUuid,
+              songId: session.songId,
+              timestampMs: session.startedAtMs,
+              playTimeMs: Math.round(session.accumulatedPlayMs),
+              songMeta: session.songMeta,
+            })
+            .catch(() => {});
+        }
+      } else if (session) {
+        session.lastTickMs = Date.now();
+      }
 
       // Background pre-resolve next YouTube track ~20s before current track ends
       const st = usePlayerStore.getState();
@@ -291,6 +538,7 @@ export function usePlayerEvents() {
     });
 
     const unsubEnded = api.player.onEnded(() => {
+      finalizePlaySession();
       const { sleepTimer, setSleepTimer } = usePlayerStore.getState();
       if (sleepTimer === 'track') {
         setSleepTimer(null);
@@ -355,14 +603,85 @@ export function usePlayerEvents() {
         case 'sleepTimer':
           st.setSleepTimer((cmd.value as number | 'track' | null) ?? null);
           break;
+        case 'setRepeat': {
+          const mode = fromWireRepeat((cmd.value as RepeatMode) ?? 'off');
+          st.setRepeat(mode);
+          break;
+        }
+        case 'setShuffle': {
+          const wantShuffle = Boolean(cmd.value);
+          if (wantShuffle !== st.shuffle) {
+            st.toggleShuffle();
+          }
+          break;
+        }
+        case 'jumpToIndex': {
+          if (typeof cmd.value === 'number' && cmd.value >= 0 && cmd.value < st.queue.length) {
+            usePlayerStore.setState({ queueIndex: cmd.value });
+            playTrack(st.queue[cmd.value]);
+          }
+          break;
+        }
+        case 'addToQueue': {
+          if (cmd.value && typeof cmd.value === 'object') {
+            st.addToQueue(fromConnectTrack(cmd.value as ConnectTrack));
+          }
+          break;
+        }
+        case 'playNext': {
+          if (cmd.value && typeof cmd.value === 'object') {
+            const nextT = fromConnectTrack(cmd.value as ConnectTrack);
+            const insertAt = Math.min(st.queue.length, st.queueIndex + 1);
+            const updatedQueue = [...st.queue];
+            updatedQueue.splice(insertAt, 0, nextT);
+            usePlayerStore.setState({
+              queue: updatedQueue,
+              originalQueue: [...st.originalQueue, nextT],
+            });
+          }
+          break;
+        }
+        case 'pauseForHandoff': {
+          finalizePlaySession();
+          pause();
+          break;
+        }
+        case 'assumePlayback': {
+          const msg = cmd.value as WsAssumePlaybackMessage | undefined;
+          if (!msg || !msg.snapshot) break;
+          const snap = msg.snapshot;
+          const tracks = (snap.queue || []).map(fromConnectTrack);
+          const idx =
+            snap.currentIndex >= 0 && snap.currentIndex < tracks.length ? snap.currentIndex : 0;
+          const targetTrack =
+            tracks[idx] ?? (snap.currentTrack ? fromConnectTrack(snap.currentTrack) : null);
+          if (!targetTrack) break;
+
+          const startPosSec = computeEffectivePositionMs(snap) / 1000;
+          st.setQueue(tracks.length > 0 ? tracks : [targetTrack], idx);
+          st.setRepeat(fromWireRepeat(snap.repeatMode ?? 'off'));
+          if (Boolean(snap.shuffle) !== usePlayerStore.getState().shuffle) {
+            usePlayerStore.setState({ shuffle: Boolean(snap.shuffle) });
+          }
+          if (typeof snap.volume === 'number') {
+            st.setVolume(snap.volume);
+          }
+          playTrack(targetTrack, {
+            startPositionSec: startPosSec,
+            autoPlay: msg.playImmediately,
+          });
+          break;
+        }
       }
     });
 
     return () => {
+      unsubConnectStatus?.();
+      unsubStatsUpdated?.();
       unsubProgress();
       unsubEnded();
       unsubRemote();
       globalEventsRegistered = false;
     };
-  }, [setPosition, setDuration, skipNext, skipPrev, pause, resume, seek]);
+  }, [setPosition, setDuration, playTrack, skipNext, skipPrev, pause, resume, seek, finalizePlaySession]);
 }

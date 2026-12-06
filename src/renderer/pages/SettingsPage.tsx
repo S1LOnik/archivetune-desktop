@@ -12,9 +12,16 @@ import {
   Clock,
   Monitor,
   Activity,
+  Wifi,
+  RefreshCw,
+  Copy,
+  Check,
+  Trash2,
+  Smartphone,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, usePlayerStore } from '../store';
+import { useConnectStore } from '../store/connectStore';
 import { usePlayer } from '../lib/usePlayer';
 
 const SEED_COLORS = [
@@ -62,6 +69,41 @@ export default function SettingsPage() {
   const [apiSecret, setApiSecret] = useState('');
   const [sessionKey, setSessionKey] = useState('');
   const [scrobbleStatus, setScrobbleStatus] = useState<string | null>(null);
+
+  const connectStatus = useConnectStore((s) => s.status);
+  const statsSummary = useConnectStore((s) => s.statsSummary);
+  const fetchStatus = useConnectStore((s) => s.fetchStatus);
+  const fetchStatsSummary = useConnectStore((s) => s.fetchStatsSummary);
+
+  const [connectName, setConnectName] = useState('');
+  const [connectPort, setConnectPort] = useState('27481');
+  const [copiedUri, setCopiedUri] = useState(false);
+
+  useEffect(() => {
+    fetchStatus();
+    fetchStatsSummary();
+  }, [fetchStatus, fetchStatsSummary]);
+
+  useEffect(() => {
+    if (connectStatus) {
+      setConnectName(connectStatus.deviceName);
+      setConnectPort(String(connectStatus.port));
+    }
+  }, [connectStatus?.deviceName, connectStatus?.port]);
+
+  const primaryIp =
+    connectStatus?.addresses?.[0]?.address ?? '127.0.0.1';
+  const pairingUri = connectStatus
+    ? `archivetune-connect://pair?host=${encodeURIComponent(primaryIp)}&port=${connectStatus.port}&pin=${connectStatus.pairingPin}&deviceId=${encodeURIComponent(connectStatus.deviceId)}&name=${encodeURIComponent(connectStatus.deviceName)}`
+    : '';
+
+  const handleCopyPairingUri = () => {
+    if (!pairingUri) return;
+    navigator.clipboard?.writeText(pairingUri).then(() => {
+      setCopiedUri(true);
+      setTimeout(() => setCopiedUri(false), 2000);
+    }).catch(() => {});
+  };
 
   const handleSaveScrobble = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -424,6 +466,210 @@ export default function SettingsPage() {
             <p className="text-xs text-primary mt-2">{scrobbleStatus}</p>
           )}
         </form>
+      </section>
+
+      {/* ArchiveTune Connect */}
+      <section className="bg-surface-container rounded-2xl p-5 space-y-5 border border-outline-variant/30">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Wifi className="text-[#1DB954]" size={22} />
+            <div>
+              <h2 className="text-base font-semibold text-on-surface">ArchiveTune Connect</h2>
+              <p className="text-xs text-on-surface-variant">
+                Spotify Connect-style sync, 1-click handoff & unified listening stats
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={() =>
+              window.electronAPI?.connect?.updateSettings({
+                enabled: !(connectStatus?.enabled ?? true),
+              })
+            }
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+              connectStatus?.enabled
+                ? 'bg-[#1DB954] text-black'
+                : 'bg-surface-container-high text-on-surface-variant'
+            }`}
+          >
+            {connectStatus?.enabled ? (connectStatus.running ? 'Online' : 'Enabled') : 'Disabled'}
+          </button>
+        </div>
+
+        {connectStatus && (
+          <>
+            {/* Device Name & Port */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <div className="md:col-span-2">
+                <label className="text-xs text-on-surface-variant block mb-1">Device Name</label>
+                <input
+                  type="text"
+                  value={connectName}
+                  onChange={(e) => setConnectName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <label className="text-xs text-on-surface-variant block mb-1">Port</label>
+                  <input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={connectPort}
+                    onChange={(e) => setConnectPort(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+                <button
+                  onClick={() =>
+                    window.electronAPI?.connect?.updateSettings({
+                      deviceName: connectName,
+                      port: parseInt(connectPort, 10) || 27481,
+                    })
+                  }
+                  className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-medium hover:opacity-90"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+
+            {/* LAN / Tailscale IPs */}
+            {connectStatus.addresses.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {connectStatus.addresses.map((addr) => (
+                  <span
+                    key={`${addr.iface}-${addr.address}`}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono ${
+                      addr.isTailscale
+                        ? 'bg-primary/15 text-primary border border-primary/30'
+                        : 'bg-surface-container-high text-on-surface-variant'
+                    }`}
+                  >
+                    {addr.isTailscale ? 'Tailscale' : addr.iface}: {addr.address}:{connectStatus.port}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* 6-digit PIN & Pairing URI */}
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-container-high/60 border border-outline-variant/20">
+              <div>
+                <p className="text-xs text-on-surface-variant">6-digit Pairing PIN</p>
+                <p className="text-2xl font-bold tracking-[0.25em] text-on-surface font-mono mt-0.5">
+                  {connectStatus.pairingPin}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.electronAPI?.connect?.regeneratePin()}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                >
+                  <RefreshCw size={13} />
+                  Обновить PIN
+                </button>
+                <button
+                  onClick={handleCopyPairingUri}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                >
+                  {copiedUri ? <Check size={13} className="text-[#1DB954]" /> : <Copy size={13} />}
+                  {copiedUri ? 'Copied URI' : 'Copy Pair Link'}
+                </button>
+              </div>
+            </div>
+
+            {/* Auto-trust Local Network */}
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-on-surface">
+                  Автодоверие в локальной сети и Tailscale (без PIN)
+                </p>
+                <p className="text-xs text-on-surface-variant">
+                  Allow LAN (192.168.x.x / 10.x.x.x) and Tailscale (100.64.0.0/10) clients to pair without PIN
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  window.electronAPI?.connect?.updateSettings({
+                    autoTrustLocalNetwork: !connectStatus.autoTrustLocalNetwork,
+                  })
+                }
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+                  connectStatus.autoTrustLocalNetwork
+                    ? 'bg-primary text-on-primary'
+                    : 'bg-surface-container-high text-on-surface-variant'
+                }`}
+              >
+                {connectStatus.autoTrustLocalNetwork ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            {/* Paired Devices */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-on-surface-variant">
+                Paired Devices ({connectStatus.pairedDevices.length})
+              </p>
+              {connectStatus.pairedDevices.length === 0 ? (
+                <p className="text-xs text-on-surface-variant/70">No paired devices yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {connectStatus.pairedDevices.map((dev) => (
+                    <div
+                      key={dev.deviceId}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-surface-container-high/50"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Smartphone size={15} className="text-primary" />
+                        <span className="text-sm text-on-surface font-medium">{dev.deviceName}</span>
+                        <span className="text-[11px] text-on-surface-variant uppercase">
+                          {dev.platform}
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => window.electronAPI?.connect?.unpairDevice(dev.deviceId)}
+                        className="flex items-center gap-1 text-xs text-error hover:underline"
+                      >
+                        <Trash2 size={12} />
+                        Отвязать
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Unified Stats Sync Status */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-outline-variant/20">
+              <div className="text-xs text-on-surface-variant">
+                Синхронизировано событий:{' '}
+                <span className="font-semibold text-on-surface">
+                  {statsSummary?.totalEvents ?? 0}
+                </span>
+                {statsSummary?.lastSyncAtMs && (
+                  <>
+                    {' • '}Последняя синхронизация:{' '}
+                    {new Date(statsSummary.lastSyncAtMs).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </>
+                )}
+              </div>
+              <button
+                onClick={() => {
+                  window.electronAPI?.connect?.syncStatsHint();
+                  fetchStatsSummary();
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+              >
+                <RefreshCw size={12} />
+                Синхронизировать сейчас
+              </button>
+            </div>
+          </>
+        )}
       </section>
 
       {/* About */}

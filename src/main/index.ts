@@ -9,6 +9,9 @@ import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC } from './spotify';
 import { MprisService } from './mpris';
 import { TrayService } from './tray';
+import { StatsStore } from './statsStore';
+import { ConnectServer } from './connectServer';
+import type { ConnectStatsSongMeta, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
   cleanupWaybar,
   getWaybarJsonPath,
@@ -40,6 +43,8 @@ let isQuitting = false;
 let closeToTray = true;
 let mprisService: MprisService | null = null;
 let trayService: TrayService | null = null;
+let statsStore: StatsStore | null = null;
+let connectServer: ConnectServer | null = null;
 const isDev = process.env.NODE_ENV === 'development';
 
 function sendRemoteCommand(type: string, value?: unknown) {
@@ -231,6 +236,134 @@ app.whenReady().then(() => {
   setupScrobbleIPC();
   setupSpotifyIPC();
 
+  // ArchiveTune Connect & Unified Listening Stats
+  const userDataDir = app.getPath('userData');
+  statsStore = new StatsStore(userDataDir, 'desktop');
+  connectServer = new ConnectServer(userDataDir, statsStore, {
+    onStatusChange: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('connect:statusChanged', status);
+      }
+    },
+    onStatsUpdated: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('connect:statsUpdated');
+      }
+    },
+    onRemoteCommand: (cmd) => {
+      switch (cmd.action) {
+        case 'play':
+          sendRemoteCommand('play');
+          break;
+        case 'pause':
+          sendRemoteCommand('pause');
+          break;
+        case 'toggle_play':
+          sendRemoteCommand('playPause');
+          break;
+        case 'next':
+          sendRemoteCommand('next');
+          break;
+        case 'previous':
+          sendRemoteCommand('previous');
+          break;
+        case 'seek':
+          if (typeof cmd.value === 'number') {
+            sendRemoteCommand('setPosition', cmd.value / 1000);
+          }
+          break;
+        case 'set_volume':
+          if (typeof cmd.value === 'number') {
+            sendRemoteCommand('setVolume', cmd.value);
+          }
+          break;
+        case 'set_repeat':
+          sendRemoteCommand('setRepeat', cmd.value);
+          break;
+        case 'set_shuffle':
+          sendRemoteCommand('setShuffle', cmd.value);
+          break;
+        case 'jump_to_index':
+          sendRemoteCommand('jumpToIndex', cmd.value);
+          break;
+        case 'add_to_queue':
+          sendRemoteCommand('addToQueue', cmd.track);
+          break;
+        case 'play_next':
+          sendRemoteCommand('playNext', cmd.track);
+          break;
+      }
+    },
+    onPauseForHandoff: (msg) => {
+      sendRemoteCommand('pauseForHandoff', msg);
+    },
+    onAssumePlayback: (msg) => {
+      sendRemoteCommand('assumePlayback', msg);
+    },
+  });
+  connectServer.start().catch((err) => {
+    console.error('[ConnectServer] Failed to start:', err);
+  });
+
+  ipcMain.handle('connect:getStatus', () => connectServer?.getStatus() ?? null);
+  ipcMain.handle('connect:updateSettings', (_e, patch) => connectServer?.updateSettings(patch ?? {}));
+  ipcMain.handle('connect:regeneratePin', () => connectServer?.regeneratePin() ?? null);
+  ipcMain.handle('connect:unpairDevice', (_e, deviceId: string) => {
+    connectServer?.unpairDevice(deviceId);
+    return { ok: true };
+  });
+  ipcMain.on(
+    'connect:updateLocalState',
+    (_e, state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) => {
+      connectServer?.updateDesktopState(state);
+    }
+  );
+  ipcMain.handle(
+    'connect:sendCommand',
+    (_e, targetDeviceId: string, action: RemoteAction, value?: unknown, track?: ConnectTrack | null) =>
+      connectServer?.sendCommandFromDesktop(
+        targetDeviceId,
+        action,
+        value as number | boolean | string | null | undefined,
+        track
+      ) ?? { ok: false, error: 'NOT_READY' }
+  );
+  ipcMain.handle(
+    'connect:transferPlayback',
+    (_e, targetDeviceId: string, playImmediately = true) =>
+      connectServer?.transferFromDesktop(targetDeviceId, playImmediately) ?? {
+        ok: false,
+        error: 'NOT_READY',
+      }
+  );
+  ipcMain.handle('connect:syncStatsHint', () => {
+    connectServer?.sendStatsSyncHint();
+    return { ok: true };
+  });
+
+  ipcMain.handle(
+    'stats:recordEvent',
+    (
+      _e,
+      input: {
+        eventUuid: string;
+        songId: string;
+        timestampMs: number;
+        playTimeMs: number;
+        songMeta: ConnectStatsSongMeta;
+      }
+    ) => {
+      const res = statsStore?.recordLocalEvent(input) ?? { accepted: false, updated: false };
+      if ((res.accepted || res.updated) && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('connect:statsUpdated');
+      }
+      return res;
+    }
+  );
+  ipcMain.handle('stats:getSummary', () =>
+    statsStore?.getSummary(connectServer?.getDeviceLookup()) ?? null
+  );
+
   // Desktop integration IPC
   ipcMain.handle('desktop:setCloseToTray', (_e, enabled: boolean) => {
     closeToTray = Boolean(enabled);
@@ -286,6 +419,8 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  connectServer?.stop();
+  statsStore?.flush();
   cleanupMpv();
   mprisService?.stop();
   trayService?.destroy();
@@ -293,6 +428,8 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', () => {
+  connectServer?.stop();
+  statsStore?.flush();
   cleanupMpv();
   mprisService?.stop();
   trayService?.destroy();

@@ -10,8 +10,10 @@ import HomePage from './pages/HomePage';
 import SearchPage from './pages/SearchPage';
 import SpotifyPage from './pages/SpotifyPage';
 import LibraryPage from './pages/LibraryPage';
+import StatsPage from './pages/StatsPage';
 import SettingsPage from './pages/SettingsPage';
 import { useUIStore } from './store';
+import { useConnectStore } from './store/connectStore';
 import { usePlayer, usePlayerEvents } from './lib/usePlayer';
 
 const queryClient = new QueryClient({
@@ -24,6 +26,12 @@ function AppContent() {
   usePlayerEvents();
   const { showNowPlaying, setShowQuickSearch } = useUIStore();
   const { currentTrack } = usePlayer();
+  const connectStatus = useConnectStore((s) => s.status);
+  const remoteActiveTrack =
+    connectStatus?.activeDeviceId &&
+    connectStatus.activeDeviceId !== connectStatus.deviceId &&
+    connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
+  const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -53,6 +61,7 @@ function AppContent() {
             <Route path="/search" element={<SearchPage />} />
             <Route path="/spotify" element={<SpotifyPage />} />
             <Route path="/library" element={<LibraryPage />} />
+            <Route path="/stats" element={<StatsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
@@ -60,7 +69,7 @@ function AppContent() {
       </div>
 
       {/* Mini Player (bottom bar) */}
-      {currentTrack && <MiniPlayer />}
+      {showMiniPlayer && <MiniPlayer />}
 
       {/* Full Now Playing Overlay */}
       {showNowPlaying && <NowPlayingOverlay />}

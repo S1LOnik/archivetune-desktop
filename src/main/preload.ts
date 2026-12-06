@@ -95,6 +95,36 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getWaybarPath: () => ipcRenderer.invoke('desktop:getWaybarPath'),
   },
 
+  // ArchiveTune Connect
+  connect: {
+    getStatus: () => ipcRenderer.invoke('connect:getStatus'),
+    updateSettings: (patch: object) => ipcRenderer.invoke('connect:updateSettings', patch),
+    regeneratePin: () => ipcRenderer.invoke('connect:regeneratePin'),
+    unpairDevice: (deviceId: string) => ipcRenderer.invoke('connect:unpairDevice', deviceId),
+    updateLocalState: (state: object) => ipcRenderer.send('connect:updateLocalState', state),
+    sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
+      ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),
+    transferPlayback: (targetDeviceId: string, playImmediately = true) =>
+      ipcRenderer.invoke('connect:transferPlayback', targetDeviceId, playImmediately),
+    syncStatsHint: () => ipcRenderer.invoke('connect:syncStatsHint'),
+    onStatusChanged: (cb: (status: object) => void) => {
+      const handler = (_e: any, status: any) => cb(status);
+      ipcRenderer.on('connect:statusChanged', handler);
+      return () => ipcRenderer.removeListener('connect:statusChanged', handler);
+    },
+    onStatsUpdated: (cb: () => void) => {
+      const handler = () => cb();
+      ipcRenderer.on('connect:statsUpdated', handler);
+      return () => ipcRenderer.removeListener('connect:statsUpdated', handler);
+    },
+  },
+
+  // Unified Listening Stats
+  stats: {
+    recordEvent: (event: object) => ipcRenderer.invoke('stats:recordEvent', event),
+    getSummary: () => ipcRenderer.invoke('stats:getSummary'),
+  },
+
   // Shell
   openExternal: (url: string) => ipcRenderer.send('shell:openExternal', url),
 });

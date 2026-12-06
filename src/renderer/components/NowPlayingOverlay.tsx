@@ -24,6 +24,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 import VisualizerCanvas from './VisualizerCanvas';
+import ConnectDevicePopover from './ConnectDevicePopover';
 
 interface LyricLine {
   time: number;
@@ -345,13 +346,16 @@ export default function NowPlayingOverlay() {
             </button>
           </div>
 
-          {/* Close button */}
-          <button
-            onClick={() => setShowNowPlaying(false)}
-            className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
-          >
-            <X size={20} />
-          </button>
+          {/* Connect & Close */}
+          <div className="flex items-center gap-1.5">
+            <ConnectDevicePopover placement="bottom" />
+            <button
+              onClick={() => setShowNowPlaying(false)}
+              className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         {downloadMsg && (

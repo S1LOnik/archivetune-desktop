@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Play,
   Pause,
@@ -11,10 +11,13 @@ import {
   Download,
   Check,
   Sparkles,
+  Smartphone,
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
+import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
 import { usePlayer } from '../lib/usePlayer';
 import VisualizerCanvas from './VisualizerCanvas';
+import ConnectDevicePopover from './ConnectDevicePopover';
 
 function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -37,21 +40,102 @@ export default function MiniPlayer() {
 
   const { pause, resume, seek, skipNext, skipPrev, downloadCurrentTrack } = usePlayer();
   const { setShowNowPlaying } = useUIStore();
+  const connectStatus = useConnectStore((s) => s.status);
   const [downloading, setDownloading] = useState(false);
   const [downloadDone, setDownloadDone] = useState(false);
+  const [remotePosSec, setRemotePosSec] = useState(0);
+
+  const localDeviceId = connectStatus?.deviceId ?? null;
+  const activeDeviceId = connectStatus?.activeDeviceId ?? localDeviceId;
+  const activeDevice = connectStatus?.devices.find((d) => d.deviceId === activeDeviceId);
+  const isRemoteControl = Boolean(
+    activeDeviceId && localDeviceId && activeDeviceId !== localDeviceId && activeDevice?.isOnline
+  );
+  const remoteState = isRemoteControl && activeDeviceId ? connectStatus?.states?.[activeDeviceId] : undefined;
+
+  useEffect(() => {
+    if (!isRemoteControl || !remoteState) return;
+    const update = () => {
+      setRemotePosSec(computeEffectivePositionMs(remoteState) / 1000);
+    };
+    update();
+    if (!remoteState.isPlaying) return;
+    const timer = setInterval(update, 250);
+    return () => clearInterval(timer);
+  }, [isRemoteControl, remoteState]);
+
+  const effectiveTrack = isRemoteControl && remoteState?.currentTrack
+    ? {
+        id: remoteState.currentTrack.id,
+        title: remoteState.currentTrack.title,
+        artist: remoteState.currentTrack.artist,
+        thumbnail: remoteState.currentTrack.thumbnailUrl ?? undefined,
+      }
+    : currentTrack;
+
+  const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
+  const effectivePosition = isRemoteControl && remoteState ? remotePosSec : position;
+  const effectiveDuration =
+    isRemoteControl && remoteState?.currentTrack
+      ? remoteState.currentTrack.durationMs / 1000
+      : duration;
+  const effectiveVolume = isRemoteControl && remoteState ? remoteState.volume : volume;
 
   const handleSeek = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      seek(parseFloat(e.target.value));
+      const sec = parseFloat(e.target.value);
+      if (isRemoteControl && activeDeviceId) {
+        setRemotePosSec(sec);
+        window.electronAPI?.connect?.sendCommand(activeDeviceId, 'seek', Math.round(sec * 1000));
+        return;
+      }
+      seek(sec);
     },
-    [seek]
+    [seek, isRemoteControl, activeDeviceId]
   );
 
-  const handleVolume = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const vol = parseFloat(e.target.value);
-    usePlayerStore.getState().setVolume(vol);
-    await window.electronAPI?.player.setVolume(vol);
-  }, []);
+  const handleVolume = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const vol = parseFloat(e.target.value);
+      if (isRemoteControl && activeDeviceId) {
+        await window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_volume', vol);
+        return;
+      }
+      usePlayerStore.getState().setVolume(vol);
+      await window.electronAPI?.player.setVolume(vol);
+    },
+    [isRemoteControl, activeDeviceId]
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play');
+      return;
+    }
+    if (isPlaying) pause();
+    else resume();
+  }, [isRemoteControl, activeDeviceId, isPlaying, pause, resume]);
+
+  const handleSkipPrev = useCallback(() => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'previous');
+      return;
+    }
+    skipPrev();
+  }, [isRemoteControl, activeDeviceId, skipPrev]);
+
+  const handleSkipNext = useCallback(() => {
+    if (isRemoteControl && activeDeviceId) {
+      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'next');
+      return;
+    }
+    skipNext();
+  }, [isRemoteControl, activeDeviceId, skipNext]);
+
+  const handleTransferToPc = useCallback(() => {
+    if (!localDeviceId) return;
+    window.electronAPI?.connect?.transferPlayback(localDeviceId, true);
+  }, [localDeviceId]);
 
   const handleQuickDownload = async () => {
     if (downloading || !currentTrack) return;
@@ -64,24 +148,40 @@ export default function MiniPlayer() {
     }
   };
 
-  if (!currentTrack) return null;
+  if (!effectiveTrack) return null;
 
-  const progress = duration > 0 ? (position / duration) * 100 : 0;
+  const progress = effectiveDuration > 0 ? (effectivePosition / effectiveDuration) * 100 : 0;
 
   return (
     <div className="shrink-0 bg-surface-container border-t border-outline-variant select-none">
+      {/* Remote Control Mode banner */}
+      {isRemoteControl && activeDevice && (
+        <div className="flex items-center justify-between px-4 py-1 bg-[#1DB954]/15 border-b border-[#1DB954]/30 text-xs">
+          <div className="flex items-center gap-2 text-[#1DB954] font-medium">
+            <Smartphone size={13} />
+            <span>Воспроизводится на {activeDevice.deviceName}</span>
+          </div>
+          <button
+            onClick={handleTransferToPc}
+            className="px-2.5 py-0.5 rounded-full bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all"
+          >
+            Перенести на ПК
+          </button>
+        </div>
+      )}
+
       {/* Progress bar (thin, at top) */}
       <div className="relative h-1 bg-surface-container-high group cursor-pointer">
         <div
-          className="h-full bg-primary transition-all duration-300"
+          className={`h-full transition-all duration-300 ${isRemoteControl ? 'bg-[#1DB954]' : 'bg-primary'}`}
           style={{ width: `${progress}%` }}
         />
         <input
           type="range"
           min={0}
-          max={duration || 1}
+          max={effectiveDuration || 1}
           step={0.5}
-          value={position}
+          value={effectivePosition}
           onChange={handleSeek}
           className="absolute inset-0 opacity-0 w-full cursor-pointer"
         />
@@ -90,21 +190,23 @@ export default function MiniPlayer() {
       <div className="flex items-center gap-4 px-4 h-16">
         {/* Thumbnail + info */}
         <button
-          onClick={() => setShowNowPlaying(true)}
+          onClick={() => !isRemoteControl && setShowNowPlaying(true)}
           className="flex items-center gap-3 flex-1 min-w-0 hover:opacity-85 transition-opacity text-left"
         >
           <div className="w-10 h-10 rounded-lg bg-surface-container-high overflow-hidden shrink-0 relative">
-            {currentTrack.thumbnail ? (
-              <img src={currentTrack.thumbnail} alt="" className="w-full h-full object-cover" />
+            {effectiveTrack.thumbnail ? (
+              <img src={effectiveTrack.thumbnail} alt="" className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-primary">♪</div>
             )}
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-on-surface truncate">{currentTrack.title}</p>
-            <p className="text-xs text-on-surface-variant truncate">{currentTrack.artist}</p>
+            <p className="text-sm font-semibold text-on-surface truncate">{effectiveTrack.title}</p>
+            <p className="text-xs text-on-surface-variant truncate">{effectiveTrack.artist}</p>
           </div>
-          <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
+          {!isRemoteControl && (
+            <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
+          )}
         </button>
 
         {/* Compact Rust WASM Spectrum */}
@@ -168,21 +270,23 @@ export default function MiniPlayer() {
         {/* Controls */}
         <div className="flex items-center gap-1 shrink-0">
           <button
-            onClick={skipPrev}
+            onClick={handleSkipPrev}
             className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
           >
             <SkipBack size={18} />
           </button>
 
           <button
-            onClick={isPlaying ? pause : resume}
-            className="w-10 h-10 flex items-center justify-center rounded-full bg-primary text-on-primary hover:opacity-90 shadow-md transition-opacity"
+            onClick={handleTogglePlay}
+            className={`w-10 h-10 flex items-center justify-center rounded-full hover:opacity-90 shadow-md transition-opacity ${
+              isRemoteControl ? 'bg-[#1DB954] text-black' : 'bg-primary text-on-primary'
+            }`}
           >
-            {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+            {effectiveIsPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
           </button>
 
           <button
-            onClick={skipNext}
+            onClick={handleSkipNext}
             className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
           >
             <SkipForward size={18} />
@@ -191,8 +295,11 @@ export default function MiniPlayer() {
 
         {/* Time */}
         <div className="text-xs text-on-surface-variant shrink-0 w-20 text-right tabular-nums">
-          {formatTime(position)} / {formatTime(duration)}
+          {formatTime(effectivePosition)} / {formatTime(effectiveDuration)}
         </div>
+
+        {/* Connect Device Picker */}
+        <ConnectDevicePopover placement="top" />
 
         {/* Volume */}
         <div className="flex items-center gap-2 shrink-0">
@@ -202,7 +309,7 @@ export default function MiniPlayer() {
             min={0}
             max={1}
             step={0.01}
-            value={volume}
+            value={effectiveVolume}
             onChange={handleVolume}
             className="w-20 accent-primary cursor-pointer"
           />
