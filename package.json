@@ -14,7 +14,7 @@
     "dev:renderer": "vite --port 5173",
     "dev:main": "wait-on http://localhost:5173 && npm run build:audio-dsp && tsc -p tsconfig.main.json && electron dist/main/index.js",
     "build": "npm run build:wasm && npm run build:renderer && npm run build:main",
-    "build:wasm": "cargo +stable build --manifest-path rust-wasm/Cargo.toml --target wasm32-unknown-unknown --release && mkdir -p src/renderer/public && cp rust-wasm/target/wasm32-unknown-unknown/release/archivetune_viz.wasm src/renderer/public/archivetune_viz.wasm",
+    "build:wasm": "cargo +stable build --manifest-path rust-wasm/Cargo.toml --target wasm32-unknown-unknown --release && node -e \"const fs=require('fs');fs.mkdirSync('src/renderer/public',{recursive:true});fs.copyFileSync('rust-wasm/target/wasm32-unknown-unknown/release/archivetune_viz.wasm','src/renderer/public/archivetune_viz.wasm')\"",
     "test:wasm": "cargo +stable test --manifest-path rust-wasm/Cargo.toml",
     "build:renderer": "vite build",
     "build:main": "npm run build:audio-dsp && tsc -p tsconfig.main.json",
