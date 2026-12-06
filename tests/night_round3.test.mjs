@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 
 import { mergeAndSortLibraryTracks } from '../dist/shared/libraryHelpers.js';
 import {
@@ -219,4 +222,47 @@ test('Speed dial TS fallback builds 3x9 semi-random discovery pages and varies o
   const ids1 = pages1.flat().map((t) => t.id);
   const ids2 = pages2.flat().map((t) => t.id);
   assert.notDeepEqual(ids1, ids2, 're-roll should produce different Speed dial selection');
+});
+
+test('Speed dial preserves discovery weights when WASM is unavailable', () => {
+  const source = fs.readFileSync(new URL('../src/renderer/lib/wasmHomeEngine.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const require = createRequire(import.meta.url);
+  const exports = {};
+  runInNewContext(outputText, {
+    exports,
+    require(id) {
+      if (id === './wasmVisualizer') return { getWasmExports: () => null };
+      assert.equal(id, '../../shared/recommendationEngine');
+      return require('../dist/shared/recommendationEngine.js');
+    },
+  });
+
+  const makePool = (source) => Array.from({ length: 30 }, (_, i) => ({
+    id: `${source}-${i}`,
+    title: `Discovery ${i}`,
+    artist: `Artist ${i}`,
+    duration: 180,
+    source,
+  }));
+  const youtube = makePool('youtube');
+  const spotify = makePool('spotify');
+  const weighted = (pool, favorite) => pool.map((track) => ({
+    track,
+    weight: track === favorite ? 10 : 0.05,
+  }));
+
+  for (const index of [0, 29]) {
+    const result = exports.generateSpeedDialPages({
+      youtubeDiscoveryPool: weighted(youtube, youtube[index]),
+      spotifyDiscoveryPool: weighted(spotify, spotify[index]),
+      spotifyRatio: 50,
+      seed: 1,
+    });
+    assert.equal(result.engine, 'ts');
+    assert.equal(result.pages[0][0], spotify[index]);
+    assert.equal(result.pages[0][1], youtube[index]);
+  }
 });

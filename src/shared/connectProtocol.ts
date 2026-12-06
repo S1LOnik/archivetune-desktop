@@ -29,7 +29,7 @@ export interface ConnectInfoResponse {
 }
 
 export interface PairRequest {
-  pin?: string;
+  pin?: string | null;
   deviceId: string;
   deviceName: string;
   platform: DevicePlatform;
@@ -146,7 +146,7 @@ export interface WsTransferRequestMessage {
   transferId: string;
   fromDeviceId: string;
   targetDeviceId: string;
-  snapshot?: PlaybackState;
+  snapshot?: PlaybackState | null;
   playImmediately: boolean;
 }
 
@@ -178,7 +178,7 @@ export interface WsErrorMessage {
   type: 'error';
   code: WsErrorCode;
   message: string;
-  refId?: string;
+  refId?: string | null;
 }
 
 export type WsWireMessage =

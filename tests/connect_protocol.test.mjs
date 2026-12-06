@@ -89,6 +89,58 @@ test('ipv4ToBroadcast & getBroadcastAddresses compute subnet broadcasts', () => 
   assert.ok(bcasts.includes('255.255.255.255'));
 });
 
+test('ConnectServer binds hello and playback state to the paired identity', (t) => {
+  const tmpDir = makeTempDir();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const server = new ConnectServer(tmpDir, new StatsStore(tmpDir, 'desktop-test'));
+  const makeClient = (id, name, platform) => ({
+    id: `${id}-socket`,
+    auth: { deviceId: id, deviceName: name, platform },
+    sendJson: t.mock.fn(),
+    close: t.mock.fn(),
+  });
+  const phone = makeClient('phone', 'Paired phone', 'android');
+  const tablet = makeClient('tablet', 'Paired tablet', 'desktop');
+  const state = {
+    isActive: false,
+    currentTrack: null,
+    positionMs: 42,
+    updatedAtMs: 100,
+    isPlaying: false,
+    queue: [],
+    currentIndex: -1,
+    volume: 0.8,
+    repeatMode: 'off',
+    shuffle: false,
+  };
+
+  server.handleWsConnection(tablet);
+  server.handleWsConnection(phone);
+  server.handleWsMessage(phone, {
+    type: 'hello',
+    protocolVersion: 1,
+    ...tablet.auth,
+    state: { ...state, ...tablet.auth },
+  });
+
+  const welcome = phone.sendJson.mock.calls[0].arguments[0];
+  assert.equal(welcome.type, 'welcome');
+  assert.deepEqual(welcome.states.phone, { ...state, ...phone.auth });
+  assert.equal(welcome.states.tablet, undefined);
+  assert.equal(welcome.devices.find((device) => device.deviceId === 'phone').deviceName, 'Paired phone');
+  assert.equal(tablet.close.mock.callCount(), 0);
+  assert.equal(server.sendCommandFromDesktop('tablet', 'pause').ok, true);
+  assert.equal(tablet.sendJson.mock.callCount(), 1);
+
+  server.handleWsMessage(phone, {
+    type: 'state_update',
+    state: { ...state, ...tablet.auth, positionMs: 84 },
+  });
+  const { states } = server.getStatus();
+  assert.deepEqual(states.phone, { ...state, ...phone.auth, positionMs: 84 });
+  assert.equal(states.tablet, undefined);
+});
+
 test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', async () => {
   const tmpDir = makeTempDir();
   const port = await getFreePort();

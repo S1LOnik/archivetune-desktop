@@ -47,7 +47,7 @@ function normalizeArtist(artist: string | undefined): string {
 export function pickDiverseTracks<T extends LibrarySortableTrack>(
   pool: T[],
   count: number,
-  rng: () => number = Math.random
+  rng: (() => number) | null = Math.random
 ): T[] {
   const deduped = new Map<string, T>();
   for (const t of pool) {
@@ -55,14 +55,15 @@ export function pickDiverseTracks<T extends LibrarySortableTrack>(
       deduped.set(t.id, t);
     }
   }
-  const shuffled = shuffleWithRng(Array.from(deduped.values()), rng);
+  const tracks = Array.from(deduped.values());
+  const ordered = rng ? shuffleWithRng(tracks, rng) : tracks;
 
   const picked: T[] = [];
   const pickedIds = new Set<string>();
   const usedArtists = new Set<string>();
 
   // Pass 1: unique artists
-  for (const track of shuffled) {
+  for (const track of ordered) {
     if (picked.length >= count) break;
     const artistKey = normalizeArtist(track.artist);
     if (!usedArtists.has(artistKey)) {
@@ -74,7 +75,7 @@ export function pickDiverseTracks<T extends LibrarySortableTrack>(
 
   // Pass 2: backfill if pool has fewer unique artists than `count`
   if (picked.length < count) {
-    for (const track of shuffled) {
+    for (const track of ordered) {
       if (picked.length >= count) break;
       if (!pickedIds.has(track.id)) {
         picked.push(track);
@@ -95,7 +96,7 @@ export function blendPoolsByRatio<T extends LibrarySortableTrack>(
   youtubePool: T[],
   spotifyRatio: number,
   targetCount: number,
-  rng: () => number = Math.random
+  rng: (() => number) | null = Math.random
 ): T[] {
   const clampedRatio = Math.max(0, Math.min(100, spotifyRatio));
   const wantSpotify = Math.round((targetCount * clampedRatio) / 100);
@@ -287,14 +288,19 @@ export function buildMixesForYouPagesTS<T extends LibrarySortableTrack>(params: 
   return pages;
 }
 
+export interface WeightedDiscoveryTrack<T extends LibrarySortableTrack = LibrarySortableTrack> {
+  track: T;
+  weight?: number;
+}
+
 /**
  * TypeScript fallback for Section 2: "Speed dial" (YouTube Music-style semi-random discovery).
  * Combines YTM discovery/mixes/playlists with semi-random Spotify tracks/playlists
  * across 3 pages x 9 tiles (no duplicates across pages).
  */
 export function buildSpeedDialPagesTS<T extends LibrarySortableTrack>(params: {
-  youtubeDiscoveryPool: T[];
-  spotifyDiscoveryPool: T[];
+  youtubeDiscoveryPool: Array<T | WeightedDiscoveryTrack<T>>;
+  spotifyDiscoveryPool: Array<T | WeightedDiscoveryTrack<T>>;
   spotifyRatio: number;
   seed?: number;
 }): T[][] {
@@ -303,20 +309,27 @@ export function buildSpeedDialPagesTS<T extends LibrarySortableTrack>(params: {
   const usedIds = new Set<string>();
   const pages: T[][] = [];
 
-  // Pre-shuffle both pools once for serendipitous discovery across pages
-  const shuffledSp = shuffleWithRng(
-    spotifyDiscoveryPool.filter((t) => t && t.id),
-    rng
-  );
-  const shuffledYt = shuffleWithRng(
-    youtubeDiscoveryPool.filter((t) => t && t.id),
-    rng
-  );
+  // Match the WASM weight range and score distribution with a seeded draw per candidate.
+  const rankPool = (pool: Array<T | WeightedDiscoveryTrack<T>>): T[] =>
+    pool
+      .filter(Boolean)
+      .map((item) => ('track' in item ? item : { track: item, weight: 1 }))
+      .filter(({ track }) => track?.id)
+      .map(({ track, weight = 1 }) => {
+        const clampedWeight = Math.max(0.05, Math.min(10, Number.isNaN(weight) ? 1 : weight));
+        const score = clampedWeight * (0.35 + 1.3 * Math.max(rng(), 1e-4)) + rng() * 0.45;
+        return { track, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .map(({ track }) => track);
+
+  const rankedSp = rankPool(spotifyDiscoveryPool);
+  const rankedYt = rankPool(youtubeDiscoveryPool);
 
   for (let p = 0; p < 3; p++) {
-    const availSp = shuffledSp.filter((t) => !usedIds.has(t.id));
-    const availYt = shuffledYt.filter((t) => !usedIds.has(t.id));
-    const pageTracks = blendPoolsByRatio(availSp, availYt, spotifyRatio, 9, rng);
+    const availSp = rankedSp.filter((t) => !usedIds.has(t.id));
+    const availYt = rankedYt.filter((t) => !usedIds.has(t.id));
+    const pageTracks = blendPoolsByRatio(availSp, availYt, Math.round(spotifyRatio), 9, null);
     for (const t of pageTracks) {
       usedIds.add(t.id);
     }
