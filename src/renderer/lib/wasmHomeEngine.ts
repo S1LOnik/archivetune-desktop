@@ -8,17 +8,15 @@ import type { LibrarySortableTrack } from '../../shared/libraryHelpers';
 import {
   buildMixesForYouPagesTS,
   buildSpeedDialPagesTS,
+  type WeightedDiscoveryTrack,
 } from '../../shared/recommendationEngine';
 import { getWasmExports, hashTrackId } from './wasmVisualizer';
+
+export type { WeightedDiscoveryTrack } from '../../shared/recommendationEngine';
 
 const MAX_HOME_CANDIDATES = 512;
 const HOME_PAGES = 3;
 const HOME_TILES_PER_PAGE = 9;
-
-export interface WeightedDiscoveryTrack<T extends LibrarySortableTrack = LibrarySortableTrack> {
-  track: T;
-  weight?: number;
-}
 
 function normalizePrimaryArtistHash(artist: string | undefined): number {
   const key = (artist || 'unknown').split(',')[0].trim().toLowerCase() || 'unknown';
@@ -166,8 +164,8 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
 
   return {
     pages: buildSpeedDialPagesTS({
-      youtubeDiscoveryPool: ytEntries.map((e) => e.track),
-      spotifyDiscoveryPool: spEntries.map((e) => e.track),
+      youtubeDiscoveryPool: ytEntries,
+      spotifyDiscoveryPool: spEntries,
       spotifyRatio,
       seed,
     }),

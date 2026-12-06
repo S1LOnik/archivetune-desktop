@@ -530,16 +530,13 @@ export class ConnectServer {
   private handleWsMessage(client: WsClient<PairedDeviceRecord>, msg: WsWireMessage) {
     if (!msg || typeof msg.type !== 'string') return;
     const entry = this.connectedClients.get(client.id);
-    if (entry) {
-      entry.lastSeenAtMs = Date.now();
-    }
+    if (!entry) return;
+    entry.lastSeenAtMs = Date.now();
+    const { deviceId, deviceName, platform } = client.auth;
+    const identity = { deviceId, deviceName, platform };
 
     switch (msg.type) {
       case 'hello': {
-        const deviceId = msg.deviceId || client.auth.deviceId;
-        const deviceName = msg.deviceName || client.auth.deviceName;
-        const platform = msg.platform || client.auth.platform;
-
         // Close any stale socket for the same deviceId
         for (const [otherClientId, other] of this.connectedClients.entries()) {
           if (other.deviceId === deviceId && otherClientId !== client.id) {
@@ -548,21 +545,13 @@ export class ConnectServer {
           }
         }
 
-        this.connectedClients.set(client.id, {
-          client,
-          deviceId,
-          deviceName,
-          platform,
-          lastSeenAtMs: Date.now(),
-        });
-
         if (msg.state) {
           if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
             this.switchActiveDevice(deviceId, 'hello-active');
           }
           this.remoteStates.set(deviceId, {
             ...msg.state,
-            deviceId,
+            ...identity,
             isActive: this.activeDeviceId === deviceId,
           });
         }
@@ -593,7 +582,6 @@ export class ConnectServer {
 
       case 'state_update': {
         if (!msg.state) return;
-        const deviceId = msg.state.deviceId || client.auth.deviceId;
 
         if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
           this.switchActiveDevice(deviceId, 'local-play');
@@ -602,7 +590,7 @@ export class ConnectServer {
 
         const normalizedState: PlaybackState = {
           ...msg.state,
-          deviceId,
+          ...identity,
           isActive: this.activeDeviceId === deviceId,
         };
         this.remoteStates.set(deviceId, normalizedState);
