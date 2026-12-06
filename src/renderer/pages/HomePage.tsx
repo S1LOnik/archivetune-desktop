@@ -1,10 +1,16 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Flame, Globe2, Music, Sparkles, Coffee, Radio, Play, RefreshCw, History, Heart, Disc3 } from 'lucide-react';
+import { Flame, Globe2, Music, Sparkles, Coffee, Radio, Play, RefreshCw, History, Heart, Disc3, Shuffle, SlidersHorizontal } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
-import { Track } from '../store';
+import { Track, useLibraryStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 import { usePlayerStore } from '../store';
+import { useConnectStore } from '../store/connectStore';
+import {
+  buildPersonalMix,
+  buildSmartMixClusters,
+  type RecommendationMode,
+} from '../../shared/recommendationEngine';
 
 const CATEGORIES = [
   { id: 'trending', label: 'Trending Now', icon: Flame },
@@ -17,12 +23,28 @@ const CATEGORIES = [
   { id: 'hiphop', label: 'Hip-Hop / Rap', icon: Disc3 },
 ];
 
+const REC_MODES: Array<{ id: RecommendationMode; label: string; hint: string }> = [
+  { id: 'smart', label: 'Умные миксы (YTM)', hint: 'Genre & artist clusters + discovery' },
+  { id: 'fresh30', label: 'Для тебя: 9 из 30', hint: 'Fresh mix from last 30 tracks' },
+  { id: 'deep60', label: 'Для тебя: 9 из 60', hint: 'Deep rediscovery from last 60' },
+];
+
 export default function HomePage() {
   const queryClient = useQueryClient();
   const [selectedCategory, setSelectedCategory] = useState('trending');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [mixSeed, setMixSeed] = useState(1);
+  const [showBlendControls, setShowBlendControls] = useState(false);
   const { playTrack } = usePlayer();
   const { setQueue, history } = usePlayerStore();
+  const savedTracks = useLibraryStore((s) => s.savedTracks);
+  const statsSummary = useConnectStore((s) => s.statsSummary);
+  const {
+    spotifyRatio,
+    setSpotifyRatio,
+    recommendationMode,
+    setRecommendationMode,
+  } = useUIStore();
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
@@ -30,6 +52,19 @@ export default function HomePage() {
     if (hour < 17) return 'Good afternoon';
     return 'Good evening';
   }, []);
+
+  const { data: spotifyStatus } = useQuery<{ connected: boolean }>({
+    queryKey: ['spotifyStatus'],
+    queryFn: () => window.electronAPI?.spotify.getStatus() ?? Promise.resolve({ connected: false }),
+    staleTime: 60_000,
+  });
+
+  const { data: spotifyLiked = [] } = useQuery<Track[]>({
+    queryKey: ['spotifyLiked'],
+    queryFn: () => window.electronAPI?.spotify.getLikedSongs(50) ?? Promise.resolve([]),
+    enabled: Boolean(spotifyStatus?.connected),
+    staleTime: 5 * 60_000,
+  });
 
   const { data: tracks = [], isLoading, isFetching } = useQuery<Track[]>({
     queryKey: ['liveCategory', selectedCategory],
@@ -62,6 +97,50 @@ export default function HomePage() {
   const quickPicks = tracks.slice(0, 6);
   const featured = tracks.slice(0, 5);
 
+  const recentSeedPool = useMemo<Track[]>(() => {
+    const statsRecent: Track[] = (statsSummary?.recentEvents || []).map((ev) => ({
+      id: ev.songId,
+      title: ev.songMeta?.title || 'Unknown Title',
+      artist: ev.songMeta?.artist || 'Unknown Artist',
+      album: ev.songMeta?.album ?? undefined,
+      thumbnail: ev.songMeta?.thumbnailUrl ?? undefined,
+      duration: Math.round((ev.songMeta?.durationMs || 0) / 1000),
+      source: ev.songMeta?.source || 'youtube',
+      lastPlayed: ev.timestampMs,
+    }));
+    const seen = new Set<string>();
+    const combined: Track[] = [];
+    for (const t of [...history, ...savedTracks, ...statsRecent]) {
+      if (t && t.id && !seen.has(t.id)) {
+        seen.add(t.id);
+        combined.push(t);
+      }
+    }
+    return combined;
+  }, [history, savedTracks, statsSummary?.recentEvents]);
+
+  const smartRecs = useMemo(() => {
+    if (recommendationMode === 'smart') {
+      const res = buildSmartMixClusters({
+        recentPool: recentSeedPool,
+        spotifyPool: spotifyLiked,
+        youtubePool: tracks,
+        spotifyRatio,
+        seed: mixSeed,
+      });
+      return { mode: 'smart' as const, clusters: res.clusters, mixTracks: res.blendedFeed };
+    }
+    const mixTracks = buildPersonalMix({
+      mode: recommendationMode,
+      recentPool: recentSeedPool,
+      spotifyCandidates: spotifyLiked,
+      youtubeCandidates: tracks,
+      spotifyRatio,
+      seed: mixSeed,
+    });
+    return { mode: recommendationMode, clusters: [], mixTracks };
+  }, [recommendationMode, recentSeedPool, spotifyLiked, tracks, spotifyRatio, mixSeed]);
+
   const handlePlayTrack = (track: Track, index: number) => {
     setQueue(tracks, index);
     playTrack(track);
@@ -88,6 +167,176 @@ export default function HomePage() {
           <span>{isRefreshing ? 'Fetching...' : 'Refresh Live'}</span>
         </button>
       </div>
+
+      {/* Smart Recommendation Engine */}
+      <section className="bg-surface-container/60 border border-outline-variant/25 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            {REC_MODES.map((m) => {
+              const active = recommendationMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  onClick={() => setRecommendationMode(m.id)}
+                  title={m.hint}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                    active
+                      ? 'bg-primary text-on-primary shadow-md shadow-primary/20'
+                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowBlendControls((v) => !v)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
+                showBlendControls
+                  ? 'bg-primary/15 text-primary border-primary/40'
+                  : 'bg-surface-container-high text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
+              }`}
+              title="Adjust Spotify / YouTube recommendation blend"
+            >
+              <SlidersHorizontal size={13} />
+              <span>Spotify {spotifyRatio}% / YT {100 - spotifyRatio}%</span>
+            </button>
+
+            <button
+              onClick={() => setMixSeed((s) => s + 1)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface transition-colors"
+              title="Shuffle / Refresh Mix"
+            >
+              <Shuffle size={13} />
+              <span>Refresh Mix</span>
+            </button>
+
+            {smartRecs.mixTracks.length > 0 && (
+              <button
+                onClick={() => {
+                  setQueue(smartRecs.mixTracks, 0);
+                  playTrack(smartRecs.mixTracks[0]);
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-opacity"
+              >
+                <Play size={12} fill="currentColor" />
+                Play Mix
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Spotify <-> YouTube Blend Slider Popover */}
+        {showBlendControls && (
+          <div className="bg-surface-container rounded-xl p-4 border border-outline-variant/30 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#1DB954]">Spotify {spotifyRatio}%</span>
+              <span className="text-on-surface-variant">Source Blend Ratio</span>
+              <span className="font-semibold text-red-400">YouTube {100 - spotifyRatio}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={spotifyRatio}
+              onChange={(e) => setSpotifyRatio(Number(e.target.value))}
+              className="w-full accent-primary cursor-pointer"
+            />
+            <div className="flex items-center gap-2 flex-wrap">
+              {[
+                { label: '100% Spotify', val: 100 },
+                { label: '70 / 30', val: 70 },
+                { label: '50 / 50', val: 50 },
+                { label: '30 / 70', val: 30 },
+                { label: '100% YouTube', val: 0 },
+              ].map((preset) => (
+                <button
+                  key={preset.val}
+                  onClick={() => setSpotifyRatio(preset.val)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    spotifyRatio === preset.val
+                      ? 'bg-primary text-on-primary'
+                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Smart Clusters (Mode 1) */}
+        {smartRecs.mode === 'smart' && smartRecs.clusters.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {smartRecs.clusters.map((cluster) => (
+              <div
+                key={cluster.id}
+                onClick={() => {
+                  setQueue(cluster.tracks, 0);
+                  playTrack(cluster.tracks[0]);
+                }}
+                className="group p-3.5 rounded-xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer border border-outline-variant/20 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-on-surface truncate">{cluster.title}</p>
+                  <p className="text-[11px] text-on-surface-variant truncate mt-0.5">
+                    {cluster.subtitle} · {cluster.tracks.length} tracks
+                  </p>
+                </div>
+                <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 opacity-90 group-hover:scale-105 transition-transform">
+                  <Play size={15} fill="currentColor" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Mix Tracks Grid / List */}
+        {smartRecs.mixTracks.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+            {smartRecs.mixTracks.slice(0, smartRecs.mode === 'smart' ? 9 : 9).map((track, i) => (
+              <div
+                key={`rec-${track.source}-${track.id}-${i}`}
+                onClick={() => {
+                  setQueue(smartRecs.mixTracks, i);
+                  playTrack(track);
+                }}
+                className="group flex items-center gap-3 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-lg overflow-hidden bg-surface-container-highest shrink-0">
+                  {track.thumbnail ? (
+                    <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-sm text-primary">♪</div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
+                  <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
+                </div>
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 ${
+                    track.source === 'spotify'
+                      ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                      : 'bg-red-500/15 text-red-400'
+                  }`}
+                >
+                  {track.source === 'spotify' ? 'SP' : 'YT'}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-on-surface-variant py-4 text-center">
+            Play or like a few songs to build your personalized mix!
+          </p>
+        )}
+      </section>
 
       {/* Category Pills */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">

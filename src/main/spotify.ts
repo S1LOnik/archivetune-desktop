@@ -223,36 +223,58 @@ async function spotifyApi(endpoint: string, retries = 2): Promise<any> {
   }
 }
 
+const spotifyVideoIdCache = new Map<string, string>();
+
 /**
  * SpotifyPlaybackResolver:
- * Resolves a Spotify track (title, artist) to a YouTube Music stream URL via yt-dlp
+ * Resolves a Spotify track (title, artist) to a YouTube Music stream URL via yt-dlp.
+ * Caches the matched YouTube videoId and delegates stream URL resolution to ytmusic.ts
+ * so repeat/loop playback can reuse or force-refresh expired stream URLs cleanly.
  */
-export async function resolveSpotifyTrackToStream(track: { title: string; artist: string }): Promise<{ url: string; id: string }> {
-  const query = `ytsearch1:${track.artist} - ${track.title} official audio`;
+export async function resolveSpotifyTrackToStream(
+  track: { title: string; artist: string },
+  forceRefresh = false
+): Promise<{ url: string; id: string }> {
+  const cacheKey = `${(track.artist || '').trim().toLowerCase()}::${(track.title || '').trim().toLowerCase()}`;
+  let videoId = !forceRefresh ? spotifyVideoIdCache.get(cacheKey) : undefined;
 
-  const searchOut = await execFileAsync('yt-dlp', [
-    query,
-    '--dump-json',
-    '--default-search',
-    'ytsearch',
-    '--no-playlist',
-    '--quiet',
-  ], { timeout: 30000 });
+  if (!videoId) {
+    const query = `ytsearch1:${track.artist} - ${track.title} official audio`;
+    const searchOut = await execFileAsync('yt-dlp', [
+      query,
+      '--dump-json',
+      '--default-search',
+      'ytsearch',
+      '--no-playlist',
+      '--quiet',
+    ], { timeout: 30000 });
 
-  const info = JSON.parse(searchOut.stdout);
-  const videoId = info.id;
-  if (!videoId) throw new Error('Could not match Spotify track on YouTube');
+    const info = JSON.parse(searchOut.stdout);
+    videoId = info.id;
+    if (!videoId) throw new Error('Could not match Spotify track on YouTube');
+    if (spotifyVideoIdCache.size >= 200) {
+      const oldest = spotifyVideoIdCache.keys().next().value;
+      if (oldest) spotifyVideoIdCache.delete(oldest);
+    }
+    spotifyVideoIdCache.set(cacheKey, videoId);
+  }
 
   const urlOut = await execFileAsync('yt-dlp', [
     '-f',
-    'bestaudio[ext=m4a]/bestaudio',
+    'bestaudio[ext=m4a]/bestaudio/best',
     '--get-url',
     '--quiet',
     `https://www.youtube.com/watch?v=${videoId}`,
   ], { timeout: 30000 });
 
+  const streamUrl = urlOut.stdout.trim().split('\n')[0];
+  if (!streamUrl) {
+    spotifyVideoIdCache.delete(cacheKey);
+    throw new Error('Could not resolve Spotify audio stream URL');
+  }
+
   return {
-    url: urlOut.stdout.trim(),
+    url: streamUrl,
     id: videoId,
   };
 }
@@ -524,15 +546,22 @@ export function setupSpotifyIPC() {
   ipcMain.handle('spotify:getLikedSongs', async (_e, limit = 50, offset = 0) => {
     try {
       const data = await spotifyApi(`/me/tracks?limit=${limit}&offset=${offset}`);
-      return (data.items || []).map((item: any) => ({
-        id: `spotify:${item.track.id}`,
-        title: item.track.name,
-        artist: item.track.artists.map((a: any) => a.name).join(', '),
-        album: item.track.album?.name,
-        duration: Math.round(item.track.duration_ms / 1000),
-        thumbnail: item.track.album?.images?.[0]?.url,
-        source: 'spotify',
-      }));
+      return (data.items || [])
+        .filter((item: any) => item?.track)
+        .map((item: any) => {
+          const addedAt = item.added_at ? Date.parse(item.added_at) : undefined;
+          return {
+            id: `spotify:${item.track.id}`,
+            title: item.track.name,
+            artist: item.track.artists.map((a: any) => a.name).join(', '),
+            album: item.track.album?.name,
+            duration: Math.round(item.track.duration_ms / 1000),
+            thumbnail: item.track.album?.images?.[0]?.url,
+            source: 'spotify',
+            addedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+            likedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+          };
+        });
     } catch (err) {
       console.error('spotify:getLikedSongs error', err);
       return [];
@@ -562,15 +591,19 @@ export function setupSpotifyIPC() {
       const data = await spotifyApi(`/playlists/${playlistId}/tracks?limit=100`);
       return (data.items || [])
         .filter((item: any) => item.track)
-        .map((item: any) => ({
-          id: `spotify:${item.track.id}`,
-          title: item.track.name,
-          artist: item.track.artists.map((a: any) => a.name).join(', '),
-          album: item.track.album?.name,
-          duration: Math.round(item.track.duration_ms / 1000),
-          thumbnail: item.track.album?.images?.[0]?.url,
-          source: 'spotify',
-        }));
+        .map((item: any) => {
+          const addedAt = item.added_at ? Date.parse(item.added_at) : undefined;
+          return {
+            id: `spotify:${item.track.id}`,
+            title: item.track.name,
+            artist: item.track.artists.map((a: any) => a.name).join(', '),
+            album: item.track.album?.name,
+            duration: Math.round(item.track.duration_ms / 1000),
+            thumbnail: item.track.album?.images?.[0]?.url,
+            source: 'spotify',
+            addedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+          };
+        });
     } catch (err) {
       console.error('spotify:getPlaylistTracks error', err);
       return [];
@@ -578,9 +611,9 @@ export function setupSpotifyIPC() {
   });
 
   // Resolve Spotify Track to playable stream URL
-  ipcMain.handle('spotify:resolveTrack', async (_e, track: { title: string; artist: string }) => {
+  ipcMain.handle('spotify:resolveTrack', async (_e, track: { title: string; artist: string; forceRefresh?: boolean }) => {
     try {
-      return await resolveSpotifyTrackToStream(track);
+      return await resolveSpotifyTrackToStream(track, Boolean(track?.forceRefresh));
     } catch (err) {
       console.error('spotify:resolveTrack error', err);
       return { url: null, id: null };

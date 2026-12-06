@@ -18,6 +18,9 @@ import {
   Check,
   Trash2,
   Smartphone,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, usePlayerStore } from '../store';
@@ -49,7 +52,12 @@ export default function SettingsPage() {
     setCloseToTray,
     waybarExport,
     setWaybarExport,
+    spotifyRatio,
+    setSpotifyRatio,
+    recommendationMode,
+    setRecommendationMode,
   } = useUIStore();
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [waybarPath, setWaybarPath] = useState('$XDG_RUNTIME_DIR/archivetune/waybar.json');
 
   useEffect(() => {
@@ -286,13 +294,82 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Linux Desktop Integration & Rust WASM Visualizer */}
+      {/* Recommendations & Source Blend */}
+      <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
+        <div className="flex items-center gap-3">
+          <SlidersHorizontal className="text-primary" size={22} />
+          <div>
+            <h2 className="text-base font-semibold text-on-surface">Recommendations &amp; Source Blend</h2>
+            <p className="text-xs text-on-surface-variant">Control how Spotify and YouTube Music are mixed on your Home feed</p>
+          </div>
+        </div>
+
+        <div className="space-y-3 bg-surface-container-high rounded-xl p-4">
+          <div className="flex items-center justify-between text-xs font-semibold">
+            <span className="text-[#1DB954]">Spotify {spotifyRatio}%</span>
+            <span className="text-on-surface-variant">Mix Ratio</span>
+            <span className="text-red-400">YouTube {100 - spotifyRatio}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={spotifyRatio}
+            onChange={(e) => setSpotifyRatio(Number(e.target.value))}
+            className="w-full accent-primary cursor-pointer"
+          />
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+            <span className="text-xs text-on-surface-variant">Default Mix Mode</span>
+            <div className="flex gap-1.5 flex-wrap">
+              {([
+                { id: 'smart', label: 'Smart Mixes' },
+                { id: 'fresh30', label: '9 из 30' },
+                { id: 'deep60', label: '9 из 60' },
+              ] as const).map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => setRecommendationMode(m.id)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                    recommendationMode === m.id
+                      ? 'bg-primary text-on-primary'
+                      : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Spotify Integration */}
+      <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <ListMusic className="text-[#1DB954]" size={22} />
+            <div>
+              <h2 className="text-base font-semibold text-on-surface">Spotify Integration</h2>
+              <p className="text-xs text-on-surface-variant">Sync your Spotify Liked Songs &amp; Playlists into ArchiveTune</p>
+            </div>
+          </div>
+          <button
+            onClick={() => navigate('/spotify')}
+            className="px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1ed760] text-black font-bold text-xs transition-colors shadow"
+          >
+            Open Spotify Connect
+          </button>
+        </div>
+      </section>
+
+      {/* Desktop & Visualizer (daily toggles) */}
       <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
         <div className="flex items-center gap-3">
           <Monitor className="text-primary" size={22} />
           <div>
-            <h2 className="text-base font-semibold text-on-surface">Linux Desktop & Rust WASM Visualizer</h2>
-            <p className="text-xs text-on-surface-variant">MPRIS2 media keys, Close-to-Tray, Waybar live lyrics, and WASM spectrum</p>
+            <h2 className="text-base font-semibold text-on-surface">Desktop &amp; Visualizer</h2>
+            <p className="text-xs text-on-surface-variant">Tray behavior and real-time audio visualizer</p>
           </div>
         </div>
 
@@ -300,7 +377,7 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
             <div>
               <span className="text-sm font-medium text-on-surface">Close to System Tray</span>
-              <p className="text-xs text-on-surface-variant">Keep mpv playing in the background when closing the window</p>
+              <p className="text-xs text-on-surface-variant">Keep playing in the background when closing the window</p>
             </div>
             <button
               onClick={() => {
@@ -317,30 +394,11 @@ export default function SettingsPage() {
           </div>
 
           <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
-            <div className="min-w-0 pr-3">
-              <span className="text-sm font-medium text-on-surface">Waybar / Hyprland Live JSON & Lyrics</span>
-              <p className="text-xs text-on-surface-variant truncate">Exports live track & synced lyric to <span className="font-mono text-primary">{waybarPath}</span></p>
-            </div>
-            <button
-              onClick={() => {
-                const next = !waybarExport;
-                setWaybarExport(next);
-                window.electronAPI?.desktop?.setWaybarExport(next);
-              }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
-                waybarExport ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
-              }`}
-            >
-              {waybarExport ? 'Enabled' : 'Disabled'}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
             <div className="flex items-center gap-2.5">
               <Activity size={18} className="text-primary" />
               <div>
-                <span className="text-sm font-medium text-on-surface">Rust WASM Visualizer Mode</span>
-                <p className="text-xs text-on-surface-variant">Real-time 60fps spectrum, waveform, or beat-reactive orb</p>
+                <span className="text-sm font-medium text-on-surface">Visualizer Mode</span>
+                <p className="text-xs text-on-surface-variant">Spectrum, waveform, or beat-reactive orb</p>
               </div>
             </div>
             <div className="flex gap-1 bg-surface-container-highest p-1 rounded-xl">
@@ -360,113 +418,6 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
-      </section>
-
-      {/* Audio Engine Backend Details */}
-      <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
-        <div className="flex items-center gap-3">
-          <Disc3 className="text-primary" size={22} />
-          <div>
-            <h2 className="text-base font-semibold text-on-surface">Audio Engine Architecture</h2>
-            <p className="text-xs text-on-surface-variant">Configured for low-latency native Linux playback</p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-          <div className="p-3 rounded-xl bg-surface-container-high flex flex-col gap-1">
-            <span className="text-xs text-on-surface-variant">Backend Engine</span>
-            <span className="font-medium text-on-surface">mpv (Bidirectional JSON IPC Socket)</span>
-          </div>
-          <div className="p-3 rounded-xl bg-surface-container-high flex flex-col gap-1">
-            <span className="text-xs text-on-surface-variant">Stream Resolver</span>
-            <span className="font-medium text-on-surface">yt-dlp (Opus / WebM 160kbps+)</span>
-          </div>
-          <div className="p-3 rounded-xl bg-surface-container-high flex flex-col gap-1">
-            <span className="text-xs text-on-surface-variant">Gapless Playback</span>
-            <span className="font-medium text-on-surface">Enabled (--gapless-audio=yes)</span>
-          </div>
-          <div className="p-3 rounded-xl bg-surface-container-high flex flex-col gap-1">
-            <span className="text-xs text-on-surface-variant">Lyrics Engine</span>
-            <span className="font-medium text-on-surface">LRCLib API (Fuzzy & Exact Synced Matching)</span>
-          </div>
-        </div>
-      </section>
-
-      {/* Spotify Integration */}
-      <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <ListMusic className="text-[#1DB954]" size={22} />
-            <div>
-              <h2 className="text-base font-semibold text-on-surface">Spotify Integration</h2>
-              <p className="text-xs text-on-surface-variant">Sync your Spotify Liked Songs & Playlists into ArchiveTune</p>
-            </div>
-          </div>
-          <button
-            onClick={() => navigate('/spotify')}
-            className="px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1ed760] text-black font-bold text-xs transition-colors shadow"
-          >
-            Open Spotify Connect
-          </button>
-        </div>
-        <p className="text-xs text-on-surface-variant leading-relaxed">
-          Matches ArchiveTune's SpotifyCore resolver — streams Spotify music via high-fidelity YouTube Music audio streams with synced lyrics.
-        </p>
-      </section>
-
-      {/* Last.fm Scrobbler */}
-      <section className="bg-surface-container rounded-2xl p-5 space-y-4 border border-outline-variant/30">
-        <div className="flex items-center gap-3">
-          <Radio className="text-primary" size={22} />
-          <div>
-            <h2 className="text-base font-semibold text-on-surface">Last.fm Scrobbler</h2>
-            <p className="text-xs text-on-surface-variant">Scrobble played tracks and send live Now Playing status</p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveScrobble} className="space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="text-xs text-on-surface-variant block mb-1">API Key</label>
-              <input
-                type="text"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Last.fm API Key"
-                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-              />
-            </div>
-            <div>
-              <label className="text-xs text-on-surface-variant block mb-1">API Secret</label>
-              <input
-                type="password"
-                value={apiSecret}
-                onChange={(e) => setApiSecret(e.target.value)}
-                placeholder="Shared Secret"
-                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-              />
-            </div>
-            <div>
-              <label className="text-xs text-on-surface-variant block mb-1">Session Key</label>
-              <input
-                type="password"
-                value={sessionKey}
-                onChange={(e) => setSessionKey(e.target.value)}
-                placeholder="Session Key"
-                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-              />
-            </div>
-          </div>
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-medium hover:opacity-90 transition-opacity"
-          >
-            Save Credentials
-          </button>
-          {scrobbleStatus && (
-            <p className="text-xs text-primary mt-2">{scrobbleStatus}</p>
-          )}
-        </form>
       </section>
 
       {/* ArchiveTune Connect */}
@@ -684,35 +635,116 @@ export default function SettingsPage() {
         )}
       </section>
 
-      {/* About */}
-      <section className="bg-surface-container rounded-2xl p-5 space-y-3 border border-outline-variant/30">
-        <div className="flex items-center gap-3">
-          <Info className="text-primary" size={22} />
-          <div>
-            <h2 className="text-base font-semibold text-on-surface">About ArchiveTune for Linux</h2>
-            <p className="text-xs text-on-surface-variant">Version 1.0.0 Desktop Port</p>
+      {/* Advanced & System (Collapsible) */}
+      <section className="bg-surface-container rounded-2xl border border-outline-variant/30 overflow-hidden">
+        <button
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="w-full flex items-center justify-between p-5 text-left hover:bg-surface-container-high/50 transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <Info className="text-primary" size={20} />
+            <div>
+              <h2 className="text-base font-semibold text-on-surface">Advanced &amp; System</h2>
+              <p className="text-xs text-on-surface-variant">Waybar JSON export, Last.fm API keys, audio engine info &amp; about</p>
+            </div>
           </div>
-        </div>
+          {showAdvanced ? <ChevronUp size={18} className="text-on-surface-variant" /> : <ChevronDown size={18} className="text-on-surface-variant" />}
+        </button>
 
-        <p className="text-sm text-on-surface-variant leading-relaxed">
-          ArchiveTune for Linux is an open-source native desktop audio client replicating the features of ArchiveTune
-          (Material You theming, synced lyrics, local library, YouTube Music streaming via yt-dlp & mpv, Last.fm scrobbling).
-        </p>
+        {showAdvanced && (
+          <div className="p-5 pt-0 space-y-5 border-t border-outline-variant/20">
+            {/* Waybar Export */}
+            <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high mt-4">
+              <div className="min-w-0 pr-3">
+                <span className="text-sm font-medium text-on-surface">Waybar / Hyprland Live JSON &amp; Lyrics</span>
+                <p className="text-xs text-on-surface-variant truncate">
+                  Exports to <span className="font-mono text-primary">{waybarPath}</span>
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  const next = !waybarExport;
+                  setWaybarExport(next);
+                  window.electronAPI?.desktop?.setWaybarExport(next);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                  waybarExport ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+                }`}
+              >
+                {waybarExport ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
 
-        <div className="flex gap-4 pt-2">
-          <button
-            onClick={() => window.electronAPI?.openExternal('https://github.com/rukamori/ArchiveTune')}
-            className="flex items-center gap-1.5 text-xs text-primary hover:underline"
-          >
-            Upstream ArchiveTune <ExternalLink size={12} />
-          </button>
-          <button
-            onClick={() => window.electronAPI?.openExternal('https://github.com/hari45wavin/archivetune-linux')}
-            className="flex items-center gap-1.5 text-xs text-primary hover:underline"
-          >
-            Linux Client Repository <ExternalLink size={12} />
-          </button>
-        </div>
+            {/* Last.fm Scrobbler */}
+            <form onSubmit={handleSaveScrobble} className="space-y-3 p-4 rounded-xl bg-surface-container-high">
+              <div className="flex items-center gap-2">
+                <Radio className="text-primary" size={16} />
+                <span className="text-sm font-medium text-on-surface">Last.fm Scrobbler</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder="API Key"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+                <input
+                  type="password"
+                  value={apiSecret}
+                  onChange={(e) => setApiSecret(e.target.value)}
+                  placeholder="API Secret"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+                <input
+                  type="password"
+                  value={sessionKey}
+                  onChange={(e) => setSessionKey(e.target.value)}
+                  placeholder="Session Key"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                Save Credentials
+              </button>
+              {scrobbleStatus && <p className="text-xs text-primary">{scrobbleStatus}</p>}
+            </form>
+
+            {/* Audio Engine Architecture */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-surface-container-high flex flex-col gap-0.5">
+                <span className="text-on-surface-variant">Backend Engine</span>
+                <span className="font-medium text-on-surface">mpv (JSON IPC · gapless)</span>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-container-high flex flex-col gap-0.5">
+                <span className="text-on-surface-variant">Stream &amp; Lyrics</span>
+                <span className="font-medium text-on-surface">yt-dlp (Opus/WebM) · LRCLib</span>
+              </div>
+            </div>
+
+            {/* About Links */}
+            <div className="flex items-center justify-between flex-wrap gap-3 pt-1 text-xs text-on-surface-variant">
+              <span>ArchiveTune for Linux v1.0.0</span>
+              <div className="flex gap-4">
+                <button
+                  onClick={() => window.electronAPI?.openExternal('https://github.com/rukamori/ArchiveTune')}
+                  className="flex items-center gap-1 text-primary hover:underline"
+                >
+                  Upstream ArchiveTune <ExternalLink size={12} />
+                </button>
+                <button
+                  onClick={() => window.electronAPI?.openExternal('https://github.com/hari45wavin/archivetune-linux')}
+                  className="flex items-center gap-1 text-primary hover:underline"
+                >
+                  Linux Client Repo <ExternalLink size={12} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

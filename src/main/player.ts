@@ -201,6 +201,11 @@ async function startMpv(): Promise<void> {
           } else if (msg.reason === 'error') {
             isPlaying = false;
             notifyProgress();
+            const win = BrowserWindow.getAllWindows()[0];
+            win?.webContents.send('player:error', {
+              reason: msg.reason,
+              fileError: msg.file_error ?? 'Stream playback error',
+            });
           }
         }
         if (msg.event === 'playback-restart') {

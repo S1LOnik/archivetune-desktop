@@ -1,8 +1,7 @@
 import React from 'react';
-import { Play, Plus } from 'lucide-react';
-import { Track } from '../store';
+import { Play, Plus, Heart, ListStart } from 'lucide-react';
+import { Track, useLibraryStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
-import { usePlayerStore } from '../store';
 
 interface TrackRowProps {
   track: Track;
@@ -20,7 +19,9 @@ function formatDuration(seconds: number): string {
 
 export default function TrackRow({ track, index, showIndex = false, queue }: TrackRowProps) {
   const { playTrack } = usePlayer();
-  const { currentTrack, isPlaying, addToQueue, setQueue } = usePlayerStore();
+  const { currentTrack, addToQueue, playNextInQueue, setQueue } = usePlayerStore();
+  const isSaved = useLibraryStore((s) => s.savedTracks.some((t) => t.id === track.id));
+  const toggleSaveTrack = useLibraryStore((s) => s.toggleSaveTrack);
   const isCurrentTrack = currentTrack?.id === track.id;
 
   const handlePlay = () => {
@@ -77,6 +78,26 @@ export default function TrackRow({ track, index, showIndex = false, queue }: Tra
 
       {/* Duration */}
       <span className="text-xs text-on-surface-variant tabular-nums w-10 text-right">{formatDuration(track.duration)}</span>
+
+      {/* Save / Like to Unified Library */}
+      <button
+        onClick={(e) => { e.stopPropagation(); toggleSaveTrack(track); }}
+        className={`w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-highest transition-all ${
+          isSaved ? 'opacity-100 text-primary' : 'opacity-0 group-hover:opacity-100 text-on-surface-variant'
+        }`}
+        title={isSaved ? 'Remove from Library' : 'Save to Library'}
+      >
+        <Heart size={15} fill={isSaved ? 'currentColor' : 'none'} />
+      </button>
+
+      {/* Play Next button */}
+      <button
+        onClick={(e) => { e.stopPropagation(); playNextInQueue(track); }}
+        className="opacity-0 group-hover:opacity-100 w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-highest text-on-surface-variant transition-all"
+        title="Play next"
+      >
+        <ListStart size={15} />
+      </button>
 
       {/* Add to queue button */}
       <button

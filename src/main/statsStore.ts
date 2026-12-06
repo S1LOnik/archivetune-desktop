@@ -136,7 +136,7 @@ export class StatsStore {
           timestampMs,
           playTimeMs,
           updatedAtMs: watermark,
-          songMeta: normalizeSongMeta(ev.songMeta),
+          songMeta: cleanTrackMetadata(ev.songMeta),
         };
         this.eventsMap.set(ev.eventUuid, stored);
         acceptedCount++;
@@ -145,7 +145,7 @@ export class StatsStore {
         existing.playTimeMs = playTimeMs;
         existing.updatedAtMs = watermark;
         if (ev.songMeta) {
-          existing.songMeta = normalizeSongMeta(ev.songMeta);
+          existing.songMeta = cleanTrackMetadata(ev.songMeta);
         }
         updatedCount++;
       } else {
@@ -295,39 +295,47 @@ export class StatsStore {
         androidEvents++;
       }
 
+      const cleanMeta = cleanTrackMetadata(ev.songMeta);
       const existingTrack = trackAgg.get(ev.songId);
       if (existingTrack) {
         existingTrack.playCount++;
         existingTrack.totalPlayTimeMs += ev.playTimeMs;
-        if (!existingTrack.thumbnailUrl && ev.songMeta?.thumbnailUrl) {
-          existingTrack.thumbnailUrl = ev.songMeta.thumbnailUrl;
+        if (existingTrack.title === 'Unknown Title' && cleanMeta.title !== 'Unknown Title') {
+          existingTrack.title = cleanMeta.title;
+        }
+        if (existingTrack.artist === 'Unknown Artist' && cleanMeta.artist !== 'Unknown Artist') {
+          existingTrack.artist = cleanMeta.artist;
+        }
+        if (!existingTrack.album && cleanMeta.album) {
+          existingTrack.album = cleanMeta.album;
+        }
+        if (!existingTrack.thumbnailUrl && cleanMeta.thumbnailUrl) {
+          existingTrack.thumbnailUrl = cleanMeta.thumbnailUrl;
         }
       } else {
         trackAgg.set(ev.songId, {
           songId: ev.songId,
-          title: ev.songMeta?.title || 'Unknown Title',
-          artist: ev.songMeta?.artist || 'Unknown Artist',
-          album: ev.songMeta?.album ?? null,
-          thumbnailUrl: ev.songMeta?.thumbnailUrl ?? null,
-          source: ev.songMeta?.source ?? 'youtube',
+          title: cleanMeta.title,
+          artist: cleanMeta.artist,
+          album: cleanMeta.album ?? null,
+          thumbnailUrl: cleanMeta.thumbnailUrl ?? null,
+          source: cleanMeta.source,
           playCount: 1,
           totalPlayTimeMs: ev.playTimeMs,
         });
       }
 
-      const rawArtist = ev.songMeta?.artist || 'Unknown Artist';
-      const artists = rawArtist
-        .split(',')
-        .map((a) => a.trim())
-        .filter(Boolean);
-      const uniqueArtists = Array.from(new Set(artists.length > 0 ? artists : ['Unknown Artist']));
+      const uniqueArtists = splitArtists(cleanMeta.artist);
       for (const artistName of uniqueArtists) {
-        const existingArtist = artistAgg.get(artistName);
+        const key = normalizeArtistKey(artistName);
+        if (!key) continue;
+        const existingArtist = artistAgg.get(key);
         if (existingArtist) {
           existingArtist.playCount++;
           existingArtist.totalPlayTimeMs += ev.playTimeMs;
+          existingArtist.artist = preferDisplayCase(existingArtist.artist, artistName);
         } else {
-          artistAgg.set(artistName, {
+          artistAgg.set(key, {
             artist: artistName,
             playCount: 1,
             totalPlayTimeMs: ev.playTimeMs,
@@ -352,6 +360,7 @@ export class StatsStore {
         const dev = deviceLookup?.get(ev.sourceDeviceId);
         return {
           ...ev,
+          songMeta: cleanTrackMetadata(ev.songMeta),
           deviceName:
             dev?.deviceName ?? (ev.sourceDeviceId === this.deviceId ? 'This PC' : ev.sourceDeviceId),
           platform:
@@ -372,11 +381,82 @@ export class StatsStore {
   }
 }
 
-function normalizeSongMeta(meta?: Partial<ConnectStatsSongMeta> | null): ConnectStatsSongMeta {
+const UNKNOWN_ARTIST_PATTERNS = new Set([
+  '',
+  'unknown',
+  'unknown artist',
+  '<unknown>',
+  'n/a',
+  'na',
+  'none',
+  '-',
+]);
+
+export function cleanArtistName(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return 'Unknown Artist';
+  let cleaned = raw
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/\s+Official\s+Artist\s+Channel$/i, '')
+    .replace(/\s*-\s*Official$/i, '')
+    .replace(/\s+VEVO$/i, '')
+    .trim();
+  if (UNKNOWN_ARTIST_PATTERNS.has(cleaned.toLowerCase())) {
+    return 'Unknown Artist';
+  }
+  return cleaned;
+}
+
+export function normalizeArtistKey(name: string): string {
+  return cleanArtistName(name)
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function splitArtists(rawArtist: string | null | undefined): string[] {
+  const cleaned = cleanArtistName(rawArtist);
+  if (cleaned === 'Unknown Artist') return [];
+  const parts = cleaned
+    .split(/\s*(?:,|;|\bfeat\.?(?=\s|$)|\bft\.?(?=\s|$)|\bfeaturing\b)\s*/i)
+    .map((p) => cleanArtistName(p))
+    .filter((p) => p !== 'Unknown Artist');
+  const seen = new Map<string, string>();
+  for (const p of parts) {
+    const k = normalizeArtistKey(p);
+    if (k && !seen.has(k)) seen.set(k, p);
+  }
+  return Array.from(seen.values());
+}
+
+function preferDisplayCase(current: string, candidate: string): string {
+  const isAllLower = (s: string) => s === s.toLowerCase() && s !== s.toUpperCase();
+  if (isAllLower(current) && !isAllLower(candidate)) return candidate;
+  return current;
+}
+
+export function cleanTrackMetadata(meta?: Partial<ConnectStatsSongMeta> | null): ConnectStatsSongMeta {
+  let title = (meta?.title || '').replace(/\s+/g, ' ').trim();
+  let artist = cleanArtistName(meta?.artist);
+
+  // If artist is unknown and title follows "Artist - Title", parse it
+  if (artist === 'Unknown Artist' && title.includes(' - ')) {
+    const idx = title.indexOf(' - ');
+    const left = cleanArtistName(title.slice(0, idx));
+    const right = title.slice(idx + 3).trim();
+    if (left !== 'Unknown Artist' && right.length > 0) {
+      artist = left;
+      title = right;
+    }
+  }
+
   return {
-    title: meta?.title || 'Unknown Title',
-    artist: meta?.artist || 'Unknown Artist',
-    album: meta?.album ?? null,
+    title: title || 'Unknown Title',
+    artist,
+    album: meta?.album ? meta.album.replace(/\s+/g, ' ').trim() : null,
     thumbnailUrl: meta?.thumbnailUrl ?? null,
     durationMs: Math.max(0, Math.round(Number(meta?.durationMs) || 0)),
     source:

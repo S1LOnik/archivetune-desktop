@@ -32,6 +32,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('player:ended', handler);
       return () => ipcRenderer.removeListener('player:ended', handler);
     },
+    onError: (cb: (err: { reason?: string; fileError?: string }) => void) => {
+      const handler = (_e: any, err: any) => cb(err);
+      ipcRenderer.on('player:error', handler);
+      return () => ipcRenderer.removeListener('player:error', handler);
+    },
     onRemoteCommand: (cb: (cmd: { type: string; value?: unknown }) => void) => {
       const handler = (_e: any, cmd: any) => cb(cmd);
       ipcRenderer.on('player:remoteCommand', handler);
@@ -42,7 +47,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // YouTube Music Live
   ytmusic: {
     search: (query: string) => ipcRenderer.invoke('ytmusic:search', query),
-    getStreamUrl: (videoId: string) => ipcRenderer.invoke('ytmusic:getStreamUrl', videoId),
+    getStreamUrl: (videoId: string, forceRefresh = false) =>
+      ipcRenderer.invoke('ytmusic:getStreamUrl', videoId, forceRefresh),
     preResolve: (videoId: string) => ipcRenderer.invoke('ytmusic:preResolve', videoId),
     getHome: () => ipcRenderer.invoke('ytmusic:getHome'),
     getCategory: (category: string, forceRefresh = false) =>
@@ -62,7 +68,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getLikedSongs: (limit?: number, offset?: number) => ipcRenderer.invoke('spotify:getLikedSongs', limit, offset),
     getPlaylists: (limit?: number) => ipcRenderer.invoke('spotify:getPlaylists', limit),
     getPlaylistTracks: (playlistId: string) => ipcRenderer.invoke('spotify:getPlaylistTracks', playlistId),
-    resolveTrack: (track: { title: string; artist: string }) => ipcRenderer.invoke('spotify:resolveTrack', track),
+    resolveTrack: (track: { title: string; artist: string; forceRefresh?: boolean }) =>
+      ipcRenderer.invoke('spotify:resolveTrack', track),
   },
 
   // Local Library

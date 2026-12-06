@@ -9,6 +9,9 @@ export interface Track {
   duration: number;
   source: 'youtube' | 'local' | 'spotify';
   path?: string; // for local files
+  addedAt?: number;
+  likedAt?: number;
+  lastPlayed?: number;
 }
 
 interface PlayerState {
@@ -35,6 +38,7 @@ interface PlayerState {
   setCurrentTrack: (track: Track) => void;
   setQueue: (tracks: Track[], startIndex?: number) => void;
   addToQueue: (track: Track) => void;
+  playNextInQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
@@ -84,6 +88,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ queue: [...tracks], originalQueue: [...tracks], queueIndex: startIndex }),
   addToQueue: (track) =>
     set((s) => ({ queue: [...s.queue, track], originalQueue: [...s.originalQueue, track] })),
+  playNextInQueue: (track) =>
+    set((s) => {
+      const insertAt = s.queue.length === 0 ? 0 : Math.min(s.queue.length, s.queueIndex + 1);
+      const nextQueue = [...s.queue];
+      nextQueue.splice(insertAt, 0, track);
+      const nextOrig = [...s.originalQueue];
+      nextOrig.splice(Math.min(nextOrig.length, insertAt), 0, track);
+      return { queue: nextQueue, originalQueue: nextOrig };
+    }),
   removeFromQueue: (index) =>
     set((s) => {
       const newQueue = s.queue.filter((_, i) => i !== index);
@@ -138,14 +151,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setLyricsFontSize: (lyricsFontSize) => set({ lyricsFontSize }),
   addToHistory: (track) =>
     set((s) => {
+      const stamped: Track = { ...track, lastPlayed: Date.now() };
       const filtered = s.history.filter((t) => t.id !== track.id);
-      return { history: [track, ...filtered].slice(0, 30) };
+      return { history: [stamped, ...filtered].slice(0, 60) };
     }),
 
   nextTrack: () => {
-    const { queue, queueIndex, repeat, shuffle } = get();
+    const { queue, queueIndex, repeat, shuffle, currentTrack } = get();
+    if (repeat === 'one') return queue[queueIndex] ?? currentTrack ?? null;
     if (queue.length === 0) return null;
-    if (repeat === 'one') return queue[queueIndex];
     let next: number;
     if (shuffle) {
       next = Math.floor(Math.random() * queue.length);
@@ -171,6 +185,28 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 }));
 
+export type RecommendationMode = 'smart' | 'fresh30' | 'deep60';
+
+function readStoredNumber(key: string, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredString<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key) as T | null;
+    return raw && allowed.includes(raw) ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 interface UIState {
   page: string;
   showNowPlaying: boolean;
@@ -181,6 +217,8 @@ interface UIState {
   visualizerMode: 'bars' | 'wave' | 'orb' | 'off';
   closeToTray: boolean;
   waybarExport: boolean;
+  spotifyRatio: number; // 0..100 (% Spotify vs YouTube in recommendations)
+  recommendationMode: RecommendationMode;
 
   setPage: (page: string) => void;
   setShowNowPlaying: (show: boolean) => void;
@@ -191,6 +229,8 @@ interface UIState {
   setVisualizerMode: (mode: 'bars' | 'wave' | 'orb' | 'off') => void;
   setCloseToTray: (enabled: boolean) => void;
   setWaybarExport: (enabled: boolean) => void;
+  setSpotifyRatio: (ratio: number) => void;
+  setRecommendationMode: (mode: RecommendationMode) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -203,6 +243,8 @@ export const useUIStore = create<UIState>((set) => ({
   visualizerMode: 'bars',
   closeToTray: true,
   waybarExport: true,
+  spotifyRatio: Math.max(0, Math.min(100, readStoredNumber('archivetune_spotify_ratio', 50))),
+  recommendationMode: readStoredString('archivetune_rec_mode', ['smart', 'fresh30', 'deep60'] as const, 'smart'),
 
   setPage: (page) => set({ page }),
   setShowNowPlaying: (showNowPlaying) => set({ showNowPlaying }),
@@ -211,6 +253,15 @@ export const useUIStore = create<UIState>((set) => ({
   setVisualizerMode: (visualizerMode) => set({ visualizerMode }),
   setCloseToTray: (closeToTray) => set({ closeToTray }),
   setWaybarExport: (waybarExport) => set({ waybarExport }),
+  setSpotifyRatio: (ratio) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(ratio)));
+    try { localStorage.setItem('archivetune_spotify_ratio', String(clamped)); } catch { /* ignore */ }
+    set({ spotifyRatio: clamped });
+  },
+  setRecommendationMode: (mode) => {
+    try { localStorage.setItem('archivetune_rec_mode', mode); } catch { /* ignore */ }
+    set({ recommendationMode: mode });
+  },
   setTheme: (theme) => {
     set({ theme });
     if (theme === 'amoled') {
@@ -240,22 +291,65 @@ export const useUIStore = create<UIState>((set) => ({
   },
 }));
 
+function loadSavedTracks(): Track[] {
+  try {
+    const raw = localStorage.getItem('archivetune_saved_tracks');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSavedDirs(): string[] {
+  try {
+    const raw = localStorage.getItem('archivetune_library_dirs');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 interface LibraryState {
   tracks: Track[];
+  savedTracks: Track[];
   directories: string[];
   isScanning: boolean;
 
   setTracks: (tracks: Track[]) => void;
   addDirectory: (dir: string) => void;
   setIsScanning: (scanning: boolean) => void;
+  toggleSaveTrack: (track: Track) => boolean;
+  isTrackSaved: (trackId: string) => boolean;
 }
 
-export const useLibraryStore = create<LibraryState>((set) => ({
+export const useLibraryStore = create<LibraryState>((set, get) => ({
   tracks: [],
-  directories: [],
+  savedTracks: loadSavedTracks(),
+  directories: loadSavedDirs(),
   isScanning: false,
 
   setTracks: (tracks) => set({ tracks }),
-  addDirectory: (dir) => set((s) => ({ directories: [...new Set([...s.directories, dir])] })),
+  addDirectory: (dir) =>
+    set((s) => {
+      const next = [...new Set([...s.directories, dir])];
+      try { localStorage.setItem('archivetune_library_dirs', JSON.stringify(next)); } catch { /* ignore */ }
+      return { directories: next };
+    }),
   setIsScanning: (isScanning) => set({ isScanning }),
+  toggleSaveTrack: (track) => {
+    const existing = get().savedTracks;
+    const exists = existing.some((t) => t.id === track.id);
+    const now = Date.now();
+    const next = exists
+      ? existing.filter((t) => t.id !== track.id)
+      : [{ ...track, likedAt: track.likedAt ?? now, addedAt: track.addedAt ?? now }, ...existing];
+    try { localStorage.setItem('archivetune_saved_tracks', JSON.stringify(next)); } catch { /* ignore */ }
+    set({ savedTracks: next });
+    return !exists;
+  },
+  isTrackSaved: (trackId) => get().savedTracks.some((t) => t.id === trackId),
 }));

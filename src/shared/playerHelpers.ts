@@ -1,6 +1,43 @@
 import type { PlaybackState } from './connectProtocol';
 
 /**
+ * Determine the effective source of a track even if `source` was omitted or
+ * serialized through Connect/History/Library.
+ */
+export function resolveTrackSourceType(
+  track: { id?: string; source?: string; path?: string } | null | undefined
+): 'local' | 'spotify' | 'youtube' {
+  if (!track) return 'youtube';
+  const id = track.id || '';
+  if (
+    track.source === 'local' ||
+    Boolean(track.path) ||
+    id.startsWith('/') ||
+    id.startsWith('file://') ||
+    /^[a-zA-Z]:\\/.test(id)
+  ) {
+    return 'local';
+  }
+  if (track.source === 'spotify' || id.startsWith('spotify:')) {
+    return 'spotify';
+  }
+  return 'youtube';
+}
+
+export function getLocalTrackFileUrl(
+  track: { id?: string; path?: string } | null | undefined
+): string | null {
+  const raw = track?.path || track?.id;
+  if (!raw) return null;
+  if (raw.startsWith('file://')) return raw;
+  return `file://${raw}`;
+}
+
+export function extractYouTubeVideoId(id: string): string {
+  return id.replace(/^(?:yt:|youtube:)/i, '').trim();
+}
+
+/**
  * Only emit `player:ended` when mpv reports `end-file` with `reason === 'eof'`.
  * `loadfile <url> replace` triggers `end-file` with `reason: 'stop'`, which must
  * NOT be treated as natural track completion (otherwise handed-off tracks skip).

@@ -7,7 +7,12 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerStore, Track } from '../store';
 import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
-import { computeHandoffStartPositionSec } from '../../shared/playerHelpers';
+import {
+  computeHandoffStartPositionSec,
+  extractYouTubeVideoId,
+  getLocalTrackFileUrl,
+  resolveTrackSourceType,
+} from '../../shared/playerHelpers';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
@@ -35,11 +40,12 @@ declare global {
         getStatus: () => Promise<{ isPlaying: boolean; position: number; duration: number }>;
         onProgress: (cb: (info: { position: number; duration: number; isPlaying: boolean }) => void) => () => void;
         onEnded: (cb: () => void) => () => void;
+        onError: (cb: (err: { reason?: string; fileError?: string }) => void) => () => void;
         onRemoteCommand: (cb: (cmd: { type: string; value?: unknown }) => void) => () => void;
       };
       ytmusic: {
         search: (query: string) => Promise<Track[]>;
-        getStreamUrl: (videoId: string) => Promise<{ url: string; ok: boolean; error?: string }>;
+        getStreamUrl: (videoId: string, forceRefresh?: boolean) => Promise<{ url: string; ok: boolean; error?: string }>;
         preResolve: (videoId: string) => Promise<{ ok: boolean }>;
         getHome: () => Promise<{ trending: Track[] }>;
         getCategory: (category: string, forceRefresh?: boolean) => Promise<Track[]>;
@@ -55,7 +61,7 @@ declare global {
         getLikedSongs: (limit?: number, offset?: number) => Promise<Track[]>;
         getPlaylists: (limit?: number) => Promise<Array<{ id: string; name: string; description?: string; trackCount: number; thumbnail?: string }>>;
         getPlaylistTracks: (playlistId: string) => Promise<Track[]>;
-        resolveTrack: (track: { title: string; artist: string }) => Promise<{ url: string | null; id: string | null }>;
+        resolveTrack: (track: { title: string; artist: string; forceRefresh?: boolean }) => Promise<{ url: string | null; id: string | null }>;
       };
       library: {
         scan: (dir: string) => Promise<Track[]>;
@@ -139,7 +145,13 @@ export function usePlayer() {
   const playTrack = useCallback(
     async (
       track: Track,
-      options?: { startPositionSec?: number; autoPlay?: boolean; handoffSnapshot?: PlaybackState }
+      options?: {
+        startPositionSec?: number;
+        autoPlay?: boolean;
+        handoffSnapshot?: PlaybackState;
+        forceRefresh?: boolean;
+        retryCount?: number;
+      }
     ) => {
       const api = window.electronAPI;
       if (!api) return;
@@ -148,27 +160,50 @@ export function usePlayer() {
         ? computeHandoffStartPositionSec(options.handoffSnapshot)
         : (options?.startPositionSec ?? 0);
       const autoPlay = options?.autoPlay !== false;
+      const forceRefresh = Boolean(options?.forceRefresh);
+      const retryCount = options?.retryCount ?? 0;
+
+      lastAttemptMeta.track = track;
+      lastAttemptMeta.startedAtMs = Date.now();
+      lastAttemptMeta.retryCount = retryCount;
 
       setLoading(true);
       setCurrentTrack(track);
       setIsPlaying(false);
       setPosition(initialStartSec);
 
-      try {
-        let url: string;
-        if (track.source === 'local' && track.path) {
-          url = `file://${track.path}`;
-        } else if (track.source === 'spotify') {
+      const resolvePlayableUrl = async (refresh: boolean): Promise<string> => {
+        const effectiveSource = resolveTrackSourceType(track);
+        if (effectiveSource === 'local') {
+          const fileUrl = getLocalTrackFileUrl(track);
+          if (!fileUrl) throw new Error('Missing local file path');
+          return fileUrl;
+        }
+        if (effectiveSource === 'spotify') {
           const resolved = await api.spotify.resolveTrack({
             title: track.title,
             artist: track.artist,
+            forceRefresh: refresh,
           });
           if (!resolved.url) throw new Error('Could not resolve Spotify audio stream');
-          url = resolved.url;
-        } else {
-          const res = await api.ytmusic.getStreamUrl(track.id);
-          if (!res.ok || !res.url) throw new Error(res.error ?? 'No stream URL');
-          url = res.url;
+          return resolved.url;
+        }
+        const videoId = extractYouTubeVideoId(track.id);
+        const res = await api.ytmusic.getStreamUrl(videoId, refresh);
+        if (!res.ok || !res.url) throw new Error(res.error ?? 'No stream URL');
+        return res.url;
+      };
+
+      try {
+        let url: string;
+        try {
+          url = await resolvePlayableUrl(forceRefresh);
+        } catch (firstErr) {
+          if (!forceRefresh && resolveTrackSourceType(track) !== 'local') {
+            url = await resolvePlayableUrl(true);
+          } else {
+            throw firstErr;
+          }
         }
 
         // Compute handoff position AFTER stream URL resolves so yt-dlp latency causes zero drift
@@ -360,6 +395,11 @@ interface ActivePlaySession {
 }
 
 let globalEventsRegistered = false;
+const lastAttemptMeta: { track: Track | null; startedAtMs: number; retryCount: number } = {
+  track: null,
+  startedAtMs: 0,
+  retryCount: 0,
+};
 
 export function usePlayerEvents() {
   const { setPosition, setDuration } = usePlayerStore();
@@ -566,11 +606,25 @@ export function usePlayerEvents() {
           artist: ct.artist,
           track: ct.title,
           album: ct.album,
-          timestamp: startTimeRef.current,
+          timestamp: startTimeRef.current || Math.floor(Date.now() / 1000) - Math.round(ct.duration),
           duration: ct.duration,
         }).catch(() => {});
       }
       skipNext();
+    });
+
+    const unsubError = api.player.onError?.((_err) => {
+      const activeTrack = lastAttemptMeta.track ?? usePlayerStore.getState().currentTrack;
+      if (
+        activeTrack &&
+        lastAttemptMeta.retryCount < 1 &&
+        resolveTrackSourceType(activeTrack) !== 'local'
+      ) {
+        playTrack(activeTrack, {
+          forceRefresh: true,
+          retryCount: lastAttemptMeta.retryCount + 1,
+        });
+      }
     });
 
     const unsubRemote = api.player.onRemoteCommand((cmd) => {
@@ -695,6 +749,7 @@ export function usePlayerEvents() {
       unsubStatsUpdated?.();
       unsubProgress();
       unsubEnded();
+      unsubError?.();
       unsubRemote();
       globalEventsRegistered = false;
     };

@@ -184,19 +184,28 @@ const STREAM_CACHE_TTL_MS = 90 * 60 * 1000; // 90 minutes
 const streamCache = new Map<string, { url: string; expiresAt: number }>();
 const inflightResolves = new Map<string, Promise<string>>();
 
-export async function getStreamUrl(videoId: string): Promise<string> {
-  const cached = streamCache.get(videoId);
+export function invalidateStreamCache(videoId: string) {
+  const cleanId = videoId.replace(/^(?:yt:|youtube:)/i, '').trim();
+  streamCache.delete(cleanId);
+}
+
+export async function getStreamUrl(videoId: string, forceRefresh = false): Promise<string> {
+  const cleanId = videoId.replace(/^(?:yt:|youtube:)/i, '').trim();
+  if (forceRefresh) {
+    streamCache.delete(cleanId);
+  }
+  const cached = streamCache.get(cleanId);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.url;
   }
 
-  const inflight = inflightResolves.get(videoId);
+  const inflight = !forceRefresh ? inflightResolves.get(cleanId) : undefined;
   if (inflight) {
     return inflight;
   }
 
   const promise = (async () => {
-    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const url = `https://www.youtube.com/watch?v=${cleanId}`;
     const { stdout } = await execFileAsync(YT_DLP, [
       '--no-playlist',
       '--format', 'bestaudio[ext=webm]/bestaudio/best',
@@ -212,13 +221,13 @@ export async function getStreamUrl(videoId: string): Promise<string> {
       const oldestKey = streamCache.keys().next().value;
       if (oldestKey) streamCache.delete(oldestKey);
     }
-    streamCache.set(videoId, { url: streamUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
+    streamCache.set(cleanId, { url: streamUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
     return streamUrl;
   })().finally(() => {
-    inflightResolves.delete(videoId);
+    inflightResolves.delete(cleanId);
   });
 
-  inflightResolves.set(videoId, promise);
+  inflightResolves.set(cleanId, promise);
   return promise;
 }
 
@@ -251,9 +260,9 @@ export function setupYTMusicIPC() {
     }
   });
 
-  ipcMain.handle('ytmusic:getStreamUrl', async (_e, videoId: string) => {
+  ipcMain.handle('ytmusic:getStreamUrl', async (_e, videoId: string, forceRefresh = false) => {
     try {
-      const url = await getStreamUrl(videoId);
+      const url = await getStreamUrl(videoId, Boolean(forceRefresh));
       return { url, ok: true };
     } catch (err: any) {
       console.error('ytmusic:getStreamUrl error', err);
