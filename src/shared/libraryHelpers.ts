@@ -1,4 +1,13 @@
-export type TrackSource = 'youtube' | 'local' | 'spotify';
+export type TrackSource =
+  | 'youtube'
+  | 'local'
+  | 'spotify'
+  | 'soundcloud'
+  | 'tidal'
+  | 'qobuz'
+  | 'deezer'
+  | 'jiosaavn'
+  | 'apple';
 export type LibrarySortMode = 'recent' | 'title' | 'artist' | 'source';
 export type LibrarySourceFilter = 'all' | TrackSource;
 
@@ -105,7 +114,7 @@ export function mergeAndSortLibraryTracks<T extends LibrarySortableTrack>(
   }
 
   if (sortMode === 'source') {
-    const order: Record<TrackSource, number> = { spotify: 0, youtube: 1, local: 2 };
+    const order: Partial<Record<TrackSource, number>> = { spotify: 0, youtube: 1, local: 2 };
     return list.sort(
       (a, b) =>
         (order[a.source] ?? 9) - (order[b.source] ?? 9) ||

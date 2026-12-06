@@ -1,12 +1,21 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, globalShortcut } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { setupPlayerIPC, cleanupMpv } from './player';
+import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
+import { setupPlayerIPC, playerInstance } from './player';
 import { setupYTMusicIPC } from './ytmusic';
+import { setupProvidersIPC } from './providers';
 import { setupLibraryIPC } from './library';
 import { setupLyricsIPC } from './lyrics';
+import { setupCanvasIPC } from './canvas';
 import { setupScrobbleIPC } from './scrobble';
-import { setupSpotifyIPC } from './spotify';
+import { setupSpotifyIPC, getValidSpotifyTokenOrNull } from './spotify';
+import { setupYouTubeAuthIPC } from './youtubeAuth';
+import { setupSoundCloudAuthIPC } from './soundcloudAuth';
+import { setupTagEditorIPC } from './tagEditor';
+import { desktopIntegration } from './desktop';
+import { setupTogetherIPC, togetherManager } from './together';
+import { setupPlaylistsIoIPC } from './playlists_io';
 import { MprisService } from './mpris';
 import { TrayService } from './tray';
 import { StatsStore } from './statsStore';
@@ -21,17 +30,25 @@ import {
   updateWaybarTrack,
 } from './waybar';
 
-// Ensure rock-solid stability and instant cold-boot across all Linux drivers (Intel/AMD/Nvidia).
-if (process.platform === 'linux') {
-  app.disableHardwareAcceleration();
-  app.commandLine.appendSwitch('disable-gpu');
-  app.commandLine.appendSwitch('disable-software-rasterizer', 'false');
-  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
-  app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
-  app.commandLine.appendSwitch('disable-gpu-sandbox');
+// Enable smooth Wayland/X11 GPU rendering on Linux (with user fallback setting)
+const isMac = process.platform === 'darwin';
+if (isMac) {
+  // Finder launches the app without the paths configured by the user's shell.
+  const executablePaths = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  process.env.PATH = [...new Set([...executablePaths, '/opt/homebrew/bin', '/usr/local/bin'])].join(path.delimiter);
 }
 
-// Single instance lock to prevent duplicate conflicting instances
+const initialSettings = getDb().settings;
+app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations,VaapiVideoDecodeLinuxGL');
+  if (!initialSettings.hardwareAcceleration) {
+    app.disableHardwareAcceleration();
+    app.commandLine.appendSwitch('disable-gpu');
+  }
+}
+
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
@@ -74,7 +91,6 @@ function resolveIconPath(): string {
     path.join(__dirname, '../../assets/icon.png'),
     path.join(process.resourcesPath, 'assets/icon.png'),
     path.join(app.getAppPath(), 'assets/icon.png'),
-    '/home/hariom_joshi/.local/share/icons/hicolor/256x256/apps/archivetune.png',
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -85,28 +101,27 @@ function resolveIconPath(): string {
   return '';
 }
 
-function createWindow() {
+function createWindow(): void {
   const iconPath = resolveIconPath();
 
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: 1320,
+    height: 840,
     minWidth: 900,
     minHeight: 600,
     show: true,
-    frame: false,
-    titleBarStyle: 'hidden',
+    frame: isMac,
+    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     backgroundColor: '#141218',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false, // Required for streaming audio URLs
+      webSecurity: false, // Required for streaming audio & video canvas URLs
     },
     icon: iconPath || undefined,
   });
 
-  // Fast display: show immediately once ready, or after 150ms max to prevent perceived delay
   let shown = false;
   const showWindow = () => {
     if (!shown && mainWindow && !mainWindow.isDestroyed()) {
@@ -122,7 +137,7 @@ function createWindow() {
     console.error(`Renderer failed to load: [${code}] ${desc} at ${url}`);
   });
   mainWindow.on('close', (e) => {
-    if (!isQuitting && closeToTray && trayService?.isActive()) {
+    if (!isQuitting && (isMac || (closeToTray && trayService?.isActive()) || getDb().settings.closeToTray)) {
       e.preventDefault();
       mainWindow?.hide();
     }
@@ -141,17 +156,12 @@ function createWindow() {
   });
 }
 
-// Handle second instance activation: instantly bring to front
 app.on('second-instance', () => {
   if (mainWindow) {
+    if (!mainWindow.isVisible()) mainWindow.show();
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   }
-});
-
-// Crash resilience
-app.on('child-process-gone', (_event, details) => {
-  console.warn('Child process gone:', details.type, details.reason);
 });
 
 process.on('uncaughtException', (err) => {
@@ -203,8 +213,9 @@ app.whenReady().then(() => {
   });
   trayService.start();
 
-  // Register all IPC handlers
-  setupPlayerIPC({
+  // Register all IPC subsystems
+  setupDatabaseIPC();
+  setupPlayerIPC(mainWindow ?? undefined, {
     onTrackStart: (meta) => {
       const track = {
         id: meta.id || 'unknown',
@@ -231,10 +242,22 @@ app.whenReady().then(() => {
     },
   });
   setupYTMusicIPC();
+  setupProvidersIPC();
   setupLibraryIPC();
   setupLyricsIPC();
+  setupCanvasIPC(getValidSpotifyTokenOrNull);
   setupScrobbleIPC();
   setupSpotifyIPC();
+  setupYouTubeAuthIPC();
+  setupSoundCloudAuthIPC();
+  setupTagEditorIPC();
+  setupTogetherIPC(mainWindow ?? undefined);
+  setupPlaylistsIoIPC(mainWindow ?? undefined);
+
+  if (mainWindow) {
+    desktopIntegration.init(mainWindow);
+    desktopIntegration.setupIPC();
+  }
 
   // ArchiveTune Connect & Unified Listening Stats
   const userDataDir = app.getPath('userData');
@@ -387,9 +410,15 @@ app.whenReady().then(() => {
       mainWindow?.maximize();
     }
   });
-  ipcMain.on('window:close', () => mainWindow?.close());
+  ipcMain.on('window:close', () => {
+    if (isMac || getDb().settings.closeToTray) {
+      mainWindow?.hide();
+    } else {
+      isQuitting = true;
+      mainWindow?.close();
+    }
+  });
 
-  // File pickers
   ipcMain.handle('dialog:openDirectory', async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory'],
@@ -401,19 +430,21 @@ app.whenReady().then(() => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Audio', extensions: ['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac', 'opus', 'wma'] },
+        {
+          name: 'Audio',
+          extensions: ['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac', 'opus', 'wma'],
+        },
       ],
     });
     return result.filePaths;
   });
 
-  // Open external URL in default browser
   ipcMain.on('shell:openExternal', (_event, url: string) => {
-    shell.openExternal(url);
+    void shell.openExternal(url);
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) mainWindow.show();
   });
 });
 
@@ -421,25 +452,35 @@ app.on('before-quit', () => {
   isQuitting = true;
   connectServer?.stop();
   statsStore?.flush();
-  cleanupMpv();
   mprisService?.stop();
   trayService?.destroy();
   cleanupWaybar();
+  saveDbImmediate();
+  playerInstance.shutdown();
+  togetherManager.leaveRoom();
+  desktopIntegration.destroy();
 });
 
 app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
   connectServer?.stop();
   statsStore?.flush();
-  cleanupMpv();
   mprisService?.stop();
   trayService?.destroy();
   cleanupWaybar();
+  saveDbImmediate();
+  playerInstance.shutdown();
+  togetherManager.leaveRoom();
+  desktopIntegration.destroy();
 });
 
 app.on('window-all-closed', () => {
   if (closeToTray && trayService?.isActive() && !isQuitting) {
     return;
   }
-  cleanupMpv();
+  saveDbImmediate();
+  playerInstance.shutdown();
+  togetherManager.leaveRoom();
+  desktopIntegration.destroy();
   if (process.platform !== 'darwin') app.quit();
 });

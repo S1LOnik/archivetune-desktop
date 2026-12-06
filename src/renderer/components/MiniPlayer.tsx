@@ -1,21 +1,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import {
   Play,
   Pause,
   SkipBack,
   SkipForward,
   Volume2,
+  VolumeX,
+  Repeat,
+  Shuffle,
   ChevronUp,
   Moon,
   Gauge,
-  Download,
-  Check,
-  Sparkles,
+  Heart,
+  Disc3,
+  ArrowLeftRight,
+  ListMusic,
+  Activity,
+  RotateCcw,
+  AlertCircle,
   Smartphone,
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
 import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
 import { createTrailingDebounce } from '../../shared/playerHelpers';
+import { REPEAT_LABELS } from '../lib/interfaceText';
+import PlaybackPulse from './PlaybackPulse';
+import SeekBar from './SeekBar';
 import { usePlayer } from '../lib/usePlayer';
 import VisualizerCanvas from './VisualizerCanvas';
 import ConnectDevicePopover from './ConnectDevicePopover';
@@ -28,24 +40,41 @@ function formatTime(seconds: number): string {
 }
 
 export default function MiniPlayer() {
+  const { reducedMotion, hover, press, controlTransition } = useInterfaceMotion();
   const {
     currentTrack,
     isPlaying,
+    automixing,
+    resolvedSourceBadge,
+    isLosslessActive,
     position,
     duration,
     volume,
-    sleepTimer,
+    repeat,
+    shuffle,
+    loading,
+    loadingStage,
+    playbackError,
     speed,
-    normalization,
+    sleepTimerRemainingSec,
+    sleepAfterTrack,
+    setVolume,
+    setRepeat,
+    toggleShuffle,
+    isTrackLiked,
   } = usePlayerStore();
+  const {
+    setShowNowPlaying,
+    setSourceSwitcherTrack,
+    setAuditTarget,
+    toggleQueueDrawer,
+    queueDrawerOpen,
+  } = useUIStore();
+  const { pause, resume, retryCurrentTrack, seek, skipNext, skipPrev, toggleLikeCurrent } = usePlayer();
 
-  const { pause, resume, seek, skipNext, skipPrev, downloadCurrentTrack } = usePlayer();
-  const { setShowNowPlaying } = useUIStore();
   const connectStatus = useConnectStore((s) => s.status);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadDone, setDownloadDone] = useState(false);
   const [remotePosSec, setRemotePosSec] = useState(0);
-  const [draggingSeek, setDraggingSeek] = useState<number | null>(null);
+  const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
 
   const localDeviceId = connectStatus?.deviceId ?? null;
@@ -66,23 +95,6 @@ export default function MiniPlayer() {
     const timer = setInterval(update, 250);
     return () => clearInterval(timer);
   }, [isRemoteControl, remoteState]);
-
-  const effectiveTrack = isRemoteControl && remoteState?.currentTrack
-    ? {
-        id: remoteState.currentTrack.id,
-        title: remoteState.currentTrack.title,
-        artist: remoteState.currentTrack.artist,
-        thumbnail: remoteState.currentTrack.thumbnailUrl ?? undefined,
-      }
-    : currentTrack;
-
-  const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
-  const effectivePosition = draggingSeek ?? (isRemoteControl && remoteState ? remotePosSec : position);
-  const effectiveDuration =
-    isRemoteControl && remoteState?.currentTrack
-      ? remoteState.currentTrack.durationMs / 1000
-      : duration;
-  const effectiveVolume = draggingVolume ?? (isRemoteControl && remoteState ? remoteState.volume : volume);
 
   const debouncedRemoteSeekRef = useRef(
     createTrailingDebounce(150, (deviceId: string, sec: number) => {
@@ -105,117 +117,135 @@ export default function MiniPlayer() {
     };
   }, []);
 
-  const commitSeek = useCallback(
-    (sec: number) => {
-      setDraggingSeek(null);
-      if (isRemoteControl && activeDeviceId) {
-        debouncedRemoteSeekRef.current.cancel();
-        setRemotePosSec(sec);
-        window.electronAPI?.connect?.sendCommand(activeDeviceId, 'seek', Math.round(sec * 1000));
-        return;
-      }
-      seek(sec);
-    },
-    [seek, isRemoteControl, activeDeviceId]
-  );
-
-  const handleSeek = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const sec = parseFloat(e.target.value);
-      setDraggingSeek(sec);
-      if (isRemoteControl && activeDeviceId) {
+  const handleSeekPreview = useCallback(
+    (sec: number | null) => {
+      setScrubPosition(sec);
+      if (sec !== null && isRemoteControl && activeDeviceId) {
         setRemotePosSec(sec);
         debouncedRemoteSeekRef.current.call(activeDeviceId, sec);
-        return;
       }
-      seek(sec);
-    },
-    [seek, isRemoteControl, activeDeviceId]
-  );
-
-  const commitVolume = useCallback(
-    async (vol: number) => {
-      setDraggingVolume(null);
-      if (isRemoteControl && activeDeviceId) {
-        debouncedRemoteVolumeRef.current.cancel();
-        await window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_volume', vol);
-        return;
-      }
-      usePlayerStore.getState().setVolume(vol);
-      await window.electronAPI?.player.setVolume(vol);
     },
     [isRemoteControl, activeDeviceId]
   );
 
-  const handleVolume = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const vol = parseFloat(e.target.value);
+  const commitSeek = useCallback(
+    async (sec: number): Promise<void> => {
+      setScrubPosition(null);
+      if (isRemoteControl && activeDeviceId) {
+        debouncedRemoteSeekRef.current.cancel();
+        setRemotePosSec(sec);
+        await window.electronAPI?.connect?.sendCommand(activeDeviceId, 'seek', Math.round(sec * 1000));
+        return;
+      }
+      await seek(sec);
+    },
+    [seek, isRemoteControl, activeDeviceId]
+  );
+
+  const handleVolumeChange = useCallback(
+    (vol: number) => {
       setDraggingVolume(vol);
       if (isRemoteControl && activeDeviceId) {
         debouncedRemoteVolumeRef.current.call(activeDeviceId, vol);
         return;
       }
-      usePlayerStore.getState().setVolume(vol);
-      await window.electronAPI?.player.setVolume(vol);
+      setVolume(vol);
+      void window.electronAPI?.player.setVolume(vol);
     },
-    [isRemoteControl, activeDeviceId]
+    [isRemoteControl, activeDeviceId, setVolume]
+  );
+
+  const commitVolume = useCallback(
+    (vol: number) => {
+      setDraggingVolume(null);
+      if (isRemoteControl && activeDeviceId) {
+        debouncedRemoteVolumeRef.current.cancel();
+        void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_volume', vol);
+        return;
+      }
+      setVolume(vol);
+      void window.electronAPI?.player.setVolume(vol);
+    },
+    [isRemoteControl, activeDeviceId, setVolume]
   );
 
   const handleTogglePlay = useCallback(() => {
     if (isRemoteControl && activeDeviceId) {
-      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play');
+      void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play');
       return;
     }
-    if (isPlaying) pause();
-    else resume();
-  }, [isRemoteControl, activeDeviceId, isPlaying, pause, resume]);
+    if (loading) return;
+    if (playbackError) void retryCurrentTrack();
+    else void (isPlaying ? pause() : resume());
+  }, [isRemoteControl, activeDeviceId, loading, playbackError, retryCurrentTrack, isPlaying, pause, resume]);
 
   const handleSkipPrev = useCallback(() => {
     if (isRemoteControl && activeDeviceId) {
-      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'previous');
+      void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'previous');
       return;
     }
-    skipPrev();
+    void skipPrev();
   }, [isRemoteControl, activeDeviceId, skipPrev]);
 
   const handleSkipNext = useCallback(() => {
     if (isRemoteControl && activeDeviceId) {
-      window.electronAPI?.connect?.sendCommand(activeDeviceId, 'next');
+      void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'next');
       return;
     }
-    skipNext();
+    void skipNext();
   }, [isRemoteControl, activeDeviceId, skipNext]);
 
   const handleTransferToPc = useCallback(() => {
     if (!localDeviceId) return;
-    window.electronAPI?.connect?.transferPlayback(localDeviceId, true);
+    void window.electronAPI?.connect?.transferPlayback(localDeviceId, true);
   }, [localDeviceId]);
 
-  const handleQuickDownload = async () => {
-    if (downloading || !currentTrack) return;
-    setDownloading(true);
-    const res = await downloadCurrentTrack();
-    setDownloading(false);
-    if (res?.ok) {
-      setDownloadDone(true);
-      setTimeout(() => setDownloadDone(false), 3000);
-    }
-  };
+  const effectiveTrack =
+    isRemoteControl && remoteState?.currentTrack
+      ? {
+          id: remoteState.currentTrack.id,
+          title: remoteState.currentTrack.title,
+          artist: remoteState.currentTrack.artist,
+          thumbnail: remoteState.currentTrack.thumbnailUrl ?? undefined,
+          duration: Math.round(remoteState.currentTrack.durationMs / 1000),
+          source: remoteState.currentTrack.source as any,
+        }
+      : currentTrack;
 
   if (!effectiveTrack) return null;
 
-  const progress = effectiveDuration > 0 ? (effectivePosition / effectiveDuration) * 100 : 0;
+  const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
+  const effectiveDuration =
+    isRemoteControl && remoteState?.currentTrack
+      ? remoteState.currentTrack.durationMs / 1000
+      : duration;
+  const displayPosition = scrubPosition ?? (isRemoteControl && remoteState ? remotePosSec : position);
+  const effectiveVolume = draggingVolume ?? (isRemoteControl && remoteState ? remoteState.volume : volume);
+  const liked = currentTrack ? isTrackLiked(currentTrack) : false;
+  const loadingLabel =
+    loadingStage === 'slow'
+      ? 'Долгий ответ источника…'
+      : loadingStage === 'buffering'
+        ? 'Запускаем аудио…'
+        : 'Запуск…';
+
+  const nextRepeat = () => {
+    const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
+    const idx = modes.indexOf(repeat);
+    setRepeat(modes[(idx + 1) % modes.length]);
+  };
 
   return (
-    <div className="shrink-0 bg-surface-container border-t border-outline-variant select-none">
+    <div className="player-bar flex flex-col gap-1.5 flex-shrink-0 select-none">
       {/* Remote Control Mode banner */}
       {isRemoteControl && activeDevice && (
-        <div className="flex items-center justify-between px-4 py-1 bg-[#1DB954]/15 border-b border-[#1DB954]/30 text-xs">
+        <div className="flex items-center justify-between px-3 py-1 rounded-xl bg-[#1DB954]/15 border border-[#1DB954]/30 text-xs">
           <div className="flex items-center gap-2 text-[#1DB954] font-medium">
             <Smartphone size={13} />
             <span>Воспроизводится на {activeDevice.deviceName}</span>
           </div>
           <button
+            type="button"
             onClick={handleTransferToPc}
             className="px-2.5 py-0.5 rounded-full bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all"
           >
@@ -224,151 +254,307 @@ export default function MiniPlayer() {
         </div>
       )}
 
-      {/* Progress bar (thin, at top) */}
-      <div className="relative h-1 bg-surface-container-high group cursor-pointer">
-        <div
-          className={`h-full transition-all duration-300 ${isRemoteControl ? 'bg-[#1DB954]' : 'bg-primary'}`}
-          style={{ width: `${progress}%` }}
-        />
-        <input
-          type="range"
-          min={0}
-          max={effectiveDuration || 1}
-          step={0.5}
-          value={effectivePosition}
-          onChange={handleSeek}
-          onMouseUp={(e) => commitSeek(parseFloat((e.target as HTMLInputElement).value))}
-          onTouchEnd={(e) => commitSeek(parseFloat((e.target as HTMLInputElement).value))}
-          className="absolute inset-0 opacity-0 w-full cursor-pointer"
-        />
-      </div>
+      <SeekBar
+        key={effectiveTrack.id}
+        duration={effectiveDuration}
+        position={displayPosition}
+        onPreview={handleSeekPreview}
+        onSeek={commitSeek}
+        className={`seek-bar-compact ${isRemoteControl ? 'text-[#1DB954]' : 'text-primary'}`}
+      />
 
-      <div className="flex items-center gap-4 px-4 h-16">
-        {/* Thumbnail + info */}
-        <button
-          onClick={() => setShowNowPlaying(true)}
-          className="flex items-center gap-3 flex-1 min-w-0 hover:opacity-85 transition-opacity text-left"
-        >
-          <div className="w-10 h-10 rounded-lg bg-surface-container-high overflow-hidden shrink-0 relative">
+      <div className="flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+        {/* Track Info */}
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <motion.button
+            type="button"
+            aria-label="Открыть плеер"
+            whileHover={hover}
+            whileTap={press}
+            transition={controlTransition}
+            onClick={() => setShowNowPlaying(true)}
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl overflow-hidden bg-surface-container-high flex-shrink-0 cursor-pointer relative group shadow-sm"
+          >
             {effectiveTrack.thumbnail ? (
-              <img src={effectiveTrack.thumbnail} alt="" className="w-full h-full object-cover" />
+              <img
+                src={effectiveTrack.thumbnail}
+                alt={effectiveTrack.title}
+                className="w-full h-full object-cover"
+              />
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-primary">♪</div>
+              <div className="w-full h-full flex items-center justify-center text-primary text-xl font-bold">
+                🎵
+              </div>
             )}
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-on-surface truncate">{effectiveTrack.title}</p>
-            <p className="text-xs text-on-surface-variant truncate">{effectiveTrack.artist}</p>
-          </div>
-          <ChevronUp size={16} className="text-on-surface-variant shrink-0 ml-1 opacity-70" />
-        </button>
+            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-2xl">
+              <ChevronUp size={20} className="text-white" />
+            </div>
+          </motion.button>
 
-        {/* Compact Rust WASM Spectrum */}
-        <div className="hidden lg:flex items-center shrink-0">
-          <VisualizerCanvas variant="mini" className="w-20 h-7 opacity-85" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setShowNowPlaying(true)}
+                className="text-sm font-bold text-on-surface truncate hover:text-primary transition-colors cursor-pointer leading-snug text-left"
+              >
+                {effectiveTrack.title}
+              </button>
+              {automixing && !isRemoteControl && (
+                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center gap-1 flex-shrink-0">
+                  <Disc3 size={10} className="animate-spin playback-spinner" />
+                  MIX
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-on-surface-variant mt-0.5 min-w-0 flex-wrap">
+              <span className="truncate max-w-[140px] sm:max-w-[200px]">{effectiveTrack.artist}</span>
+              {!isRemoteControl && playbackError ? (
+                <span role="alert" className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/15 text-red-300 max-w-full">
+                  <AlertCircle size={10} className="flex-shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-[120px] sm:max-w-[180px]" title={playbackError}>
+                    {playbackError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void retryCurrentTrack()}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-500/25 hover:bg-red-500/40 text-red-100 font-bold transition flex-shrink-0"
+                    aria-label="Повторить запуск трека"
+                  >
+                    <RotateCcw size={9} aria-hidden="true" />
+                    Повторить
+                  </button>
+                  {currentTrack && (
+                    <button
+                      type="button"
+                      onClick={() => setSourceSwitcherTrack(currentTrack)}
+                      className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
+                      aria-label="Выбрать другой источник"
+                    >
+                      <ArrowLeftRight size={9} aria-hidden="true" />
+                      Источник
+                    </button>
+                  )}
+                </span>
+              ) : !isRemoteControl && loading ? (
+                <span
+                  role={loadingStage === 'slow' ? 'status' : undefined}
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    loadingStage === 'slow'
+                      ? 'bg-amber-500/20 text-amber-200'
+                      : 'bg-primary/15 text-primary'
+                  }`}
+                >
+                  <span className="w-2.5 h-2.5 rounded-full border-[1.5px] border-current border-t-transparent animate-spin playback-spinner flex-shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-[130px] sm:max-w-[200px]">{loadingLabel}</span>
+                  {loadingStage === 'slow' && currentTrack && (
+                    <button
+                      type="button"
+                      onClick={() => setSourceSwitcherTrack(currentTrack)}
+                      className="px-1.5 py-0.5 rounded-full bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 font-bold transition flex-shrink-0"
+                    >
+                      Источник
+                    </button>
+                  )}
+                </span>
+              ) : !isRemoteControl && resolvedSourceBadge && currentTrack ? (
+                <button
+                  type="button"
+                  onClick={() => setSourceSwitcherTrack(currentTrack)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition hover:brightness-110 shadow-sm max-w-[140px] sm:max-w-[220px] ${
+                    isLosslessActive
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-surface-container-highest text-primary'
+                  }`}
+                  title="Выбрать источник звука"
+                  aria-label={`Источник звука: ${resolvedSourceBadge}`}
+                >
+                  <ArrowLeftRight size={9} className="flex-shrink-0" aria-hidden="true" />
+                  <span className="truncate">{resolvedSourceBadge}</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {currentTrack && (
+          <button
+            type="button"
+            onClick={() => toggleLikeCurrent(currentTrack)}
+            className={`p-2 rounded-full transition-colors flex-shrink-0 hover:bg-surface-container-high ${
+              liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+            title={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
+            aria-label={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
+            aria-pressed={liked}
+          >
+            <Heart size={16} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
+          </button>
+          )}
         </div>
 
-        {/* Feature Badges (Sleep Timer, Speed, Normalization) */}
-        <div className="hidden md:flex items-center gap-1.5 shrink-0 text-[11px]">
-          {sleepTimer !== null && (
-            <span
-              onClick={() => setShowNowPlaying(true)}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/20 text-primary font-medium cursor-pointer"
-              title="Sleep timer active"
-            >
-              <Moon size={11} />
-              {sleepTimer === 'track' ? 'End' : `${sleepTimer}m`}
-            </span>
-          )}
+        {/* Playback Controls */}
+        <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
+          <button
+            type="button"
+            onClick={toggleShuffle}
+            className={`hidden sm:inline-flex p-2 rounded-full transition-colors hover:bg-surface-container-high ${
+              shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+            title="Перемешивание"
+            aria-label="Перемешивание"
+            aria-pressed={shuffle}
+          >
+            <Shuffle size={16} aria-hidden="true" />
+          </button>
 
+          <button
+            type="button"
+            onClick={handleSkipPrev}
+            className="p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
+            title="Предыдущий трек"
+            aria-label="Предыдущий трек"
+          >
+            <SkipBack size={19} aria-hidden="true" />
+          </button>
+
+          <motion.button
+            type="button"
+            onClick={handleTogglePlay}
+            whileHover={!isRemoteControl && loading ? undefined : hover}
+            whileTap={!isRemoteControl && loading ? undefined : press}
+            transition={controlTransition}
+            aria-disabled={!isRemoteControl && loading}
+            className={`playback-trigger w-10 h-10 rounded-2xl flex items-center justify-center shadow-md ${
+              isRemoteControl ? 'bg-[#1DB954] text-black shadow-[#1DB954]/25' : 'bg-primary text-on-primary shadow-primary/25'
+            } ${!isRemoteControl && loading ? 'opacity-85 cursor-wait' : ''}`}
+            title={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Повторить запуск' : effectiveIsPlaying ? 'Пауза' : 'Воспроизвести'}
+            aria-label={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Повторить запуск' : effectiveIsPlaying ? 'Пауза' : 'Воспроизвести'}
+            aria-busy={!isRemoteControl && loading}
+          >
+            <PlaybackPulse />
+            {!isRemoteControl && loading ? (
+              <div className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
+            ) : !isRemoteControl && playbackError ? (
+              <RotateCcw size={17} aria-hidden="true" />
+            ) : (
+              <motion.span
+                key={effectiveIsPlaying ? 'pause' : 'play'}
+                initial={reducedMotion ? false : { scale: 0.72, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={controlTransition}
+              >
+                {effectiveIsPlaying ? <Pause size={18} aria-hidden="true" /> : <Play size={18} className="translate-x-0.5" aria-hidden="true" />}
+              </motion.span>
+            )}
+          </motion.button>
+
+          <button
+            type="button"
+            onClick={handleSkipNext}
+            className="p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
+            title="Следующий трек"
+            aria-label="Следующий трек"
+          >
+            <SkipForward size={19} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={nextRepeat}
+            className={`hidden sm:inline-flex p-2 rounded-full transition-colors relative hover:bg-surface-container-high ${
+              repeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+            title={`Повтор · ${REPEAT_LABELS[repeat]}`}
+            aria-label={`Повтор: ${REPEAT_LABELS[repeat]}`}
+          >
+            <Repeat size={16} aria-hidden="true" />
+            {repeat === 'one' && (
+              <span className="absolute top-1 right-1 text-[8px] bg-primary text-on-primary rounded-full w-3 h-3 flex items-center justify-center font-bold">
+                1
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-1 justify-end min-w-0">
           {speed !== 1.0 && (
-            <span
-              onClick={() => setShowNowPlaying(true)}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/20 text-primary font-medium cursor-pointer"
-              title="Playback speed"
-            >
-              <Gauge size={11} />
+            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-bold">
+              <Gauge size={10} />
               {speed}x
             </span>
           )}
-
-          {normalization && (
-            <span
-              onClick={() => setShowNowPlaying(true)}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/20 text-primary font-medium cursor-pointer"
-              title="Normalization active"
-            >
-              <Sparkles size={11} />
-              Norm
+          {(sleepTimerRemainingSec !== null || sleepAfterTrack) && (
+            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-bold">
+              <Moon size={10} />
+              {sleepAfterTrack
+                ? 'До конца трека'
+                : `${Math.ceil((sleepTimerRemainingSec || 0) / 60)} мин`}
             </span>
           )}
 
+          {currentTrack && (
           <button
-            onClick={handleQuickDownload}
-            disabled={downloading}
-            className={`p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors ${
-              downloadDone ? 'text-[#1DB954]' : ''
+            type="button"
+            onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
+            className="hidden md:inline-flex p-2 rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition"
+            title="Спектр звука"
+            aria-label="Спектр звука"
+          >
+            <Activity size={16} aria-hidden="true" />
+          </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleQueueDrawer}
+            className={`p-2 rounded-full transition hover:bg-surface-container-high ${
+              queueDrawerOpen ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
             }`}
-            title="Download track to ~/Music"
+            title="Очередь"
+            aria-label="Очередь"
+            aria-expanded={queueDrawerOpen}
           >
-            {downloading ? (
-              <div className="w-3.5 h-3.5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-            ) : downloadDone ? (
-              <Check size={14} />
-            ) : (
-              <Download size={14} />
-            )}
-          </button>
-        </div>
-
-        {/* Controls */}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={handleSkipPrev}
-            className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
-          >
-            <SkipBack size={18} />
+            <ListMusic size={16} aria-hidden="true" />
           </button>
 
-          <button
-            onClick={handleTogglePlay}
-            className={`w-10 h-10 flex items-center justify-center rounded-full hover:opacity-90 shadow-md transition-opacity ${
-              isRemoteControl ? 'bg-[#1DB954] text-black' : 'bg-primary text-on-primary'
-            }`}
-          >
-            {effectiveIsPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
-          </button>
+          {/* Compact Rust WASM Spectrum */}
+          <div className="hidden xl:flex items-center shrink-0">
+            <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
+          </div>
 
-          <button
-            onClick={handleSkipNext}
-            className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-container-high text-on-surface-variant transition-colors"
-          >
-            <SkipForward size={18} />
-          </button>
-        </div>
+          <span className="text-xs text-on-surface-variant hidden lg:block tabular-nums font-mono">
+            {formatTime(displayPosition)} / {formatTime(effectiveDuration)}
+          </span>
 
-        {/* Time */}
-        <div className="text-xs text-on-surface-variant shrink-0 w-20 text-right tabular-nums">
-          {formatTime(effectivePosition)} / {formatTime(effectiveDuration)}
-        </div>
+          {/* Connect Device Picker */}
+          <ConnectDevicePopover placement="top" />
 
-        {/* Connect Device Picker */}
-        <ConnectDevicePopover placement="top" />
-
-        {/* Volume */}
-        <div className="flex items-center gap-2 shrink-0">
-          <Volume2 size={14} className="text-on-surface-variant" />
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={effectiveVolume}
-            onChange={handleVolume}
-            onMouseUp={(e) => commitVolume(parseFloat((e.target as HTMLInputElement).value))}
-            onTouchEnd={(e) => commitVolume(parseFloat((e.target as HTMLInputElement).value))}
-            className="w-20 accent-primary cursor-pointer"
-          />
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = effectiveVolume > 0 ? 0 : 0.85;
+                commitVolume(next);
+              }}
+              aria-label={effectiveVolume === 0 ? 'Включить звук' : 'Выключить звук'}
+              className="text-on-surface-variant hover:text-on-surface transition-colors p-1"
+            >
+              {effectiveVolume === 0 ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
+            </button>
+            <input
+              type="range"
+              aria-label="Громкость"
+              min={0}
+              max={1}
+              step={0.02}
+              value={effectiveVolume}
+              onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+              onMouseUp={(e) => commitVolume(parseFloat((e.target as HTMLInputElement).value))}
+              onTouchEnd={(e) => commitVolume(parseFloat((e.target as HTMLInputElement).value))}
+              className="hidden sm:block w-16 md:w-20 accent-primary cursor-pointer h-1.5 rounded-full"
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -1,40 +1,50 @@
 import React from 'react';
 import { Minus, Square, X } from 'lucide-react';
+import { version } from '../../../package.json';
 
 export default function TitleBar() {
+  const isMac = window.electronAPI?.platform === 'darwin';
   return (
-    <div className="titlebar-drag flex items-center h-10 px-4 bg-surface-container select-none shrink-0">
-      {/* App name */}
-      <span className="text-sm font-medium text-on-surface-variant tracking-wide">
-        🌸 ArchiveTune
-      </span>
+    <div
+      className={`flex items-center justify-between h-9 pr-4 bg-surface-container/70 backdrop-blur-xl flex-shrink-0 select-none z-50 ${isMac ? 'pl-24' : 'pl-4'}`}
+      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+    >
+      <div className="flex items-center gap-2.5">
+        <span className="text-primary font-black text-xs tracking-wider flex items-center gap-1.5">
+          <span>🌸</span>
+          <span className="bg-gradient-to-r from-primary to-rose-300 bg-clip-text text-transparent font-extrabold">ArchiveTune</span>
+        </span>
+        <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary tracking-wide">
+          v{version}
+        </span>
+      </div>
 
-      <div className="flex-1" />
-
-      {/* Window controls (no-drag zone) */}
-      <div className="titlebar-no-drag flex items-center gap-1">
+      {!isMac && <div
+        className="flex items-center gap-1"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+      >
         <button
           onClick={() => window.electronAPI?.minimize()}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-high transition-colors text-on-surface-variant"
-          aria-label="Minimize"
+          className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+          title="Свернуть"
         >
-          <Minus size={14} />
+          <Minus size={13} />
         </button>
         <button
           onClick={() => window.electronAPI?.maximize()}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-high transition-colors text-on-surface-variant"
-          aria-label="Maximize"
+          className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+          title="Развернуть"
         >
-          <Square size={12} />
+          <Square size={11} />
         </button>
         <button
           onClick={() => window.electronAPI?.close()}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-error hover:text-on-error transition-colors text-on-surface-variant"
-          aria-label="Close"
+          className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-red-500/80 text-on-surface-variant hover:text-white transition-all"
+          title="Закрыть"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

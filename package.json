@@ -1,7 +1,7 @@
 {
-  "name": "archivetune-linux",
-  "version": "1.0.0",
-  "description": "ArchiveTune for Linux — YouTube Music & Local Files Desktop Player",
+  "name": "archivetune-desktop",
+  "version": "16.2.0",
+  "description": "ArchiveTune Desktop — Dual-Deck Smart DJ Automix, Universal Lossless Matrix, Word-by-Word Lyrics & Motion Canvas",
   "private": true,
   "author": {
     "name": "hari45wavin",
@@ -12,25 +12,37 @@
   "scripts": {
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:main\"",
     "dev:renderer": "vite --port 5173",
-    "dev:main": "wait-on http://localhost:5173 && tsc -p tsconfig.main.json && electron dist/main/index.js",
+    "dev:main": "wait-on http://localhost:5173 && npm run build:audio-dsp && tsc -p tsconfig.main.json && electron dist/main/index.js",
     "build": "npm run build:wasm && npm run build:renderer && npm run build:main",
     "build:wasm": "cargo +stable build --manifest-path rust-wasm/Cargo.toml --target wasm32-unknown-unknown --release && mkdir -p src/renderer/public && cp rust-wasm/target/wasm32-unknown-unknown/release/archivetune_viz.wasm src/renderer/public/archivetune_viz.wasm",
     "test:wasm": "cargo +stable test --manifest-path rust-wasm/Cargo.toml",
     "build:renderer": "vite build",
-    "build:main": "tsc -p tsconfig.main.json",
-    "test": "npm run build:main && node --test tests/*.test.mjs",
+    "build:main": "npm run build:audio-dsp && tsc -p tsconfig.main.json",
     "dist": "npm run build && electron-builder",
     "dist:linux": "npm run build && electron-builder --linux",
     "lint": "eslint src --ext .ts,.tsx",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build:main && node --test tests/*.test.mjs",
+    "test:engine": "node scripts/test-engine.mjs",
+    "test:audio-dsp": "node --test scripts/test-audio-dsp.cjs",
+    "test:source-routing": "node scripts/test-source-routing.cjs",
+    "test:races": "node scripts/test-playback-races.cjs",
+    "build:audio-dsp": "node scripts/build-audio-dsp.cjs",
+    "build:native-spotify": "python3 scripts/build-spotify-native.py"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",
+    "@types/ws": "^8.18.2",
     "framer-motion": "^11.12.0",
     "lucide-react": "^0.468.0",
+    "mpris-service": "^2.1.2",
+    "music-metadata": "^12.4.0",
+    "node-shazam": "^1.2.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
+    "ws": "^8.22.2",
+    "youtubei.js": "^18.3.0",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
@@ -52,15 +64,37 @@
     "appId": "com.rukamori.archivetune.linux",
     "productName": "ArchiveTune",
     "linux": {
-      "target": ["AppImage", "dir"],
+      "target": [
+        "AppImage",
+        "dir"
+      ],
       "category": "Audio",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
       "icon": "assets/icon.png",
       "synopsis": "YouTube Music & Local Files Player",
       "description": "ArchiveTune for Linux — the cutest music player with YouTube Music streaming, local library, synced lyrics, crossfade, and Last.fm scrobbling."
     },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.music",
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "icon": "assets/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false
+    },
     "win": {
-      "target": ["nsis", "portable"],
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-windows-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-windows-${arch}-portable.${ext}"
     },
     "directories": {
       "output": "release",
@@ -68,7 +102,18 @@
     },
     "files": [
       "dist/**",
-      "assets/**"
+      "assets/**",
+      "!assets/spotify-native/**"
+    ],
+    "extraFiles": ["LICENSE"],
+    "extraResources": [
+      {
+        "from": "assets/spotify-native",
+        "to": "spotify-native",
+        "filter": [
+          "**/*"
+        ]
+      }
     ]
   }
 }

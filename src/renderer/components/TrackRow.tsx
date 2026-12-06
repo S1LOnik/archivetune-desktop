@@ -1,112 +1,199 @@
 import React from 'react';
-import { Play, Plus, Heart, ListStart } from 'lucide-react';
-import { Track, useLibraryStore, usePlayerStore } from '../store';
+import { Play, Pause, Loader2, Plus, Heart, MoreVertical } from 'lucide-react';
+import { usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import type { Track } from '../types/electron';
 
-interface TrackRowProps {
+function formatDuration(s: number): string {
+  if (!s || isNaN(s)) return '--:--';
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${sec.toString().padStart(2, '0')}`;
+}
+
+interface Props {
   track: Track;
   index?: number;
   showIndex?: boolean;
   queue?: Track[];
 }
 
-function formatDuration(seconds: number): string {
-  if (!seconds) return '';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
+export default React.memo(function TrackRow({ track, index = 0, showIndex = false, queue }: Props) {
+  const isActive = usePlayerStore((state) => state.currentTrack?.id === track.id);
+  const isPlaying = usePlayerStore((state) => state.currentTrack?.id === track.id && state.isPlaying);
+  const isLoading = usePlayerStore((state) => state.loading && state.currentTrack?.id === track.id);
+  const hasError = usePlayerStore((state) => Boolean(state.playbackError) && state.currentTrack?.id === track.id && !state.loading);
+  const liked = usePlayerStore((state) => state.isTrackLiked(track));
+  const { addToQueue } = usePlayerStore.getState();
+  const { setContextMenu, pushToast } = useUIStore.getState();
+  const { playTrack, retryCurrentTrack, playFromQueue, pause, resume, toggleLikeCurrent } = usePlayer();
 
-export default function TrackRow({ track, index, showIndex = false, queue }: TrackRowProps) {
-  const { playTrack } = usePlayer();
-  const { currentTrack, addToQueue, playNextInQueue, setQueue } = usePlayerStore();
-  const isSaved = useLibraryStore((s) => s.savedTracks.some((t) => t.id === track.id));
-  const toggleSaveTrack = useLibraryStore((s) => s.toggleSaveTrack);
-  const isCurrentTrack = currentTrack?.id === track.id;
-
-  const handlePlay = () => {
-    if (queue) {
-      const startIdx = queue.findIndex((t) => t.id === track.id);
-      setQueue(queue, startIdx >= 0 ? startIdx : 0);
+  const handleClick = async () => {
+    if (isLoading) return;
+    if (isActive && hasError) {
+      await retryCurrentTrack();
+    } else if (isActive) {
+      if (isPlaying) await pause();
+      else await resume();
+    } else if (queue) {
+      await playFromQueue(queue, index);
+    } else {
+      await playTrack(track);
     }
-    playTrack(track);
   };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void handleClick();
+    } else if (e.key === ' ') {
+      e.preventDefault();
+    }
+  };
+
+  const handleKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === ' ') {
+      e.preventDefault();
+      void handleClick();
+    }
+  };
+
+  const openMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({ x: e.clientX, y: e.clientY, track });
+  };
+
+  const badgeText =
+    track.qualityBadge ||
+    track.qualityLabel ||
+    (track.lossless ? `${track.codec || 'FLAC'} ${track.bitDepth || 16}bit` : track.source);
 
   return (
     <div
-      className={`group flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-surface-container-high transition-colors cursor-pointer ${
-        isCurrentTrack ? 'bg-primary-container/40' : ''
+      role="button"
+      tabIndex={0}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      onKeyUp={handleKeyUp}
+      onContextMenu={openMenu}
+      aria-busy={isLoading || undefined}
+      aria-label={`${track.title} — ${track.artist}`}
+      className={`track-row group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
+        isActive
+          ? 'bg-primary/15 text-primary'
+          : 'hover:bg-surface-container-high text-on-surface'
       }`}
-      onDoubleClick={handlePlay}
     >
-      {/* Index or thumbnail */}
-      <div className="w-8 h-8 shrink-0 flex items-center justify-center">
-        <span className={`text-sm tabular-nums group-hover:hidden ${isCurrentTrack ? 'text-primary' : 'text-on-surface-variant'}`}>
-          {showIndex && index !== undefined ? index + 1 : null}
-        </span>
-        <button
-          onClick={handlePlay}
-          className="hidden group-hover:flex w-8 h-8 items-center justify-center rounded-full hover:bg-primary hover:text-on-primary text-on-surface transition-colors"
-        >
-          <Play size={14} fill="currentColor" />
-        </button>
+      <div className="w-6 text-center flex-shrink-0">
+        {isLoading ? (
+          <Loader2 size={14} className="mx-auto text-primary animate-spin playback-spinner" aria-label="Запускаем трек" />
+        ) : isActive ? (
+          isPlaying ? (
+            <Pause size={14} className="mx-auto text-primary" />
+          ) : (
+            <Play size={14} className="mx-auto text-primary" />
+          )
+        ) : (
+          <>
+            {showIndex && (
+              <span className="text-xs text-on-surface-variant group-hover:hidden">
+                {index + 1}
+              </span>
+            )}
+            <Play
+              size={14}
+              className={`mx-auto text-on-surface-variant ${
+                showIndex ? 'hidden group-hover:block' : ''
+              }`}
+            />
+          </>
+        )}
       </div>
 
-      {/* Thumbnail (if not showing index) */}
-      {!showIndex && (
-        <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-surface-container-high">
-          {track.thumbnail ? (
-            <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-primary text-lg">♪</div>
-          )}
-        </div>
-      )}
+      <div className="w-10 h-10 rounded-lg overflow-hidden bg-surface-container-high flex-shrink-0">
+        {track.thumbnail ? (
+          <img loading="lazy" decoding="async" src={track.thumbnail} alt={track.title} className="w-full h-full object-cover" />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-lg">🎵</div>
+        )}
+      </div>
 
-      {/* Info */}
       <div className="flex-1 min-w-0">
-        <p className={`text-sm font-medium truncate ${isCurrentTrack ? 'text-primary' : 'text-on-surface'}`}>
-          {track.title}
-        </p>
+        <div className="flex items-center gap-2">
+          <p className={`text-sm font-semibold truncate ${isActive ? 'text-primary' : 'text-on-surface'}`}>
+            {track.title}
+          </p>
+          {isLoading ? (
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-primary/20 text-primary">
+              Запуск…
+            </span>
+          ) : hasError ? (
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-red-500/20 text-red-300">
+              Ошибка · повторить
+            </span>
+          ) : badgeText ? (
+            <span
+              className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 uppercase ${
+                track.lossless
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-surface-container-highest text-primary'
+              }`}
+            >
+              {badgeText}
+            </span>
+          ) : null}
+        </div>
         <p className="text-xs text-on-surface-variant truncate">{track.artist}</p>
       </div>
 
-      {/* Album */}
       {track.album && (
-        <span className="text-xs text-on-surface-variant hidden md:block truncate max-w-[120px]">{track.album}</span>
+        <p className="text-xs text-on-surface-variant truncate hidden md:block w-36">
+          {track.album}
+        </p>
       )}
 
-      {/* Duration */}
-      <span className="text-xs text-on-surface-variant tabular-nums w-10 text-right">{formatDuration(track.duration)}</span>
+      <span className="text-xs text-on-surface-variant w-10 text-right flex-shrink-0 tabular-nums">
+        {formatDuration(track.duration)}
+      </span>
 
-      {/* Save / Like to Unified Library */}
+
       <button
-        onClick={(e) => { e.stopPropagation(); toggleSaveTrack(track); }}
-        className={`w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-highest transition-all ${
-          isSaved ? 'opacity-100 text-primary' : 'opacity-0 group-hover:opacity-100 text-on-surface-variant'
+        onClick={(e) => {
+          e.stopPropagation();
+          void toggleLikeCurrent(track);
+        }}
+        className={`p-1.5 rounded-full transition-all ${
+          liked
+            ? 'text-pink-400 opacity-100'
+            : 'text-on-surface-variant opacity-0 group-hover:opacity-100 hover:text-on-surface'
         }`}
-        title={isSaved ? 'Remove from Library' : 'Save to Library'}
+        title={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
       >
-        <Heart size={15} fill={isSaved ? 'currentColor' : 'none'} />
+        <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
       </button>
 
-      {/* Play Next button */}
       <button
-        onClick={(e) => { e.stopPropagation(); playNextInQueue(track); }}
-        className="opacity-0 group-hover:opacity-100 w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-highest text-on-surface-variant transition-all"
-        title="Play next"
+        onClick={(e) => {
+          e.stopPropagation();
+          addToQueue(track);
+          pushToast(`"${track.title}" добавлен в очередь`, 'info');
+        }}
+        className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        title="В очередь"
       >
-        <ListStart size={15} />
+        <Plus size={14} />
       </button>
 
-      {/* Add to queue button */}
       <button
-        onClick={(e) => { e.stopPropagation(); addToQueue(track); }}
-        className="opacity-0 group-hover:opacity-100 w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-container-highest text-on-surface-variant transition-all"
-        title="Add to queue"
+        onClick={openMenu}
+        className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        title="Действия (ПКМ)"
       >
-        <Plus size={16} />
+        <MoreVertical size={14} />
       </button>
     </div>
   );
-}
+});

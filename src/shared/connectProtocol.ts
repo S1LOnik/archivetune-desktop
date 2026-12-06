@@ -5,7 +5,16 @@
  * All timestamps, positions, and durations on the wire are strictly in milliseconds.
  */
 
-export type TrackSource = 'youtube' | 'spotify' | 'local';
+export type TrackSource =
+  | 'youtube'
+  | 'spotify'
+  | 'local'
+  | 'soundcloud'
+  | 'tidal'
+  | 'qobuz'
+  | 'deezer'
+  | 'jiosaavn'
+  | 'apple';
 export type RepeatMode = 'off' | 'one' | 'all';
 export type DevicePlatform = 'desktop' | 'android';
 
