@@ -1232,6 +1232,15 @@ export function setupYTMusicIPC(): void {
     }
     return tracks;
   });
+  ipcMain.handle('ytmusic:preResolve', async (_e, videoId: string) => {
+    if (!videoId) return { ok: false };
+    try {
+      await ytmusicGetStreamUrl(videoId);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
   ipcMain.handle('ytmusic:getHome', async (_e, chipParams?: string, forceRefresh = false) =>
     ytmusicGetPersonalizedHome(chipParams, forceRefresh)
   );

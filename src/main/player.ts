@@ -11,6 +11,7 @@ import fs from 'fs';
 import os from 'os';
 import https from 'https';
 import { promisify } from 'util';
+import { shouldEmitPlayerEnded } from '../shared/playerHelpers';
 import {
   AutoMixAnalysis,
   AutoMixPlan,
@@ -25,6 +26,15 @@ import { setupOfflineIPC } from './offline';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
 import { setupNativeSpotifyIPC } from './spotifyNative';
 import { getSpotifyAudioCredentials } from './spotify';
+
+export { shouldEmitPlayerEnded };
+
+export interface PlayerHooks {
+  onTrackStart?: (meta: TrackPlayMeta) => void;
+  onProgressUpdate?: (info: { position: number; duration: number; isPlaying: boolean }) => void;
+  onSeek?: (seconds: number) => void;
+  onVolumeChange?: (volume: number) => void;
+}
 
 export interface PlayerStatus {
   isPlaying: boolean;
@@ -58,6 +68,8 @@ interface TrackPlayMeta {
   thumbnail?: string;
   headers?: Record<string, string>;
   strictSource?: boolean;
+  startSec?: number;
+  autoPlay?: boolean;
 }
 
 interface NextQueueTrackData {
@@ -591,10 +603,12 @@ class DualDeckMpvPlayer {
       if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
       active.currentUrl = url;
       active.currentTrackId = meta.id;
-      active.position = 0;
-      active.pendingSeekPosition = null;
+      const startSec = typeof meta.startSec === 'number' && meta.startSec > 0 ? meta.startSec : 0;
+      const autoPlay = meta.autoPlay !== false;
+      active.position = startSec;
+      active.pendingSeekPosition = startSec > 0 ? startSec : null;
       active.duration = meta.duration || 0;
-      active.paused = false;
+      active.paused = !autoPlay;
       active.bassCut = false;
       active.lowpassHz = undefined;
       this.activeMeta = meta;
@@ -610,8 +624,8 @@ class DualDeckMpvPlayer {
         active.position = active.pendingSeekPosition;
         active.pendingSeekPosition = null;
       }
-      // Explicitly unpause immediately after loadfile so network streams start playing without hanging
-      await this.sendDeckCommand(active, ['set_property', 'pause', false]);
+      // Explicitly set pause state immediately after loadfile so network streams start/pause cleanly
+      await this.sendDeckCommand(active, ['set_property', 'pause', !autoPlay]);
       if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
 
       // Emit an immediate initial progress snapshot instead of waiting 250ms for the first poll tick
@@ -817,6 +831,11 @@ class DualDeckMpvPlayer {
             automixing: this.isAutomixing,
           });
         }
+        playerHooks.onProgressUpdate?.({
+          position: deck.position,
+          duration: deck.duration,
+          isPlaying: !deck.paused,
+        });
 
         // Check Automix / Crossfade trigger
         const effectiveFadeSec = this.currentPlan ? this.currentPlan.fadeMs / 1000 : this.crossfadeDurationSec;
@@ -1186,19 +1205,34 @@ class DualDeckMpvPlayer {
 
 export const playerInstance = new DualDeckMpvPlayer();
 
-export function setupPlayerIPC(win?: BrowserWindow): void {
+let playerHooks: PlayerHooks = {};
+
+export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): void {
+  playerHooks = hooks;
   setupOfflineIPC(track => resolveUniversalStream(track));
   setupPlaybackCacheIPC();
   setupNativeSpotifyIPC(getSpotifyAudioCredentials);
   if (win) playerInstance.setWindow(win);
   playerInstance.prewarm();
-  ipcMain.handle('player:play', (_e, url: string, meta: TrackPlayMeta) => playerInstance.play(url, meta));
+  ipcMain.handle('player:play', async (_e, url: string, meta: TrackPlayMeta) => {
+    const res = await playerInstance.play(url, meta);
+    playerHooks.onTrackStart?.(meta || { id: 'unknown' });
+    return res;
+  });
   ipcMain.handle('player:prebufferNext', (_e, nextData: NextQueueTrackData | null) => playerInstance.prebufferNext(nextData));
   ipcMain.handle('player:pause', () => playerInstance.pause());
   ipcMain.handle('player:resume', () => playerInstance.resume());
   ipcMain.handle('player:stop', () => playerInstance.stop());
-  ipcMain.handle('player:seek', (_e, sec: number) => playerInstance.seek(sec));
-  ipcMain.handle('player:setVolume', (_e, vol: number) => playerInstance.setVolume(vol));
+  ipcMain.handle('player:seek', async (_e, sec: number) => {
+    const res = await playerInstance.seek(sec);
+    playerHooks.onSeek?.(sec);
+    return res;
+  });
+  ipcMain.handle('player:setVolume', async (_e, vol: number) => {
+    const res = await playerInstance.setVolume(vol);
+    playerHooks.onVolumeChange?.(vol);
+    return res;
+  });
   ipcMain.handle('player:setSpeed', (_e, speed: number) => playerInstance.setSpeed(speed));
   ipcMain.handle('player:setNormalization', (_e, enabled: boolean) => playerInstance.setDspOptions({ normalization: enabled }));
   ipcMain.handle('player:setDsp', (_e, opts: any) => playerInstance.setDspOptions(opts));

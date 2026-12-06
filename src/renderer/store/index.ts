@@ -120,6 +120,7 @@ interface PlayerState {
   setQueue: (tracks: Track[], startIndex?: number) => void;
   addToQueue: (track: Track) => void;
   insertNextInQueue: (track: Track) => void;
+  playNextInQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
@@ -257,7 +258,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     window.electronAPI?.player?.setAbLoop?.(null, null);
     persistQueueState(get());
   },
-
   setQueue: (tracks, startIndex = 0) => {
     const blocked = new Set(get().blockedArtists.map((a) => a.toLowerCase()));
     const filtered = tracks.filter(
@@ -304,6 +304,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }));
     persistQueueState(get());
   },
+
+  playNextInQueue: (track) => get().insertNextInQueue(track),
 
   insertNextInQueue: (track) => {
     set((s) => {
@@ -550,7 +552,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   addToHistory: (track) => {
-    const next = [track, ...get().history.filter((t) => t.id !== track.id)].slice(0, 150);
+    const stamped: Track = { ...track, lastPlayed: Date.now() };
+    const next = [stamped, ...get().history.filter((t) => t.id !== track.id)].slice(0, 150);
     set({ history: next });
     window.electronAPI?.db?.saveHistory(next);
   },
@@ -688,20 +691,38 @@ export const useSearchStore = create<SearchState>((set) => ({
 }));
 
 // ===== Local Library Store =====
+function loadSavedTracks(): Track[] {
+  try {
+    const raw = localStorage.getItem('archivetune_saved_tracks');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 interface LibraryState {
   directories: string[];
   tracks: Track[];
+  savedTracks: Track[];
   scanning: boolean;
+  isScanning: boolean;
   addDirectory: (dir: string) => void;
   setTracks: (tracks: Track[]) => void;
   setScanning: (scanning: boolean) => void;
+  setIsScanning: (scanning: boolean) => void;
+  toggleSaveTrack: (track: Track) => boolean;
+  isTrackSaved: (trackId: string) => boolean;
   updateTrackLocalMeta: (filePath: string, patch: Partial<Track>) => void;
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   directories: [],
   tracks: [],
+  savedTracks: loadSavedTracks(),
   scanning: false,
+  isScanning: false,
   addDirectory: (dir) => {
     const dirs = get().directories;
     if (!dirs.includes(dir)) {
@@ -714,7 +735,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ tracks });
     window.electronAPI?.db?.saveLocalLibrary(get().directories, tracks);
   },
-  setScanning: (scanning) => set({ scanning }),
+  setScanning: (scanning) => set({ scanning, isScanning: scanning }),
+  setIsScanning: (scanning) => set({ scanning, isScanning: scanning }),
+  toggleSaveTrack: (track) => {
+    const existing = get().savedTracks;
+    const exists = existing.some((t) => t.id === track.id);
+    const now = Date.now();
+    const next = exists
+      ? existing.filter((t) => t.id !== track.id)
+      : [{ ...track, likedAt: track.likedAt ?? now, addedAt: track.addedAt ?? now }, ...existing];
+    try { localStorage.setItem('archivetune_saved_tracks', JSON.stringify(next)); } catch { /* ignore */ }
+    set({ savedTracks: next });
+    return !exists;
+  },
+  isTrackSaved: (trackId) => get().savedTracks.some((t) => t.id === trackId),
   updateTrackLocalMeta: (filePath, patch) => {
     const next = get().tracks.map((t) => (t.path === filePath ? { ...t, ...patch } : t));
     set({ tracks: next });
@@ -906,6 +940,38 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 }));
 
 // ===== UI & Modals Store =====
+export type RecommendationMode = 'smart' | 'fresh30' | 'deep60';
+
+function readStoredNumber(key: string, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredString<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key) as T | null;
+    return raw && allowed.includes(raw) ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredBoolean(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
 interface UIState {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
@@ -921,9 +987,16 @@ interface UIState {
   glassEffect: AppSettings['glassEffect'];
   visualizerEnabled: boolean;
   visualizerStyle: 'bars' | 'wave' | 'circular';
+  visualizerMode: 'bars' | 'wave' | 'orb' | 'off';
   showNowPlaying: boolean;
+  showQuickSearch: boolean;
   queueDrawerOpen: boolean;
   sidebarCollapsed: boolean;
+  waybarExport: boolean;
+  spotifyRatio: number;
+  recommendationMode: RecommendationMode;
+  showMixesForYou: boolean;
+  showSpeedDial: boolean;
   toasts: SmartToast[];
   contextMenu: ContextMenuState | null;
   sourceSwitcherTrack: Track | null;
@@ -953,6 +1026,14 @@ interface UIState {
   setAppearance: (settings: Partial<Pick<AppSettings, 'ambientBackgroundBlur' | 'compactTrackRows' | 'glassEffect' | 'reduceInterfaceMotion' | 'interfaceMotionPreset'>>, persist?: boolean) => void;
   setVisualizer: (enabled: boolean, style?: 'bars' | 'wave' | 'circular') => void;
   setShowNowPlaying: (v: boolean) => void;
+  setShowQuickSearch: (v: boolean) => void;
+  setVisualizerMode: (mode: 'bars' | 'wave' | 'orb' | 'off') => void;
+  setCloseToTray: (enabled: boolean) => void;
+  setWaybarExport: (enabled: boolean) => void;
+  setSpotifyRatio: (ratio: number) => void;
+  setRecommendationMode: (mode: RecommendationMode) => void;
+  setShowMixesForYou: (show: boolean) => void;
+  setShowSpeedDial: (show: boolean) => void;
   toggleQueueDrawer: () => void;
   setQueueDrawerOpen: (v: boolean) => void;
   toggleSidebar: () => void;
@@ -1039,9 +1120,16 @@ export const useUIStore = create<UIState>((set, get) => ({
   glassEffect: 'soft',
   visualizerEnabled: true,
   visualizerStyle: 'bars',
+  visualizerMode: 'bars',
   showNowPlaying: false,
+  showQuickSearch: false,
   queueDrawerOpen: false,
   sidebarCollapsed: false,
+  waybarExport: true,
+  spotifyRatio: Math.max(0, Math.min(100, readStoredNumber('archivetune_spotify_ratio', 50))),
+  recommendationMode: readStoredString('archivetune_rec_mode', ['smart', 'fresh30', 'deep60'] as const, 'smart'),
+  showMixesForYou: readStoredBoolean('archivetune_show_mixes_for_you', true),
+  showSpeedDial: readStoredBoolean('archivetune_show_speed_dial', true),
   toasts: [],
   contextMenu: null,
   sourceSwitcherTrack: null,
@@ -1118,6 +1206,30 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   setShowNowPlaying: (showNowPlaying) => set({ showNowPlaying }),
+  setShowQuickSearch: (showQuickSearch) => set({ showQuickSearch }),
+  setVisualizerMode: (visualizerMode) => set({ visualizerMode }),
+  setCloseToTray: (closeToTray) => {
+    set({ closeToTray });
+    window.electronAPI?.db?.updateSettings({ closeToTray });
+  },
+  setWaybarExport: (waybarExport) => set({ waybarExport }),
+  setSpotifyRatio: (ratio) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(ratio)));
+    try { localStorage.setItem('archivetune_spotify_ratio', String(clamped)); } catch { /* ignore */ }
+    set({ spotifyRatio: clamped });
+  },
+  setRecommendationMode: (recommendationMode) => {
+    try { localStorage.setItem('archivetune_rec_mode', recommendationMode); } catch { /* ignore */ }
+    set({ recommendationMode });
+  },
+  setShowMixesForYou: (showMixesForYou) => {
+    try { localStorage.setItem('archivetune_show_mixes_for_you', String(showMixesForYou)); } catch { /* ignore */ }
+    set({ showMixesForYou });
+  },
+  setShowSpeedDial: (showSpeedDial) => {
+    try { localStorage.setItem('archivetune_show_speed_dial', String(showSpeedDial)); } catch { /* ignore */ }
+    set({ showSpeedDial });
+  },
   toggleQueueDrawer: () => set((s) => ({ queueDrawerOpen: !s.queueDrawerOpen })),
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),

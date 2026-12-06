@@ -40,6 +40,7 @@ import { usePlayerStore, useUIStore, PlayerStyleId, generateMaterialYouScheme, h
 import { usePlayer } from '../lib/usePlayer';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
 import AudioVisualizer from './AudioVisualizer';
+import ConnectDevicePopover from './ConnectDevicePopover';
 
 interface LyricWord {
   text: string;
@@ -1421,6 +1422,8 @@ export default function NowPlayingOverlay() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            <ConnectDevicePopover placement="bottom" />
+
             <button
               onClick={() => setShowDspModal((v) => !v)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${

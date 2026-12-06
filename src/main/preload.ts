@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('desktop:listenBrainzScrobble', trackInfo),
     toggleLocalApi: (enabled: boolean) => ipcRenderer.invoke('desktop:toggleLocalApi', enabled),
     readArtworkThumbnail: (imageUrl: string) => ipcRenderer.invoke('desktop:readArtworkThumbnail', imageUrl),
+    setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('desktop:setCloseToTray', enabled),
+    setWaybarExport: (enabled: boolean) => ipcRenderer.invoke('desktop:setWaybarExport', enabled),
+    setActiveLyric: (line: string) => ipcRenderer.send('desktop:setActiveLyric', line),
+    getWaybarPath: () => ipcRenderer.invoke('desktop:getWaybarPath'),
   },
 
   // Persistent Database, Stats & Settings
@@ -99,6 +103,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onProgress: (cb: (info: any) => void) => subscribe('player:progress', cb),
     onEnded: (cb: (info?: { trackId?: string | null; revision?: number }) => void) =>
       subscribe<{ trackId?: string | null; revision?: number } | undefined>('player:ended', cb),
+    onError: (cb: (err: { reason?: string; fileError?: string }) => void) =>
+      subscribe('player:error', cb),
+    onRemoteCommand: (cb: (cmd: { type: string; value?: unknown }) => void) =>
+      subscribe('player:remoteCommand', cb),
     onAutomixTransition: (cb: (info: { fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number }) => void) =>
       subscribe<{ fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number }>('player:automixTransition', cb),
     onAutomixPlan: (cb: (plan: any) => void) => subscribe('player:automixPlan', cb),
@@ -113,7 +121,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     search: (query: string) => ipcRenderer.invoke('ytmusic:search', query),
     searchAll: (query: string) => ipcRenderer.invoke('ytmusic:searchAll', query),
     getSuggestions: (query: string) => ipcRenderer.invoke('ytmusic:getSuggestions', query),
-    getStreamUrl: (videoId: string) => ipcRenderer.invoke('ytmusic:getStreamUrl', videoId),
+    getStreamUrl: (videoId: string, forceRefresh = false) =>
+      ipcRenderer.invoke('ytmusic:getStreamUrl', videoId, forceRefresh),
+    preResolve: (videoId: string) => ipcRenderer.invoke('ytmusic:preResolve', videoId),
     getHome: (chipParams?: string, forceRefresh?: boolean) =>
       ipcRenderer.invoke('ytmusic:getHome', chipParams, forceRefresh),
     getExplore: () => ipcRenderer.invoke('ytmusic:getExplore'),
@@ -201,6 +211,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       artist: string;
       album?: string;
       duration?: number;
+      forceRefresh?: boolean;
     }) => ipcRenderer.invoke('spotify:resolveTrack', track),
     getPersonalizedHome: (forceRefresh?: boolean) =>
       ipcRenderer.invoke('spotify:getPersonalizedHome', forceRefresh),
@@ -273,5 +284,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
     scrobble: (track: object) => ipcRenderer.invoke('scrobble:scrobble', track),
   },
 
+  // ArchiveTune Connect
+  connect: {
+    getStatus: () => ipcRenderer.invoke('connect:getStatus'),
+    updateSettings: (patch: object) => ipcRenderer.invoke('connect:updateSettings', patch),
+    regeneratePin: () => ipcRenderer.invoke('connect:regeneratePin'),
+    unpairDevice: (deviceId: string) => ipcRenderer.invoke('connect:unpairDevice', deviceId),
+    updateLocalState: (state: object) => ipcRenderer.send('connect:updateLocalState', state),
+    sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
+      ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),
+    transferPlayback: (targetDeviceId: string, playImmediately = true) =>
+      ipcRenderer.invoke('connect:transferPlayback', targetDeviceId, playImmediately),
+    syncStatsHint: () => ipcRenderer.invoke('connect:syncStatsHint'),
+    onStatusChanged: (cb: (status: object) => void) => subscribe('connect:statusChanged', cb),
+    onStatsUpdated: (cb: () => void) => subscribe('connect:statsUpdated', cb),
+  },
+
+  // Unified Listening Stats
+  stats: {
+    recordEvent: (event: object) => ipcRenderer.invoke('stats:recordEvent', event),
+    getSummary: () => ipcRenderer.invoke('stats:getSummary'),
+  },
+
+  // Shell
   openExternal: (url: string) => ipcRenderer.send('shell:openExternal', url),
 });

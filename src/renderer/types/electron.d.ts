@@ -1,3 +1,12 @@
+import type {
+  ConnectServerStatus,
+  ConnectStatsSongMeta,
+  ConnectTrack,
+  PlaybackState,
+  RemoteAction,
+  StatsSummary,
+} from '../../shared/connectProtocol';
+
 export type PlayerStyleId =
   | 'flamingo'
   | 'v8_immersive'
@@ -34,6 +43,8 @@ export interface Track {
   spotifyUri?: string;
   isrc?: string;
   likedAt?: number;
+  addedAt?: number;
+  lastPlayed?: number;
   codec?: string;
   bitrate?: number;
   sampleRate?: number;
@@ -245,6 +256,10 @@ declare global {
         listenBrainzScrobble: (trackInfo: object) => Promise<{ ok: boolean }>;
         toggleLocalApi: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
         readArtworkThumbnail: (imageUrl: string) => Promise<string | null>;
+        setCloseToTray: (enabled: boolean) => Promise<{ ok: boolean }>;
+        setWaybarExport: (enabled: boolean) => Promise<{ ok: boolean }>;
+        setActiveLyric: (line: string) => void;
+        getWaybarPath: () => Promise<string>;
       };
       db: {
         getInitialState: () => Promise<any>;
@@ -303,12 +318,15 @@ declare global {
         onAutomixPlan: (cb: (plan: AutoMixPlan | null) => void) => () => void;
         onSmartToast: (cb: (toast: { message: string; kind: string; timestamp: number }) => void) => () => void;
         onSleepTimerUpdate: (cb: (info: { remainingSec: number; afterTrack: boolean }) => void) => () => void;
+        onError: (cb: (err: { reason?: string; fileError?: string }) => void) => () => void;
+        onRemoteCommand: (cb: (cmd: { type: string; value?: unknown }) => void) => () => void;
       };
       ytmusic: {
         search: (query: string) => Promise<Track[]>;
         searchAll: (query: string) => Promise<{ songs: Track[]; albums: any[]; artists: any[]; playlists: any[] }>;
         getSuggestions: (query: string) => Promise<string[]>;
         getStreamUrl: (videoId: string) => Promise<string | null>;
+        preResolve: (videoId: string) => Promise<{ ok: boolean }>;
         getHome: (chipParams?: string, forceRefresh?: boolean) => Promise<any>;
         getExplore: () => Promise<{ charts: Track[]; moods: Array<{ title: string; query: string }>; newReleases: any[] }>;
         getCategory: (category: string, forceRefresh?: boolean) => Promise<Track[]>;
@@ -417,6 +435,43 @@ declare global {
         configure: (apiKey: string, apiSecret: string, sessionKey: string) => Promise<{ ok: boolean }>;
         updateNowPlaying: (track: object) => Promise<{ ok: boolean }>;
         scrobble: (track: object) => Promise<{ ok: boolean }>;
+      };
+      connect: {
+        getStatus: () => Promise<ConnectServerStatus | null>;
+        updateSettings: (patch: {
+          enabled?: boolean;
+          deviceName?: string;
+          port?: number;
+          autoTrustLocalNetwork?: boolean;
+        }) => Promise<ConnectServerStatus>;
+        regeneratePin: () => Promise<string | null>;
+        unpairDevice: (deviceId: string) => Promise<{ ok: boolean }>;
+        updateLocalState: (
+          state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>
+        ) => void;
+        sendCommand: (
+          targetDeviceId: string,
+          action: RemoteAction,
+          value?: unknown,
+          track?: ConnectTrack | null
+        ) => Promise<{ ok: boolean; error?: string }>;
+        transferPlayback: (
+          targetDeviceId: string,
+          playImmediately?: boolean
+        ) => Promise<{ ok: boolean; error?: string }>;
+        syncStatsHint: () => Promise<{ ok: boolean }>;
+        onStatusChanged: (cb: (status: ConnectServerStatus) => void) => () => void;
+        onStatsUpdated: (cb: () => void) => () => void;
+      };
+      stats: {
+        recordEvent: (event: {
+          eventUuid: string;
+          songId: string;
+          timestampMs: number;
+          playTimeMs: number;
+          songMeta: ConnectStatsSongMeta;
+        }) => Promise<{ accepted: boolean; updated: boolean }>;
+        getSummary: () => Promise<StatsSummary | null>;
       };
     };
   }

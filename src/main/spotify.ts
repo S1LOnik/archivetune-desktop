@@ -1010,16 +1010,21 @@ export function setupSpotifyIPC(): void {
         const data = await spotifyApi(`/me/tracks?limit=${Math.min(limit, 50)}&offset=${offset}`);
         const tracks: PersistedTrack[] = (data.items || [])
           .filter((item: any) => item?.track?.id)
-          .map((item: any) => ({
-            id: `spotify:${item.track.id}`,
-            title: item.track.name,
-            artist: item.track.artists.map((a: any) => a.name).join(', '),
-            album: item.track.album?.name,
-            duration: Math.round((item.track.duration_ms || 0) / 1000),
-            thumbnail: item.track.album?.images?.[0]?.url,
-            source: 'spotify' as const,
-            spotifyUri: item.track.uri,
-          }));
+          .map((item: any) => {
+            const addedAt = item.added_at ? Date.parse(item.added_at) : undefined;
+            return {
+              id: `spotify:${item.track.id}`,
+              title: item.track.name,
+              artist: item.track.artists.map((a: any) => a.name).join(', '),
+              album: item.track.album?.name,
+              duration: Math.round((item.track.duration_ms || 0) / 1000),
+              thumbnail: item.track.album?.images?.[0]?.url,
+              source: 'spotify' as const,
+              spotifyUri: item.track.uri,
+              addedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+              likedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+            };
+          });
         if (tracks.length > 0) upsertLikedSongsBatch(tracks, false);
         return tracks;
       } catch (err) {

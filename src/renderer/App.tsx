@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Sidebar from './components/Sidebar';
 import TitleBar from './components/TitleBar';
 import MiniPlayer from './components/MiniPlayer';
+import QuickSearchModal from './components/QuickSearchModal';
 import QueueDrawer from './components/QueueDrawer';
 import TrackContextMenu from './components/TrackContextMenu';
 import SourceSwitcherModal from './components/SourceSwitcherModal';
@@ -32,6 +33,7 @@ import {
   hydrateStoresFromDatabase,
   extractArtworkColors,
 } from './store';
+import { useConnectStore } from './store/connectStore';
 import { usePlayerEvents } from './lib/usePlayer';
 
 const queryClient = new QueryClient({
@@ -54,8 +56,26 @@ function AppContent() {
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [location.pathname]);
   usePlayerEvents();
   const showNowPlaying = useUIStore((s) => s.showNowPlaying);
+  const setShowQuickSearch = useUIStore((s) => s.setShowQuickSearch);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const connectStatus = useConnectStore((s) => s.status);
+  const remoteActiveTrack =
+    connectStatus?.activeDeviceId &&
+    connectStatus.activeDeviceId !== connectStatus.deviceId &&
+    connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
+  const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
   const spotifyLyricsId = useSpotifyLyricsId(currentTrack);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickSearch(!useUIStore.getState().showQuickSearch);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setShowQuickSearch]);
 
   useEffect(() => {
     void hydrateStoresFromDatabase();
@@ -137,7 +157,7 @@ function AppContent() {
       </div>
 
       {/* Playback bar */}
-      {currentTrack && <MiniPlayer />}
+      {showMiniPlayer && <MiniPlayer />}
 
       {/* Full Now Playing Overlay */}
       <Suspense fallback={null}>
@@ -146,7 +166,8 @@ function AppContent() {
         </AnimatePresence>
       </Suspense>
 
-      {/* Global Context Menu, Modals & Smart Switch Toasts */}
+      {/* Global Ctrl+K Hybrid Quick Search, Context Menu, Modals & Smart Switch Toasts */}
+      <QuickSearchModal />
       <TrackContextMenu />
       <SourceSwitcherModal />
       <AcousticAuditModal />

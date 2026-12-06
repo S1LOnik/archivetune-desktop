@@ -148,6 +148,17 @@ export default function LibraryPage() {
     [pushToast, setTracks, setScanning]
   );
 
+  // Auto-scan persisted directories once if local tracks are empty
+  useEffect(() => {
+    if (directories.length > 0 && tracks.length === 0 && !scanning) {
+      (async () => {
+        for (const dir of directories) {
+          await scanDirectory(dir);
+        }
+      })();
+    }
+  }, [directories.length]);
+
   const handleAddDirectory = useCallback(async () => {
     const dirPath = await window.electronAPI?.library?.addDirectory();
     if (!dirPath) return;
@@ -155,7 +166,6 @@ export default function LibraryPage() {
     setActiveTab('local');
     await scanDirectory(dirPath);
   }, [addDirectory, scanDirectory]);
-
   const handleAddFiles = useCallback(async () => {
     const paths = (await window.electronAPI?.library?.addFiles()) ?? [];
     if (paths.length === 0) return;
