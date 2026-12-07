@@ -957,8 +957,8 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
             <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container">
               <div className="min-w-0 pr-2">
-                <p className="text-xs font-semibold text-on-surface">Mixes for you</p>
-                <p className="text-[11px] text-on-surface-variant">3×3 history grid (30 / 60 / 90)</p>
+                <p className="text-xs font-semibold text-on-surface">Миксы для вас (Mixes for you)</p>
+                <p className="text-[11px] text-on-surface-variant">Desktop history mixes strip (30 / 60 / 90)</p>
               </div>
               <button
                 onClick={() => setShowMixesForYou(!showMixesForYou)}
@@ -973,8 +973,8 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container">
               <div className="min-w-0 pr-2">
-                <p className="text-xs font-semibold text-on-surface">Speed dial</p>
-                <p className="text-[11px] text-on-surface-variant">YTM + Spotify semi-random 3×3</p>
+                <p className="text-xs font-semibold text-on-surface">Быстрый набор (Speed dial)</p>
+                <p className="text-[11px] text-on-surface-variant">YTM + Spotify semi-random discovery strip</p>
               </div>
               <button
                 onClick={() => setShowSpeedDial(!showSpeedDial)}
