@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { UpdateState } from '../shared/desktopUpdater';
 
 function subscribe<T = unknown>(channel: string, cb: (payload: T) => void): () => void {
   const listener = (_e: unknown, payload: T) => cb(payload);
@@ -8,6 +9,13 @@ function subscribe<T = unknown>(channel: string, cb: (payload: T) => void): () =
 
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
+  updater: {
+    getState: (): Promise<UpdateState> => ipcRenderer.invoke('updater:getState'),
+    check: (): Promise<void> => ipcRenderer.invoke('updater:check'),
+    install: (): Promise<void> => ipcRenderer.invoke('updater:install'),
+    restart: (): Promise<void> => ipcRenderer.invoke('updater:restart'),
+    onState: (cb: (state: UpdateState) => void) => subscribe('updater:state', cb),
+  },
 
   // Window controls & Desktop Integration
   minimize: () => ipcRenderer.send('window:minimize'),

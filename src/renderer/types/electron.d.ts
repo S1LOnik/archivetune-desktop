@@ -1,3 +1,4 @@
+import type { UpdateState } from '../../shared/desktopUpdater';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
@@ -239,6 +240,13 @@ declare global {
   interface Window {
     electronAPI: {
       platform: string;
+      updater: {
+        getState: () => Promise<UpdateState>;
+        check: () => Promise<void>;
+        install: () => Promise<void>;
+        restart: () => Promise<void>;
+        onState: (cb: (state: UpdateState) => void) => () => void;
+      };
       minimize: () => void;
       maximize: () => void;
       close: () => void;

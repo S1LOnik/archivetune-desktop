@@ -1,8 +1,8 @@
 # ArchiveTune Desktop
 
-Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16) and built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16) and built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
 
-## Key Features Ported from `S1LOnik/ArchiveTune`
+## Key Features Ported from the ArchiveTune Mobile App
 
 - **Dual-Deck `mpv` Engine (`Deck A` + `Deck B`) & Smart DJ Automix**:
   - Real simultaneous two-deck audio playback over JSON IPC sockets (`src/main/player.ts`).
@@ -34,6 +34,14 @@ portable executable for Windows, from [GitHub Releases](https://github.com/S1LOn
   and `sqlite3` for the library database mirror.
 - On Linux, make the AppImage executable before opening it. If FUSE is unavailable,
   extract the tar.gz and run the `archivetune-desktop` executable from the extracted directory.
+
+## Desktop updates
+
+Open **Settings → About and updates** to check the latest desktop release and read its changelog. ArchiveTune checks once at startup and marks Settings when an update is available.
+
+- Source checkouts need a clean worktree and a fast-forward to the release tag. The updater fetches the tag from the desktop repository, installs locked dependencies, and builds locally.
+- Linux AppImages update in place. For a Linux tarball, the updater extracts the new release into ArchiveTune’s user data directory and **Restart** launches that copy. Future starts from the original tarball installation also open the updated copy. Packaged updates require the matching asset on the published GitHub release.
+- Other package formats can use [GitHub Releases](https://github.com/S1LOnik/archivetune-desktop/releases).
 
 ## macOS preview
 
