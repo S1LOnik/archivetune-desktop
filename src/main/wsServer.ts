@@ -21,7 +21,7 @@ export interface WsClient<TAuth = unknown> {
   socket: net.Socket;
   auth: TAuth;
   isAlive: boolean;
-  sendJson: (payload: unknown) => void;
+  sendJson: (payload: unknown) => boolean | void;
   close: (code?: number, reason?: string) => void;
 }
 
@@ -109,9 +109,9 @@ export class ZeroDepWsServer<TAuth = unknown> extends EventEmitter {
       fragmentOpcode: null,
       closed: false,
       sendJson: (payload: unknown) => {
-        if (client.closed || client.socket.destroyed) return;
+        if (client.closed || client.socket.destroyed || !client.socket.writable) return false;
         const text = JSON.stringify(payload);
-        this.sendFrame(client.socket, 0x1, Buffer.from(text, 'utf8'));
+        return this.sendFrame(client.socket, 0x1, Buffer.from(text, 'utf8'));
       },
       close: (code = 1000, reason = '') => {
         this.closeClient(client, code, reason);
@@ -129,6 +129,10 @@ export class ZeroDepWsServer<TAuth = unknown> extends EventEmitter {
       if (client.closed) return;
       client.buffer = client.buffer.length > 0 ? Buffer.concat([client.buffer, chunk]) : chunk;
       this.drainBuffer(client);
+    });
+
+    socket.on('end', () => {
+      this.cleanupClient(client);
     });
 
     socket.on('close', () => {
@@ -266,8 +270,8 @@ export class ZeroDepWsServer<TAuth = unknown> extends EventEmitter {
     }
   }
 
-  private sendFrame(socket: net.Socket, opcode: number, payload: Buffer) {
-    if (socket.destroyed) return;
+  private sendFrame(socket: net.Socket, opcode: number, payload: Buffer): boolean {
+    if (socket.destroyed || !socket.writable) return false;
     const len = payload.length;
     let header: Buffer;
 
@@ -290,8 +294,10 @@ export class ZeroDepWsServer<TAuth = unknown> extends EventEmitter {
 
     try {
       socket.write(Buffer.concat([header, payload]));
+      return true;
     } catch {
       /* ignore broken pipe */
+      return false;
     }
   }
 
