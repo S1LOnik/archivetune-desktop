@@ -85,19 +85,24 @@ test('createBalancedRecommendations preserves ~35% Spotify ratio and handles sin
 });
 
 test('Home widget grids change size at the viewport breakpoints', () => {
-  for (const [width, columns, tileCount] of [
-    [620, 3, 9], [950, 3, 9], [1049, 3, 9],
-    [1050, 4, 16], [1235, 4, 16], [1849, 4, 16],
-    [1850, 5, 25], [2500, 5, 25],
+  for (const [width, height, columns, rows, tileCount] of [
+    [850, 700, 3, 3, 9], [1049, 1200, 3, 3, 9],
+    [1050, 1199, 4, 3, 12], [1050, 1200, 4, 4, 16],
+    [1280, 1360, 4, 4, 16], [1699, 1199, 4, 3, 12], [1699, 1200, 4, 4, 16],
+    [1700, 1199, 6, 3, 18], [1700, 1200, 6, 3, 18], [2199, 1400, 6, 3, 18],
+    [2200, 1199, 8, 3, 24], [2200, 1200, 8, 3, 24], [2560, 1400, 8, 3, 24],
   ]) {
-    assert.deepEqual(getHomeWidgetGridSize(width), { columns, tileCount }, `${width}px`);
+    assert.deepEqual(getHomeWidgetGridSize(width, height), { columns, rows, tileCount }, `${width}×${height}px`);
   }
 });
 
-test('Mixes for you fills up to 25 tiles per page within each history window', () => {
+const widgetTileCounts = [9, 12, 16, 18, 24];
+
+test('Mixes for you fills up to 24 tiles per page within each history window', () => {
   const historyPool = Array.from({ length: 45 }, (_, i) => [makeYtTrack(i), makeSpTrack(i)]).flat();
 
-  for (const [tileCount, expectedCount] of [[9, 9], [16, 16], [undefined, 25]]) {
+  for (const tileCount of [...widgetTileCounts, undefined]) {
+    const expectedCount = tileCount ?? 24;
     const pages = buildMixesForYouPagesTS({ historyPool, spotifyRatio: 40, seed: 1, tileCount });
     assert.deepEqual(pages.map((page) => page.length), Array(3).fill(expectedCount));
     const ids = pages.flat().map((track) => track.id);
@@ -110,11 +115,12 @@ test('Mixes for you fills up to 25 tiles per page within each history window', (
   }
 });
 
-test('Speed dial fills up to 25 tiles per page with balanced and unique discovery tracks', () => {
+test('Speed dial fills up to 24 tiles per page with balanced and unique discovery tracks', () => {
   const youtubeDiscoveryPool = Array.from({ length: 47 }, (_, i) => ({ track: makeYtTrack(i % 45), weight: 1.1 }));
   const spotifyDiscoveryPool = Array.from({ length: 47 }, (_, i) => ({ track: makeSpTrack(i % 45), weight: 1.1 }));
 
-  for (const [tileCount, expectedCount] of [[9, 9], [16, 16], [undefined, 25]]) {
+  for (const tileCount of [...widgetTileCounts, undefined]) {
+    const expectedCount = tileCount ?? 24;
     const pages = buildSpeedDialPagesTS({ youtubeDiscoveryPool, spotifyDiscoveryPool, spotifyRatio: 40, seed: 7, tileCount });
     assert.deepEqual(pages.map((page) => page.length), Array(3).fill(expectedCount));
     const ids = pages.flat().map((track) => track.id);

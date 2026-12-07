@@ -13,6 +13,7 @@
 import { ipcMain } from 'electron';
 import https from 'https';
 import http from 'http';
+import { version } from '../../package.json';
 import { getDb } from './db';
 import { getValidSpotifyTokenOrNull } from './spotify';
 import { spotifyTrackId } from './spotifyNative';
@@ -59,7 +60,7 @@ function fetchUrl(urlStr: string, timeoutMs = 8000): Promise<string> {
       u,
       {
         headers: {
-          'User-Agent': 'ArchiveTune-Desktop/16.6.9 (https://github.com/S1LOnik/ArchiveTune)',
+          'User-Agent': `ArchiveTune-Desktop/${version} (https://github.com/S1LOnik/ArchiveTune)`,
           Accept: 'application/json, text/plain, application/xml, */*',
         },
       },

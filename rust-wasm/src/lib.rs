@@ -750,7 +750,7 @@ mod tests {
             st.artist_hashes[i] = 1000 + (i % 7) as u32;
             st.track_hashes[i] = 5000 + i as u32;
         }
-        for tile_count in [25, 16, 9] {
+        for tile_count in [HOME_TILES_PER_PAGE, 24, 18, 16, 12, 9] {
             st.generate(100, 50, 42, tile_count);
             assert_eq!(st.out_page_counts, [tile_count as u32; HOME_PAGES]);
 
@@ -794,19 +794,24 @@ mod tests {
             st2.weights[i] = w;
         }
 
-        st1.generate(80, 50, 1, HOME_TILES_PER_PAGE);
-        st2.generate(80, 50, 2, HOME_TILES_PER_PAGE);
+        for tile_count in [HOME_TILES_PER_PAGE, 24, 18, 16, 12, 9] {
+            st1.generate(80, 50, 1, tile_count);
+            st2.generate(80, 50, 2, tile_count);
 
-        assert_eq!(st1.out_page_counts, [HOME_TILES_PER_PAGE as u32; HOME_PAGES]);
-        assert_eq!(st2.out_page_counts, [HOME_TILES_PER_PAGE as u32; HOME_PAGES]);
+            assert_eq!(st1.out_page_counts, [tile_count as u32; HOME_PAGES]);
+            assert_eq!(st2.out_page_counts, [tile_count as u32; HOME_PAGES]);
 
-        let mut seen = [false; 80];
-        for &idx in st1.out_indices.iter() {
-            assert!(idx >= 0 && (idx as usize) < 80);
-            assert!(!seen[idx as usize], "duplicate index {idx} in speed dial");
-            seen[idx as usize] = true;
+            let mut seen = [false; 80];
+            for page in st1.out_indices.chunks_exact(HOME_TILES_PER_PAGE) {
+                for &idx in &page[..tile_count] {
+                    assert!(idx >= 0 && (idx as usize) < 80);
+                    assert!(!seen[idx as usize], "duplicate index {idx} in speed dial");
+                    seen[idx as usize] = true;
+                }
+                assert!(page[tile_count..].iter().all(|&index| index == -1));
+            }
+
+            assert_ne!(st1.out_indices, st2.out_indices, "re-roll with new seed should vary Speed Dial");
         }
-
-        assert_ne!(st1.out_indices, st2.out_indices, "re-roll with new seed should vary Speed Dial");
     }
 }

@@ -227,22 +227,58 @@ test('Speed dial TS fallback builds 3x9 semi-random discovery pages and varies o
   assert.notDeepEqual(ids1, ids2, 're-roll should produce different Speed dial selection');
 });
 
-test('Speed dial preserves discovery weights when WASM is unavailable', () => {
-  const source = fs.readFileSync(new URL('../src/renderer/lib/wasmHomeEngine.ts', import.meta.url), 'utf8');
+const require = createRequire(import.meta.url);
+
+function loadRendererModule(filename, globals) {
+  const source = fs.readFileSync(new URL(`../src/renderer/lib/${filename}.ts`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
-  const require = createRequire(import.meta.url);
   const exports = {};
-  runInNewContext(outputText, {
-    exports,
+  runInNewContext(outputText, { exports, ...globals });
+  return exports;
+}
+
+function loadHomeEngine(visualizer) {
+  return loadRendererModule('wasmHomeEngine', {
     require(id) {
-      if (id === './wasmVisualizer') return { getWasmExports: () => null };
-      if (id === '../../shared/homeWidgetGrid') return require('../dist/shared/homeWidgetGrid.js');
+      if (id === './wasmVisualizer') return visualizer;
       assert.equal(id, '../../shared/recommendationEngine');
       return require('../dist/shared/recommendationEngine.js');
     },
   });
+}
+
+test('Both Home widgets read every page correctly from the WASM output buffer', async () => {
+  const wasmBytes = fs.readFileSync(new URL('../src/renderer/public/archivetune_viz.wasm', import.meta.url));
+  const visualizer = loadRendererModule('wasmVisualizer', { fetch: async () => new Response(wasmBytes) });
+  assert.ok(await visualizer.ensureWasmLoaded());
+  const engine = loadHomeEngine(visualizer);
+  const historyPool = Array.from({ length: 90 }, (_, i) => ({
+    id: `track-${i}`,
+    title: `Track ${i}`,
+    artist: `Artist ${i}`,
+    source: i % 2 === 0 ? 'spotify' : 'youtube',
+  }));
+  const youtubeDiscoveryPool = historyPool.filter((track) => track.source === 'youtube');
+  const spotifyDiscoveryPool = historyPool.filter((track) => track.source === 'spotify');
+
+  for (const tileCount of [9, 12, 16, 18, 24]) {
+    const options = { spotifyRatio: 50, seed: 1, tileCount };
+    const mixes = engine.generateMixesForYouPages({ ...options, historyPool });
+    const speedDial = engine.generateSpeedDialPages({ ...options, youtubeDiscoveryPool, spotifyDiscoveryPool });
+
+    for (const result of [mixes, speedDial]) {
+      assert.equal(result.engine, 'wasm');
+      assert.deepEqual(Array.from(result.pages, (page) => page.length), Array(3).fill(tileCount));
+      const tracks = result.pages.flat();
+      assert.equal(new Set(tracks.map((track) => track.id)).size, 3 * tileCount);
+    }
+  }
+});
+
+test('Speed dial preserves discovery weights when WASM is unavailable', () => {
+  const engine = loadHomeEngine({ getWasmExports: () => null });
 
   const makePool = (source) => Array.from({ length: 30 }, (_, i) => ({
     id: `${source}-${i}`,
@@ -259,7 +295,7 @@ test('Speed dial preserves discovery weights when WASM is unavailable', () => {
   }));
 
   for (const index of [0, 29]) {
-    const result = exports.generateSpeedDialPages({
+    const result = engine.generateSpeedDialPages({
       youtubeDiscoveryPool: weighted(youtube, youtube[index]),
       spotifyDiscoveryPool: weighted(spotify, spotify[index]),
       spotifyRatio: 50,
