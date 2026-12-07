@@ -1649,7 +1649,7 @@ export default function SettingsPage() {
           </div>
         </div>
         <button
-          onClick={() => window.electronAPI?.openExternal('https://github.com/S1LOnik/ArchiveTune')}
+          onClick={() => window.electronAPI?.openExternal('https://github.com/S1LOnik/archivetune-desktop')}
           className="flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
         >
           GitHub <ExternalLink size={12} />

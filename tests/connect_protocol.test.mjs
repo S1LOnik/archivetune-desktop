@@ -423,3 +423,84 @@ test('two phones see each other and transfer playback between phones and desktop
   assert.equal(server.getStatus().activeDeviceId, a.deviceId);
   a.close();
 });
+
+test('ConnectServer cleans up stale sockets on rapid reconnect without duplicate device entries', (t) => {
+  const tmpDir = makeTempDir();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const server = new ConnectServer(tmpDir, new StatsStore(tmpDir, 'desktop-test'));
+  const makeClient = (socketId, deviceId) => ({
+    id: socketId,
+    auth: { deviceId, deviceName: 'Phone', platform: 'android' },
+    socket: { destroyed: false, writable: true },
+    sendJson: t.mock.fn(() => true),
+    close: t.mock.fn(),
+  });
+
+  const first = makeClient('sock-1', 'phone-rapid');
+  const second = makeClient('sock-2', 'phone-rapid');
+
+  server.handleWsConnection(first);
+  // Rapid reconnect before `first` disconnects or `second` sends `hello`
+  server.handleWsConnection(second);
+
+  assert.equal(first.close.mock.callCount(), 1);
+  assert.equal(server.getStatus().devices.filter((d) => d.deviceId === 'phone-rapid').length, 1);
+
+  // Late disconnect event from `first` must not mark `phone-rapid` offline
+  server.handleWsDisconnect(first);
+  assert.equal(server.getStatus().devices.find((d) => d.deviceId === 'phone-rapid').isOnline, true);
+
+  // Commands must route to `second`, not `first`
+  assert.equal(server.sendCommandFromDesktop('phone-rapid', 'pause').ok, true);
+  assert.equal(first.sendJson.mock.callCount(), 0);
+  assert.equal(second.sendJson.mock.callCount(), 1);
+});
+
+test('ConnectServer rolls back activeDeviceId when target handoff device goes offline mid-request', (t) => {
+  const tmpDir = makeTempDir();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const server = new ConnectServer(tmpDir, new StatsStore(tmpDir, 'desktop-test'));
+  const desktopId = server.getStatus().deviceId;
+
+  const track = { id: 'yt-99', title: 'Track', artist: 'Artist', durationMs: 180_000, source: 'youtube' };
+  server.updateDesktopState({
+    currentTrack: track,
+    positionMs: 10_000,
+    updatedAtMs: Date.now(),
+    isPlaying: true,
+    queue: [track],
+    currentIndex: 0,
+    volume: 0.8,
+    repeatMode: 'off',
+    shuffle: false,
+  });
+
+  // Case 1: target socket is already destroyed before transfer starts
+  const deadTarget = {
+    id: 'sock-dead',
+    auth: { deviceId: 'phone-dead', deviceName: 'Dead Phone', platform: 'android' },
+    socket: { destroyed: true, writable: false },
+    sendJson: t.mock.fn(() => false),
+    close: t.mock.fn(),
+  };
+  server.handleWsConnection(deadTarget);
+  const res1 = server.transferFromDesktop('phone-dead', true);
+  assert.equal(res1.ok, false);
+  assert.equal(server.getStatus().activeDeviceId, desktopId);
+  assert.equal(server.getStatus().devices.some((d) => d.deviceId === 'phone-dead' && d.isOnline), false);
+
+  // Case 2: target socket appears alive initially but sendJson fails mid-request
+  const droppingTarget = {
+    id: 'sock-drop',
+    auth: { deviceId: 'phone-drop', deviceName: 'Dropping Phone', platform: 'android' },
+    socket: { destroyed: false, writable: true },
+    sendJson: t.mock.fn(() => false),
+    close: t.mock.fn(),
+  };
+  server.handleWsConnection(droppingTarget);
+  const res2 = server.transferFromDesktop('phone-drop', true);
+  assert.equal(res2.ok, false);
+  assert.equal(server.getStatus().activeDeviceId, desktopId);
+  assert.equal(server.getStatus().states[desktopId].isActive, true);
+  assert.equal(server.getStatus().devices.some((d) => d.deviceId === 'phone-drop' && d.isOnline), false);
+});

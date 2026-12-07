@@ -516,7 +516,28 @@ export class ConnectServer {
     this.sendJson(res, 404, { error: 'NOT_FOUND' });
   }
 
+  private closeStaleConnectionsForDevice(deviceId: string, exceptClientId?: string) {
+    for (const [otherClientId, other] of this.connectedClients.entries()) {
+      if (other.deviceId === deviceId && otherClientId !== exceptClientId) {
+        this.connectedClients.delete(otherClientId);
+        other.client.close(1000, 'Replaced by newer connection');
+      }
+    }
+  }
+
+  private isClientConnected(entry: { client: WsClient<PairedDeviceRecord> }): boolean {
+    const sock = entry.client.socket;
+    if (sock && (sock.destroyed || !sock.writable)) {
+      return false;
+    }
+    return true;
+  }
+
   private handleWsConnection(client: WsClient<PairedDeviceRecord>) {
+    // Replace any stale socket for the same deviceId immediately on connect
+    // so rapid reconnects never leave duplicate or stale entries.
+    this.closeStaleConnectionsForDevice(client.auth.deviceId, client.id);
+
     // Wait for `hello` message to register device state
     this.connectedClients.set(client.id, {
       client,
@@ -564,12 +585,7 @@ export class ConnectServer {
     switch (msg.type) {
       case 'hello': {
         // Close any stale socket for the same deviceId
-        for (const [otherClientId, other] of this.connectedClients.entries()) {
-          if (other.deviceId === deviceId && otherClientId !== client.id) {
-            this.connectedClients.delete(otherClientId);
-            other.client.close(1000, 'Replaced by newer connection');
-          }
-        }
+        this.closeStaleConnectionsForDevice(deviceId, client.id);
 
         if (msg.state) {
           if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
@@ -679,7 +695,10 @@ export class ConnectServer {
       return;
     }
     const target = this.findClientByDeviceId(cmd.targetDeviceId);
-    if (!target) {
+    if (!target || target.client.sendJson(cmd) === false) {
+      if (target) {
+        this.handleWsDisconnect(target.client);
+      }
       const err: WsErrorMessage = {
         type: 'error',
         code: 'DEVICE_OFFLINE',
@@ -689,7 +708,6 @@ export class ConnectServer {
       senderClient?.sendJson(err);
       return;
     }
-    target.client.sendJson(cmd);
   }
 
   public handleTransferRequest(
@@ -746,8 +764,17 @@ export class ConnectServer {
 
     if (toDesktop) {
       this.hooks.onAssumePlayback?.(assumeMsg);
-    } else {
-      target?.client.sendJson(assumeMsg);
+    } else if (target!.client.sendJson(assumeMsg) === false) {
+      this.handleWsDisconnect(target!.client);
+      this.activeDeviceId = oldActive;
+      this.desktopState.isActive = oldActive === this.config.deviceId;
+      const prevState = this.getStateForDevice(oldActive);
+      if (prevState) {
+        prevState.isActive = true;
+      }
+      this.broadcastDevicesUpdate();
+      this.emitStatus();
+      return fail('DEVICE_OFFLINE', 'Target device is offline');
     }
 
     this.emitStatus();
@@ -796,10 +823,12 @@ export class ConnectServer {
       track,
     };
     const target = this.findClientByDeviceId(targetDeviceId);
-    if (!target) {
+    if (!target || target.client.sendJson(cmd) === false) {
+      if (target) {
+        this.handleWsDisconnect(target.client);
+      }
       return { ok: false, error: 'DEVICE_OFFLINE' };
     }
-    target.client.sendJson(cmd);
     return { ok: true };
   }
 
@@ -924,6 +953,7 @@ export class ConnectServer {
 
     const seen = new Set<string>([this.config.deviceId]);
     for (const conn of this.connectedClients.values()) {
+      if (!this.isClientConnected(conn)) continue;
       if (seen.has(conn.deviceId)) continue;
       seen.add(conn.deviceId);
       list.push({
@@ -967,8 +997,13 @@ export class ConnectServer {
   }
 
   private findClientByDeviceId(deviceId: string) {
-    for (const entry of this.connectedClients.values()) {
-      if (entry.deviceId === deviceId) return entry;
+    for (const entry of Array.from(this.connectedClients.values())) {
+      if (entry.deviceId !== deviceId) continue;
+      if (!this.isClientConnected(entry)) {
+        this.handleWsDisconnect(entry.client);
+        continue;
+      }
+      return entry;
     }
     return undefined;
   }
