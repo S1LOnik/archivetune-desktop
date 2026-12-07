@@ -71,18 +71,22 @@ interface YtmShelf {
 }
 
 const MIXES_PAGE_LABELS = ['Last 30', 'Last 60', 'Last 90'] as const;
-const WIDGET_GRID_COLUMNS = { 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' } as const;
+const WIDGET_GRID_COLUMNS = { 3: 'grid-cols-3', 4: 'grid-cols-4', 6: 'grid-cols-6', 8: 'grid-cols-8' } as const;
 
 interface DesktopWidgetGridProps {
   tracks: Track[];
   columns: keyof typeof WIDGET_GRID_COLUMNS;
+  rows: number;
   keyPrefix: string;
   onPlayTile: (index: number) => void;
 }
 
-function DesktopWidgetGrid({ tracks, columns, keyPrefix, onPlayTile }: DesktopWidgetGridProps) {
+function DesktopWidgetGrid({ tracks, columns, rows, keyPrefix, onPlayTile }: DesktopWidgetGridProps) {
   return (
-    <div className={`grid w-full max-w-5xl gap-2 sm:gap-3 ${WIDGET_GRID_COLUMNS[columns]}`}>
+    <div
+      className={`home-widget-grid grid w-full gap-2 sm:gap-3 ${WIDGET_GRID_COLUMNS[columns]}`}
+      style={{ '--home-widget-rows': rows } as React.CSSProperties}
+    >
       {tracks.map((track, i) => {
         const isSp = track.source === 'spotify' || track.id.startsWith('spotify:');
         return (
@@ -91,9 +95,9 @@ function DesktopWidgetGrid({ tracks, columns, keyPrefix, onPlayTile }: DesktopWi
             key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
             onClick={() => onPlayTile(i)}
             title={`${track.title} — ${track.artist}`}
-            className="group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
+            className="home-widget-tile group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
           >
-            <div className="relative aspect-square rounded-lg overflow-hidden bg-surface-container-highest">
+            <div className="home-widget-artwork relative aspect-square rounded-lg overflow-hidden bg-surface-container-highest">
               {track.thumbnail ? (
                 <img
                   loading="lazy"
@@ -120,7 +124,7 @@ function DesktopWidgetGrid({ tracks, columns, keyPrefix, onPlayTile }: DesktopWi
                 </div>
               </div>
             </div>
-            <div className="mt-1.5 min-w-0">
+            <div className="home-widget-tile-label mt-1.5 min-w-0">
               <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
               <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
             </div>
@@ -144,10 +148,10 @@ export default function HomePage() {
   const [mixesPage, setMixesPage] = useState(0);
   const [speedDialSeed, setSpeedDialSeed] = useState(1);
   const [speedDialPage, setSpeedDialPage] = useState(0);
-  const [{ columns: widgetColumns, tileCount: widgetTileCount }, setWidgetGridSize] = useState(
-    () => getHomeWidgetGridSize(window.innerWidth)
+  const [{ columns: widgetColumns, rows: widgetRows, tileCount: widgetTileCount }, setWidgetGridSize] = useState(
+    () => getHomeWidgetGridSize(window.innerWidth, window.innerHeight)
   );
-  const widgetGridCaption = `${widgetColumns}×${widgetColumns}`;
+  const widgetGridCaption = `${widgetColumns}×${widgetRows}`;
   const [showBlendControls, setShowBlendControls] = useState(false);
   const [wasmReady, setWasmReady] = useState(false);
 
@@ -177,7 +181,7 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    const updateWidgetGridSize = () => setWidgetGridSize(getHomeWidgetGridSize(window.innerWidth));
+    const updateWidgetGridSize = () => setWidgetGridSize(getHomeWidgetGridSize(window.innerWidth, window.innerHeight));
     window.addEventListener('resize', updateWidgetGridSize);
     updateWidgetGridSize();
     return () => window.removeEventListener('resize', updateWidgetGridSize);
@@ -619,7 +623,7 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <div className="flex items-center gap-1 bg-surface-container-high p-1 rounded-xl">
                   {(['30', '60', '90'] as const).map((label, idx) => (
                     <button
@@ -664,6 +668,7 @@ export default function HomePage() {
               <DesktopWidgetGrid
                 tracks={activeMixPageTracks}
                 columns={widgetColumns}
+                rows={widgetRows}
                 keyPrefix={`mixes-p${mixesPage}`}
                 onPlayTile={(i) => handlePlayQueue(activeMixPageTracks, i)}
               />
@@ -689,7 +694,7 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
                 <button
                   onClick={() => setSpeedDialPage((p) => (p + 2) % 3)}
                   className="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
@@ -736,6 +741,7 @@ export default function HomePage() {
               <DesktopWidgetGrid
                 tracks={activeSpeedDialTracks}
                 columns={widgetColumns}
+                rows={widgetRows}
                 keyPrefix={`sd-p${speedDialPage}`}
                 onPlayTile={(i) => handlePlayQueue(activeSpeedDialTracks, i)}
               />
@@ -791,7 +797,7 @@ export default function HomePage() {
 
           <button
             onClick={() => navigate('/integrations')}
-            className="quick-tile glass-card p-4 rounded-2xl text-left flex items-center justify-between hover:bg-surface-container-high/80"
+            className="quick-tile glass-card p-4 rounded-2xl text-left flex flex-wrap items-center justify-between gap-2 hover:bg-surface-container-high/80"
           >
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-bold text-on-surface">

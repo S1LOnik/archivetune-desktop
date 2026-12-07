@@ -528,6 +528,34 @@ html[data-reduced-motion] *::after {
   contain-intrinsic-block-size: auto 240px;
 }
 
+.app-content:has(.home-page) {
+  container-type: size;
+}
+
+.home-widget-artwork {
+  /* Reserve space for the Home and widget headers, then for each card's labels, padding and row gap. */
+  inline-size: 100%;
+  max-block-size: max(4rem, calc((100cqh - 15.5rem) / var(--home-widget-rows) - 4.25rem));
+}
+
+@container (max-height: 45rem) {
+  .home-widget-tile {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .home-widget-artwork {
+    flex: none;
+    inline-size: min(42%, 5rem);
+    max-block-size: none;
+  }
+
+  .home-widget-tile-label {
+    margin-block-start: 0;
+  }
+}
+
 .app-content:has(.home-section-nav) {
   scroll-padding-top: 3.75rem;
 }

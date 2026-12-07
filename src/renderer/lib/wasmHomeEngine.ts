@@ -5,13 +5,13 @@
  */
 
 import type { LibrarySortableTrack } from '../../shared/libraryHelpers';
-import { MAX_HOME_WIDGET_TILES, type HomeWidgetTileCount } from '../../shared/homeWidgetGrid';
+import type { HomeWidgetTileCount } from '../../shared/homeWidgetGrid';
 import {
   buildMixesForYouPagesTS,
   buildSpeedDialPagesTS,
   type WeightedDiscoveryTrack,
 } from '../../shared/recommendationEngine';
-import { getWasmExports, hashTrackId } from './wasmVisualizer';
+import { getWasmExports, hashTrackId, WASM_HOME_PAGE_STRIDE } from './wasmVisualizer';
 
 export type { WeightedDiscoveryTrack } from '../../shared/recommendationEngine';
 
@@ -27,17 +27,18 @@ function readWasmPages<T>(
   candidates: T[],
   buffer: ArrayBuffer,
   outIndicesPtr: number,
-  outCountsPtr: number
+  outCountsPtr: number,
+  tileCount: HomeWidgetTileCount
 ): T[][] {
-  const indices = new Int32Array(buffer, outIndicesPtr, HOME_PAGES * MAX_HOME_WIDGET_TILES);
+  const indices = new Int32Array(buffer, outIndicesPtr, HOME_PAGES * WASM_HOME_PAGE_STRIDE);
   const counts = new Uint32Array(buffer, outCountsPtr, HOME_PAGES);
   const pages: T[][] = [];
 
   for (let p = 0; p < HOME_PAGES; p++) {
-    const count = Math.min(MAX_HOME_WIDGET_TILES, counts[p] ?? 0);
+    const count = Math.min(tileCount, counts[p] ?? 0);
     const page: T[] = [];
     for (let s = 0; s < count; s++) {
-      const idx = indices[p * MAX_HOME_WIDGET_TILES + s];
+      const idx = indices[p * WASM_HOME_PAGE_STRIDE + s];
       if (idx >= 0 && idx < candidates.length) {
         page.push(candidates[idx]);
       }
@@ -79,7 +80,8 @@ export function generateMixesForYouPages<T extends LibrarySortableTrack>(params:
           candidates,
           exp.memory.buffer,
           exp.mixes_out_indices_ptr(),
-          exp.mixes_out_counts_ptr()
+          exp.mixes_out_counts_ptr(),
+          tileCount
         ),
         engine: 'wasm',
       };
@@ -155,7 +157,8 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
           candidateTracks,
           exp.memory.buffer,
           exp.sd_out_indices_ptr(),
-          exp.sd_out_counts_ptr()
+          exp.sd_out_counts_ptr(),
+          tileCount
         ),
         engine: 'wasm',
       };

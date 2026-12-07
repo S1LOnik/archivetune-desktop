@@ -48,6 +48,8 @@ export interface VisualizerFrame {
 }
 
 const MAX_WAVE = 128;
+// Matches HOME_TILES_PER_PAGE in rust-wasm/src/lib.rs, including unused output slots.
+export const WASM_HOME_PAGE_STRIDE = 25;
 
 let instancePromise: Promise<WasmVizExports | null> | null = null;
 let cachedExports: WasmVizExports | null = null;

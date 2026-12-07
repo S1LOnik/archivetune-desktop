@@ -6,6 +6,7 @@ import { ipcMain } from 'electron';
 import crypto from 'crypto';
 import https from 'https';
 import querystring from 'querystring';
+import { version } from '../../package.json';
 import { getDb, updateSettings } from './db';
 
 interface ScrobbleConfig {
@@ -49,7 +50,7 @@ function postLastfm(params: Record<string, string>): Promise<object> {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           'Content-Length': Buffer.byteLength(body),
-          'User-Agent': 'ArchiveTune-Desktop/16.6.9',
+          'User-Agent': `ArchiveTune-Desktop/${version}`,
         },
       },
       (res) => {
