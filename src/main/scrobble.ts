@@ -49,7 +49,7 @@ function postLastfm(params: Record<string, string>): Promise<object> {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           'Content-Length': Buffer.byteLength(body),
-          'User-Agent': 'ArchiveTune-Desktop/16.6.7',
+          'User-Agent': 'ArchiveTune-Desktop/16.6.8',
         },
       },
       (res) => {

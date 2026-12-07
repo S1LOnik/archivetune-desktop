@@ -59,7 +59,7 @@ function fetchUrl(urlStr: string, timeoutMs = 8000): Promise<string> {
       u,
       {
         headers: {
-          'User-Agent': 'ArchiveTune-Desktop/16.6.7 (https://github.com/S1LOnik/ArchiveTune)',
+          'User-Agent': 'ArchiveTune-Desktop/16.6.8 (https://github.com/S1LOnik/ArchiveTune)',
           Accept: 'application/json, text/plain, application/xml, */*',
         },
       },

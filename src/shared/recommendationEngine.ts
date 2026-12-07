@@ -338,3 +338,97 @@ export function buildSpeedDialPagesTS<T extends LibrarySortableTrack>(params: {
 
   return pages;
 }
+
+/**
+ * Deduplicate and merge YouTube Music track pools in priority order.
+ */
+export function mergeYouTubeQuickPicks<T extends LibrarySortableTrack>(...pools: T[][]): T[] {
+  const seen = new Set<string>();
+  const merged: T[] = [];
+  for (const pool of pools) {
+    if (!Array.isArray(pool)) continue;
+    for (const track of pool) {
+      if (!track?.id || seen.has(track.id)) continue;
+      seen.add(track.id);
+      merged.push(track);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Balanced interleaving of YouTube Music + Spotify tracks.
+ * Preserves `spotifyShare` (default 35%) when both providers have candidates,
+ * shrinking total length rather than filling a YouTube shortfall with extra Spotify tracks.
+ */
+export function createBalancedRecommendations<T extends LibrarySortableTrack>(
+  ytTracks: T[],
+  spTracks: T[],
+  targetMax = 36,
+  spotifyShare = 0.35
+): T[] {
+  if (!ytTracks.length && !spTracks.length) return [];
+  if (!ytTracks.length) return spTracks.slice(0, targetMax);
+  if (!spTracks.length) return ytTracks.slice(0, targetMax);
+
+  const clampedShare = Math.max(0, Math.min(1, spotifyShare));
+  const available = ytTracks.length + spTracks.length;
+  let total = Math.min(targetMax, available);
+
+  while (total > 0) {
+    const spotifyNeeded = Math.round(total * clampedShare);
+    const youtubeNeeded = total - spotifyNeeded;
+    if (spotifyNeeded <= spTracks.length && youtubeNeeded <= ytTracks.length) break;
+    total -= 1;
+  }
+
+  const spotifyTarget = Math.round(total * clampedShare);
+  const ytTarget = total - spotifyTarget;
+  const actualTotal = ytTarget + spotifyTarget;
+
+  let yIdx = 0;
+  let sIdx = 0;
+  const mixed: T[] = [];
+
+  for (let i = 0; i < actualTotal; i++) {
+    const useSpotify =
+      sIdx < spotifyTarget &&
+      (yIdx >= ytTarget || Math.floor(((i + 1) * spotifyTarget) / actualTotal) > sIdx);
+
+    if (useSpotify) {
+      mixed.push(spTracks[sIdx++]);
+    } else if (yIdx < ytTarget) {
+      mixed.push(ytTracks[yIdx++]);
+    }
+  }
+  return mixed;
+}
+
+/**
+ * Build the Home "Quick Picks" ("Быстрый выбор") feed by combining YouTube Music
+ * home quick picks with recent YouTube tracks before balancing against Spotify.
+ */
+export function buildQuickPicksFeed<T extends LibrarySortableTrack>(params: {
+  ytQuickPicks: T[];
+  recentYoutube: T[];
+  spotifyHomeTracks: T[];
+  spotifyConnected: boolean;
+  targetMax?: number;
+  spotifyShare?: number;
+}): T[] {
+  const {
+    ytQuickPicks,
+    recentYoutube,
+    spotifyHomeTracks,
+    spotifyConnected,
+    targetMax = 36,
+    spotifyShare = 0.35,
+  } = params;
+
+  const combinedYoutube = mergeYouTubeQuickPicks(ytQuickPicks, recentYoutube);
+  const spTracks = spotifyConnected
+    ? spotifyHomeTracks.filter((_, i) => i % 3 === 2)
+    : [];
+
+  return createBalancedRecommendations(combinedYoutube, spTracks, targetMax, spotifyShare);
+}

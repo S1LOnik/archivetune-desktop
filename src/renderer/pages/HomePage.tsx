@@ -33,6 +33,10 @@ import {
   generateSpeedDialPages,
   type WeightedDiscoveryTrack,
 } from '../lib/wasmHomeEngine';
+import {
+  buildQuickPicksFeed,
+  createBalancedRecommendations,
+} from '../../shared/recommendationEngine';
 
 const EMPTY_TRACKS: Track[] = [];
 const AI_SLOP_REGEX = /\b(ai generated|suno ai|udio ai|10 hours)\b/i;
@@ -67,52 +71,57 @@ interface YtmShelf {
 
 const MIXES_PAGE_LABELS = ['Last 30', 'Last 60', 'Last 90'] as const;
 
-interface SquareTileGridProps {
+interface DesktopWidgetStripProps {
   tracks: Track[];
   keyPrefix: string;
   onPlayTile: (track: Track, index: number) => void;
 }
 
-function SquareTileGrid({ tracks, keyPrefix, onPlayTile }: SquareTileGridProps) {
+function DesktopWidgetStrip({ tracks, keyPrefix, onPlayTile }: DesktopWidgetStripProps) {
   return (
-    <div className="grid grid-cols-3 gap-3">
-      {tracks.slice(0, 9).map((track, i) => (
-        <div
-          key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
-          onClick={() => onPlayTile(track, i)}
-          className="group relative rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer overflow-hidden border border-outline-variant/15 shadow-sm hover:shadow-md"
-        >
-          <div className="relative aspect-square w-full bg-surface-container-highest overflow-hidden">
-            {track.thumbnail ? (
-              <img
-                src={track.thumbnail}
-                alt=""
-                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-2xl text-primary">♪</div>
-            )}
-            <span
-              className={`absolute top-2 right-2 text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase backdrop-blur-md ${
-                track.source === 'spotify'
-                  ? 'bg-[#1DB954]/85 text-black'
-                  : 'bg-red-500/85 text-white'
-              }`}
-            >
-              {track.source === 'spotify' ? 'SP' : 'YT'}
-            </span>
-            <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-              <div className="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
-                <Play size={17} fill="currentColor" />
+    <div className="flex gap-3.5 overflow-x-auto pb-2 scrollbar-none">
+      {tracks.map((track, i) => {
+        const isSp = track.source === 'spotify' || track.id.startsWith('spotify:');
+        return (
+          <div
+            key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
+            onClick={() => onPlayTile(track, i)}
+            className="group w-40 shrink-0 p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2 border border-outline-variant/15"
+          >
+            <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
+              {track.thumbnail ? (
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  src={track.thumbnail}
+                  alt=""
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-2xl text-primary">♪</div>
+              )}
+              <span
+                className={`absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded uppercase backdrop-blur-md ${
+                  isSp
+                    ? 'bg-[#1DB954]/85 text-black'
+                    : 'bg-black/70 text-red-300'
+                }`}
+              >
+                {isSp ? 'SP' : 'YT'}
+              </span>
+              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
+                  <Play size={16} fill="currentColor" />
+                </div>
               </div>
             </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
+              <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
+            </div>
           </div>
-          <div className="p-2.5 min-w-0">
-            <p className="text-xs font-bold text-on-surface truncate">{track.title}</p>
-            <p className="text-[11px] text-on-surface-variant truncate mt-0.5">{track.artist}</p>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -230,60 +239,25 @@ export default function HomePage() {
   const loadingTrackId = usePlayerStore((state) => state.loading ? state.currentTrack?.id : undefined);
   const rawQuickPicks = useMemo(() => filterTracks(homeData?.quickPicks || []), [homeData, blockedArtists, aiContentFilter]);
 
-  // Balanced mixing of YouTube + Spotify with ~35% Spotify target ratio, enlarging to at least 36 when available
-  const createBalancedRecommendations = useCallback(
-    (ytTracks: Track[], spTracks: Track[], targetMax = 36): Track[] => {
-      if (!ytTracks.length && !spTracks.length) return EMPTY_TRACKS;
-      if (!ytTracks.length) return spTracks.slice(0, targetMax);
-      if (!spTracks.length) return ytTracks.slice(0, targetMax);
-
-      const available = ytTracks.length + spTracks.length;
-      let total = Math.min(targetMax, available);
-      // Preserve the Spotify share when one provider has a smaller candidate pool.
-      // Shrink the carousel instead of filling the YouTube shortfall with extra Spotify tracks.
-      while (total > 0) {
-        const spotifyNeeded = Math.round(total * 0.35);
-        const youtubeNeeded = total - spotifyNeeded;
-        if (spotifyNeeded <= spTracks.length && youtubeNeeded <= ytTracks.length) break;
-        total -= 1;
-      }
-      const spotifyTarget = Math.round(total * 0.35);
-      const ytTarget = total - spotifyTarget;
-      const actualTotal = ytTarget + spotifyTarget;
-
-      let yIdx = 0;
-      let sIdx = 0;
-      const mixed: Track[] = [];
-
-      for (let i = 0; i < actualTotal; i++) {
-        const useSpotify =
-          sIdx < spotifyTarget &&
-          (yIdx >= ytTarget || Math.floor(((i + 1) * spotifyTarget) / actualTotal) > sIdx);
-
-        if (useSpotify) {
-          mixed.push(spTracks[sIdx++]);
-        } else if (yIdx < ytTarget) {
-          mixed.push(ytTracks[yIdx++]);
-        }
-      }
-      return mixed;
-    },
-    []
-  );
-
   const carouselTracks = useMemo(() => {
     const spTracks = spotifyConnected ? filterTracks(spotifyHomeTracks) : EMPTY_TRACKS;
     return createBalancedRecommendations(rawQuickPicks, spTracks.filter((_, i) => i % 3 !== 2), 60);
-  }, [rawQuickPicks, spotifyHomeTracks, spotifyConnected, createBalancedRecommendations, blockedArtists, aiContentFilter]);
+  }, [rawQuickPicks, spotifyHomeTracks, spotifyConnected, blockedArtists, aiContentFilter]);
 
   const quickPicks = useMemo(() => {
     const spTracks = spotifyConnected ? filterTracks(spotifyHomeTracks) : EMPTY_TRACKS;
     const recent = filterTracks(homeData?.recentYoutube?.length ? homeData.recentYoutube : history.filter(t => t.source === 'youtube'));
-    return createBalancedRecommendations(recent, spTracks.filter((_, i) => i % 3 === 2), 36);
-  }, [homeData, history, spotifyHomeTracks, spotifyConnected, createBalancedRecommendations, blockedArtists, aiContentFilter]);
+    return buildQuickPicksFeed({
+      ytQuickPicks: rawQuickPicks,
+      recentYoutube: recent,
+      spotifyHomeTracks: spTracks,
+      spotifyConnected,
+      targetMax: 36,
+    });
+  }, [rawQuickPicks, homeData?.recentYoutube, history, spotifyHomeTracks, spotifyConnected, blockedArtists, aiContentFilter]);
 
   const quickPickSources = [
-    quickPicks.some((track) => track.source === 'youtube') ? 'Недавние треки из YouTube Music' : null,
+    quickPicks.some((track) => track.source !== 'spotify') ? 'Рекомендации YouTube Music' : null,
     quickPicks.some((track) => track.source === 'spotify') ? 'Рекомендации Spotify' : null,
   ].filter(Boolean).join(' · ');
 
@@ -483,6 +457,8 @@ export default function HomePage() {
   };
 
   const sections = [
+    ...(showMixesForYou ? [{ id: 'home-mixes-for-you', label: 'Миксы для вас' }] : []),
+    ...(showSpeedDial ? [{ id: 'home-speed-dial', label: 'Быстрый набор' }] : []),
     ...(quickPicks.length ? [{ id: 'home-quick-picks', label: 'Быстрый выбор' }] : []),
     ...(ytmShelves.length ? [{ id: 'home-youtube', label: 'YouTube Music' }] : []),
     ...(mixPages.length ? [{ id: 'home-mixes', label: 'Миксы' }] : []),
@@ -535,7 +511,7 @@ export default function HomePage() {
               }`}
             >
               <Layers size={13} />
-              <span>Mixes for you</span>
+              <span>Миксы для вас</span>
             </button>
             <button
               onClick={() => setShowSpeedDial(!showSpeedDial)}
@@ -546,7 +522,7 @@ export default function HomePage() {
               }`}
             >
               <Zap size={13} />
-              <span>Speed dial</span>
+              <span>Быстрый набор</span>
             </button>
           </div>
 
@@ -605,21 +581,21 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Section 1: Mixes for you (History 30 / 60 / 90, 3x3 Grid, 3 Pages) */}
+        {/* Section 1: Mixes for you / Миксы для вас (Desktop shelf strip, 30 / 60 / 90) */}
         {showMixesForYou && (
-          <section className="bg-surface-container/60 border border-outline-variant/25 rounded-2xl p-5 space-y-4">
+          <section className="home-shelf space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Layers size={18} className="text-primary" />
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-bold text-on-surface tracking-tight">Mixes for you</h2>
+                    <h2 id="home-mixes-for-you" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Миксы для вас</h2>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
                       {MIXES_PAGE_LABELS[mixesPage]}
                     </span>
                   </div>
                   <p className="text-[11px] text-on-surface-variant">
-                    3×3 picks from your listening history (30 / 60 / 90)
+                    Mixes for you · подборки из истории прослушиваний (30 / 60 / 90)
                   </p>
                 </div>
               </div>
@@ -647,7 +623,7 @@ export default function HomePage() {
                   title="Shuffle Mixes for you"
                 >
                   <Shuffle size={13} />
-                  <span>Refresh</span>
+                  <span>Обновить</span>
                 </button>
 
                 {activeMixPageTracks.length > 0 && (
@@ -659,14 +635,14 @@ export default function HomePage() {
                     className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-opacity"
                   >
                     <Play size={12} fill="currentColor" />
-                    Play
+                    Слушать
                   </button>
                 )}
               </div>
             </div>
 
             {activeMixPageTracks.length > 0 ? (
-              <SquareTileGrid
+              <DesktopWidgetStrip
                 tracks={activeMixPageTracks}
                 keyPrefix={`mixes-p${mixesPage}`}
                 onPlayTile={(track, i) => {
@@ -676,22 +652,22 @@ export default function HomePage() {
               />
             ) : (
               <p className="text-xs text-on-surface-variant py-6 text-center">
-                Play a few songs to populate your 30 / 60 / 90 history mixes!
+                Послушайте несколько треков, чтобы заполнить миксы 30 / 60 / 90!
               </p>
             )}
           </section>
         )}
 
-        {/* Section 2: Speed dial (YouTube Music-style semi-random discovery, 3x3 Grid, 3 Pages) */}
+        {/* Section 2: Speed dial / Быстрый набор (Desktop shelf strip, YTM + Spotify discovery) */}
         {showSpeedDial && (
-          <section className="bg-surface-container/60 border border-outline-variant/25 rounded-2xl p-5 space-y-4">
+          <section className="home-shelf space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Zap size={18} className="text-primary" />
                 <div>
-                  <h2 className="text-lg font-bold text-on-surface tracking-tight">Speed dial</h2>
+                  <h2 id="home-speed-dial" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Быстрый набор</h2>
                   <p className="text-[11px] text-on-surface-variant">
-                    Semi-random YouTube Music &amp; Spotify discovery
+                    Speed dial · рекомендации YouTube Music и Spotify
                   </p>
                 </div>
               </div>
@@ -734,13 +710,13 @@ export default function HomePage() {
                   title="Re-roll Speed dial"
                 >
                   <Shuffle size={13} />
-                  <span>Re-roll</span>
+                  <span>Перемешать</span>
                 </button>
               </div>
             </div>
 
             {activeSpeedDialTracks.length > 0 ? (
-              <SquareTileGrid
+              <DesktopWidgetStrip
                 tracks={activeSpeedDialTracks}
                 keyPrefix={`sd-p${speedDialPage}`}
                 onPlayTile={(track, i) => {
@@ -750,7 +726,7 @@ export default function HomePage() {
               />
             ) : (
               <p className="text-xs text-on-surface-variant py-6 text-center">
-                Loading YouTube Music &amp; Spotify discovery picks...
+                Загрузка рекомендаций YouTube Music и Spotify...
               </p>
             )}
           </section>
