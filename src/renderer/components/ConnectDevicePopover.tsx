@@ -29,6 +29,7 @@ export default function ConnectDevicePopover({
 }: ConnectDevicePopoverProps) {
   const [open, setOpen] = useState(false);
   const [transferringId, setTransferringId] = useState<string | null>(null);
+  const [transferError, setTransferError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -71,9 +72,16 @@ export default function ConnectDevicePopover({
   const handleTransfer = async (targetDeviceId: string) => {
     if (transferringId) return;
     setTransferringId(targetDeviceId);
+    setTransferError(null);
     try {
-      await window.electronAPI?.connect?.transferPlayback(targetDeviceId, true);
-      setOpen(false);
+      const result = await window.electronAPI?.connect?.transferPlayback(targetDeviceId, true);
+      if (result?.ok) {
+        setOpen(false);
+      } else {
+        setTransferError(result?.error ?? 'Не удалось переключить воспроизведение');
+      }
+    } catch {
+      setTransferError('Не удалось переключить воспроизведение');
     } finally {
       setTransferringId(null);
     }
@@ -84,7 +92,10 @@ export default function ConnectDevicePopover({
   return (
     <div ref={containerRef} className="relative">
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setTransferError(null);
+          setOpen((v) => !v);
+        }}
         className={`relative p-2 rounded-lg transition-colors ${
           isRemoteActive
             ? 'text-[#1DB954] bg-[#1DB954]/15 hover:bg-[#1DB954]/25'
@@ -134,14 +145,12 @@ export default function ConnectDevicePopover({
             </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="max-h-[45vh] overflow-y-auto space-y-1.5">
             {devices.map((dev) => {
               const isLocal = dev.deviceId === localDeviceId;
               const isActive = dev.deviceId === activeDeviceId;
               const devState = status?.states?.[dev.deviceId];
               const DevIcon = dev.platform === 'desktop' ? Monitor : Smartphone;
-              const transferLabel =
-                dev.platform === 'desktop' ? 'Слушать на ПК' : 'Слушать на телефоне';
 
               return (
                 <div
@@ -164,31 +173,33 @@ export default function ConnectDevicePopover({
                       <p className="text-[10px] text-on-surface-variant flex items-center gap-1 truncate">
                         <span
                           className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                            isActive ? 'bg-[#1DB954]' : 'bg-primary'
+                            isActive ? 'bg-[#1DB954]' : dev.isOnline ? 'bg-primary' : 'bg-outline-variant'
                           }`}
                         />
                         {isActive
                           ? devState?.currentTrack
                             ? `${devState.isPlaying ? 'Играет' : 'На паузе'}: ${devState.currentTrack.title}`
                             : 'Активно'
-                          : 'Онлайн'}
+                          : dev.isOnline ? 'Онлайн' : 'Офлайн'}
                       </p>
                     </div>
                   </div>
 
-                  {!isActive && (
+                  {!isActive && dev.isOnline && (
                     <button
                       onClick={() => handleTransfer(dev.deviceId)}
-                      disabled={transferringId === dev.deviceId}
+                      disabled={transferringId !== null}
+                      aria-label={`Переключить воспроизведение на ${dev.deviceName}`}
                       className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all disabled:opacity-50"
                     >
                       <ArrowRightLeft size={11} />
-                      {transferLabel}
+                      Переключить сюда
                     </button>
                   )}
                 </div>
               );
             })}
+            {transferError && <p role="alert" className="px-2 text-xs text-error">{transferError}</p>}
 
             {/* Remote Quick Controls (works whether remote is playing or paused) */}
             {isRemoteActive && activeDeviceId && activeRemoteState?.currentTrack && (

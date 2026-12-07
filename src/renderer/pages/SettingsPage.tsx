@@ -1481,35 +1481,41 @@ export default function SettingsPage() {
 
             <div className="space-y-2">
               <p className="text-xs font-medium text-on-surface-variant">
-                Paired Devices ({connectStatus.pairedDevices.length})
+                Connect Devices ({connectStatus.devices.length})
               </p>
-              {connectStatus.pairedDevices.length === 0 ? (
-                <p className="text-xs text-on-surface-variant/70">No paired devices yet.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {connectStatus.pairedDevices.map((dev) => (
+              <div className="space-y-1.5">
+                {connectStatus.devices.map((dev) => {
+                  const isLocal = dev.deviceId === connectStatus.deviceId;
+                  const DeviceIcon = dev.platform === 'desktop' ? Monitor : Smartphone;
+                  return (
                     <div
                       key={dev.deviceId}
-                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-surface-container-high/50"
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-container-high/50"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <Smartphone size={15} className="text-primary" />
-                        <span className="text-sm text-on-surface font-medium">{dev.deviceName}</span>
-                        <span className="text-[11px] text-on-surface-variant uppercase">
-                          {dev.platform}
-                        </span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <DeviceIcon size={15} className="text-primary shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-sm text-on-surface font-medium break-words">
+                            {isLocal ? `Этот ПК (${dev.deviceName})` : dev.deviceName}
+                          </p>
+                          <p className="text-[11px] text-on-surface-variant">
+                            {dev.isActive ? 'Активно' : dev.isOnline ? 'Онлайн' : 'Офлайн'}
+                          </p>
+                        </div>
                       </div>
-                      <button
-                        onClick={() => window.electronAPI?.connect?.unpairDevice(dev.deviceId)}
-                        className="flex items-center gap-1 text-xs text-error hover:underline"
-                      >
-                        <Trash2 size={12} />
-                        Отвязать
-                      </button>
+                      {!isLocal && (
+                        <button
+                          onClick={() => window.electronAPI?.connect?.unpairDevice(dev.deviceId)}
+                          className="flex shrink-0 items-center gap-1 text-xs text-error hover:underline"
+                        >
+                          <Trash2 size={12} />
+                          Отвязать
+                        </button>
+                      )}
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-outline-variant/20">

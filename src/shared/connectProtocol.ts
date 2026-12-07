@@ -142,7 +142,7 @@ export interface WsCommandMessage {
 }
 
 export interface WsTransferRequestMessage {
-  type: 'transfer_request';
+  type: 'transfer_request' | 'handoff_to_device';
   transferId: string;
   fromDeviceId: string;
   targetDeviceId: string;
@@ -244,6 +244,7 @@ export interface PairedDeviceRecord {
   platform: DevicePlatform;
   authToken: string;
   pairedAtMs: number;
+  lastSeenAtMs?: number;
 }
 
 export interface ConnectServerStatus {
