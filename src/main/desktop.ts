@@ -7,7 +7,7 @@
  * 5) Optional Local HTTP Status/Control API (`127.0.0.1:26538`)
  */
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Tray } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage } from 'electron';
 import net from 'net';
 import http from 'http';
 import https from 'https';
@@ -185,7 +185,6 @@ async function readArtworkThumbnail(urlOrPath: string): Promise<string | null> {
 }
 
 export class DesktopIntegration {
-  private tray: Tray | null = null;
   private mainWindow: BrowserWindow | null = null;
   private discord = new DiscordRpcClient();
   private mprisPlayer: any = null;
@@ -193,13 +192,10 @@ export class DesktopIntegration {
   private lastPresence: TrackPresenceInfo | null = null;
   private lyricsTrackId = '';
   private lyricsLrc = '';
-  private isQuitting = false;
 
   public init(win: BrowserWindow): void {
     this.mainWindow = win;
-    this.setupTray();
     this.setupGlobalShortcuts();
-    this.setupCloseToTray();
     this.setupMpris();
     if (getDb().settings.discordRpc) this.discord.connect();
     if (getDb().settings.localApiEnabled) this.startLocalApiServer();
@@ -235,7 +231,6 @@ export class DesktopIntegration {
         this.mainWindow?.focus();
       });
       this.mprisPlayer.on('quit', () => {
-        this.isQuitting = true;
         app.quit();
       });
     } catch (err) {
@@ -275,49 +270,12 @@ export class DesktopIntegration {
     }
   }
 
-  private setupTray(): void {
-    try {
-      const iconPath = path.join(__dirname, '../../assets/icon.png');
-      const img = fs.existsSync(iconPath)
-        ? nativeImage.createFromPath(iconPath).resize({ width: 22, height: 22 })
-        : nativeImage.createEmpty();
-      this.tray = new Tray(img);
-      this.tray.setToolTip('ArchiveTune Desktop');
-      this.tray.setContextMenu(
-        Menu.buildFromTemplate([
-          { label: 'Show ArchiveTune', click: () => { this.mainWindow?.show(); this.mainWindow?.focus(); } },
-          { type: 'separator' },
-          { label: 'Play / Pause', click: () => this.mainWindow?.webContents.send('shortcut:media', 'playPause') },
-          { label: 'Next Track', click: () => this.mainWindow?.webContents.send('shortcut:media', 'next') },
-          { label: 'Previous Track', click: () => this.mainWindow?.webContents.send('shortcut:media', 'prev') },
-          { type: 'separator' },
-          { label: 'Quit', click: () => { this.isQuitting = true; app.quit(); } },
-        ])
-      );
-      this.tray.on('click', () => {
-        if (!this.mainWindow) return;
-        if (this.mainWindow.isVisible()) this.mainWindow.focus();
-        else this.mainWindow.show();
-      });
-    } catch { /* headless fallback */ }
-  }
-
   private setupGlobalShortcuts(): void {
     try {
       globalShortcut.register('MediaPlayPause', () => this.mainWindow?.webContents.send('shortcut:media', 'playPause'));
       globalShortcut.register('MediaNextTrack', () => this.mainWindow?.webContents.send('shortcut:media', 'next'));
       globalShortcut.register('MediaPreviousTrack', () => this.mainWindow?.webContents.send('shortcut:media', 'prev'));
     } catch { /* wayland portal handles media keys via MPRIS */ }
-  }
-
-  private setupCloseToTray(): void {
-    app.on('before-quit', () => { this.isQuitting = true; });
-    this.mainWindow?.on('close', (e) => {
-      if (!this.isQuitting && getDb().settings.closeToTray) {
-        e.preventDefault();
-        this.mainWindow?.hide();
-      }
-    });
   }
 
   public updatePresence(info: TrackPresenceInfo): void {
@@ -396,7 +354,6 @@ export class DesktopIntegration {
     globalShortcut.unregisterAll();
     this.discord.disconnect();
     this.stopLocalApiServer();
-    try { this.tray?.destroy(); } catch { /* ignore */ }
   }
 }
 

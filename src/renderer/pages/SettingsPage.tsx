@@ -1,6 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
 import DesktopUpdates from '../components/DesktopUpdates';
+import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -694,6 +695,23 @@ export default function SettingsPage() {
             </span>
           </button>
         </div>
+      </section>
+      )}
+
+      {(settingsCategory === 'all' || settingsCategory === 'ui') && (
+      <section className="settings-section p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <SlidersHorizontal className="text-primary" size={22} />
+          <div>
+            <h2 className="text-base font-bold text-on-surface">
+              Главная: секции и порядок
+            </h2>
+            <p className="text-xs text-on-surface-variant">
+              Порядок, видимость и плотность блоков на главной странице
+            </p>
+          </div>
+        </div>
+        <HomeSectionsEditor listClassName="max-h-[60vh] overflow-y-auto" />
       </section>
       )}
 

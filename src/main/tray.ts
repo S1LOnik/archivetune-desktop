@@ -18,6 +18,8 @@ export interface TrayCallbacks {
   onQuit: () => void;
 }
 
+let trayCreated = false;
+
 export class TrayService {
   private tray: Tray | null = null;
   private track: TrayTrackMeta | null = null;
@@ -27,12 +29,14 @@ export class TrayService {
 
   start(): boolean {
     if (this.tray) return true;
+    if (trayCreated) return false;
     try {
       let img = this.iconPath ? nativeImage.createFromPath(this.iconPath) : nativeImage.createEmpty();
       if (!img.isEmpty()) {
         img = img.resize({ width: 22, height: 22 });
       }
       this.tray = new Tray(img);
+      trayCreated = true;
       this.tray.setToolTip('ArchiveTune');
       this.tray.on('click', () => this.callbacks.onToggleWindow());
       this.rebuildMenu();
@@ -73,6 +77,7 @@ export class TrayService {
         // ignore
       }
       this.tray = null;
+      trayCreated = false;
     }
   }
 

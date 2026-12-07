@@ -1,5 +1,6 @@
 import { formatCount, trackCount } from '../lib/interfaceText';
-import React, { useState, useMemo, useEffect, useCallback, useDeferredValue, useRef } from 'react';
+import React, { Fragment, useState, useMemo, useEffect, useCallback, useDeferredValue, useRef } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -20,10 +21,14 @@ import {
   ChevronRight,
   Zap,
   Layers,
+  X,
 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
 import FeaturedCarousel from '../components/FeaturedCarousel';
 import HomeSectionNav from '../components/HomeSectionNav';
+import HomeSectionsEditor from '../components/HomeSectionsEditor';
+import { useInterfaceMotion } from '../lib/useInterfaceMotion';
+import type { HomeSectionId } from '../lib/homeSections';
 import { Track, useLibraryStore, useUIStore, usePlayerStore, useAccountsStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 import { useConnectStore } from '../store/connectStore';
@@ -168,11 +173,19 @@ export default function HomePage() {
   const {
     spotifyRatio,
     setSpotifyRatio,
-    showMixesForYou,
-    setShowMixesForYou,
-    showSpeedDial,
-    setShowSpeedDial,
+    homeLayout,
   } = useUIStore();
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const { reducedMotion, panelTransition } = useInterfaceMotion();
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCustomizeOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [customizeOpen]);
 
   useEffect(() => {
     ensureWasmLoaded().then((exp) => {
@@ -479,134 +492,30 @@ export default function HomePage() {
     }
   };
 
-  const sections = [
-    ...(showMixesForYou ? [{ id: 'home-mixes-for-you', label: 'Миксы для вас' }] : []),
-    ...(showSpeedDial ? [{ id: 'home-speed-dial', label: 'Быстрый набор' }] : []),
-    ...(quickPicks.length ? [{ id: 'home-quick-picks', label: 'Быстрый выбор' }] : []),
-    ...(ytmShelves.length ? [{ id: 'home-youtube', label: 'YouTube Music' }] : []),
-    ...(mixPages.length ? [{ id: 'home-mixes', label: 'Миксы' }] : []),
-    ...(spotifyPlaylists.length || spotifyTracks.length ? [{ id: 'home-spotify', label: 'Spotify' }] : []),
-    ...(keepListening.length ? [{ id: 'home-recent', label: 'Послушать ещё раз' }] : []),
-    ...(forgottenFavorites.length ? [{ id: 'home-collection', label: 'Из коллекции' }] : []),
-  ];
+  const visibleSectionIds = homeLayout.order.filter((id) => !homeLayout.hidden.includes(id));
 
-  return (
-    <div className="screen home-page">
-      <div ref={introRef} className="home-intro">
-        <header className="screen-header">
-          <div>
-            <h1 id="home-title" tabIndex={-1}>{greeting}</h1>
-          </div>
+  const sectionNavMeta: Record<HomeSectionId, { id: string; label: string; hasContent: boolean }> = {
+    mixesForYou: { id: 'home-mixes-for-you', label: 'Миксы для вас', hasContent: true },
+    speedDial: { id: 'home-speed-dial', label: 'Быстрый набор', hasContent: true },
+    stations: { id: 'home-stations', label: 'Станции и сервисы', hasContent: true },
+    moodChips: { id: 'home-mood-chips', label: 'Настроения', hasContent: chips.length > 0 },
+    quickPicks: { id: 'home-quick-picks', label: 'Быстрый выбор', hasContent: quickPicks.length > 0 },
+    ytmShelves: { id: 'home-youtube', label: 'YouTube Music', hasContent: ytmShelves.length > 0 },
+    mixes: { id: 'home-mixes', label: 'Миксы', hasContent: mixPages.length > 0 },
+    spotifyPlaylists: { id: 'home-spotify', label: 'Spotify: плейлисты', hasContent: spotifyPlaylists.length > 0 },
+    spotifyTracks: { id: 'home-spotify-tracks', label: 'Spotify: треки', hasContent: spotifyTracks.length > 0 },
+    recent: { id: 'home-recent', label: 'Послушать ещё раз', hasContent: keepListening.length > 0 },
+    collection: { id: 'home-collection', label: 'Из коллекции', hasContent: forgottenFavorites.length > 0 },
+  };
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => navigate('/explore')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
-            >
-              <Compass size={14} className="text-primary" /> Обзор
-            </button>
-            <button
-              onClick={() => navigate('/together')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
-            >
-              <Users size={14} className="text-primary" /> Вместе
-            </button>
-            <button
-              onClick={handleRefresh}
-              disabled={isRefreshing || isFetching}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 text-xs font-bold text-primary transition-all active:scale-95 disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={isRefreshing || isFetching ? 'animate-spin' : ''} />
-              <span>{isRefreshing ? 'Обновление…' : 'Обновить'}</span>
-            </button>
-          </div>
-        </header>
+  const sections = visibleSectionIds
+    .map((id) => sectionNavMeta[id])
+    .filter((item) => item && item.hasContent)
+    .map(({ id, label }) => ({ id, label }));
 
-        {/* Home Sections & Blend Controls (Rust/WASM Mixes for you 30/60/90 & Speed dial) */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => setShowMixesForYou(!showMixesForYou)}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                showMixesForYou
-                  ? 'bg-primary text-on-primary border-primary shadow-sm shadow-primary/20'
-                  : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
-              }`}
-            >
-              <Layers size={13} />
-              <span>Миксы для вас</span>
-            </button>
-            <button
-              onClick={() => setShowSpeedDial(!showSpeedDial)}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                showSpeedDial
-                  ? 'bg-primary text-on-primary border-primary shadow-sm shadow-primary/20'
-                  : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
-              }`}
-            >
-              <Zap size={13} />
-              <span>Быстрый набор</span>
-            </button>
-          </div>
-
-          <button
-            onClick={() => setShowBlendControls((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
-              showBlendControls
-                ? 'bg-primary/15 text-primary border-primary/40'
-                : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
-            }`}
-            title="Adjust Spotify / YouTube blend"
-          >
-            <SlidersHorizontal size={13} />
-            <span>Spotify {spotifyRatio}% / YT {100 - spotifyRatio}%</span>
-          </button>
-        </div>
-
-        {/* Spotify <-> YouTube Blend Slider Popover */}
-        {showBlendControls && (
-          <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#1DB954]">Spotify {spotifyRatio}%</span>
-              <span className="text-on-surface-variant">Source Blend Ratio</span>
-              <span className="font-semibold text-red-400">YouTube {100 - spotifyRatio}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={spotifyRatio}
-              onChange={(e) => setSpotifyRatio(Number(e.target.value))}
-              className="w-full accent-primary cursor-pointer"
-            />
-            <div className="flex items-center gap-2 flex-wrap">
-              {[
-                { label: '100% Spotify', val: 100 },
-                { label: '70 / 30', val: 70 },
-                { label: '50 / 50', val: 50 },
-                { label: '30 / 70', val: 30 },
-                { label: '100% YouTube', val: 0 },
-              ].map((preset) => (
-                <button
-                  key={preset.val}
-                  onClick={() => setSpotifyRatio(preset.val)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                    spotifyRatio === preset.val
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Mixes for you / Миксы для вас */}
-        {showMixesForYou && (
-          <section className="home-shelf space-y-3">
+  const renderSection: Record<HomeSectionId, () => React.ReactNode | null> = {
+    mixesForYou: () => (
+      <section className="home-shelf space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Layers size={18} className="text-primary" />
@@ -678,11 +587,10 @@ export default function HomePage() {
               </p>
             )}
           </section>
-        )}
+    ),
 
-        {/* Speed dial / Быстрый набор */}
-        {showSpeedDial && (
-          <section className="home-shelf space-y-3">
+    speedDial: () => (
+      <section className="home-shelf space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Zap size={18} className="text-primary" />
@@ -751,12 +659,10 @@ export default function HomePage() {
               </p>
             )}
           </section>
-        )}
+    ),
 
-        <FeaturedCarousel tracks={carouselTracks} onPlay={playCarouselTrack} source={homeData?.quickPicksSource || 'unavailable'} />
-
-        {/* Connected Ecosystem Banner / Quick Stations */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+    stations: () => (
+      <section id="home-stations" tabIndex={-1} className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <button
             onClick={() => {
               if (likedSongs.length > 0) {
@@ -814,13 +720,11 @@ export default function HomePage() {
             </span>
           </button>
         </section>
-      </div>
+    ),
 
-      {sections.length > 0 && <HomeSectionNav introRef={introRef} sections={sections} />}
-
-      {/* Real YouTube Music Mood & Activity Chips (from FEmusic_home) */}
-      {chips.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+    moodChips: () =>
+      chips.length > 0 ? (
+        <div id="home-mood-chips" tabIndex={-1} className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
           <button
             onClick={() => setSelectedChip(null)}
             className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
@@ -848,10 +752,10 @@ export default function HomePage() {
             );
           })}
         </div>
-      )}
+      ) : null,
 
-      {/* 1. Быстрый выбор (Personalized Quick Picks: YouTube Radio Seeds + Spotify Favorites) */}
-      {quickPicks.length > 0 && (
+    quickPicks: () =>
+      quickPicks.length > 0 ? (
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -919,10 +823,12 @@ export default function HomePage() {
             })}
           </div>
         </section>
-      )}
+      ) : null,
 
-      {/* 6. Персональные полки YouTube Music (FEmusic_home shelves) */}
-      {ytmShelves.map((shelf, sIdx) => {
+    ytmShelves: () =>
+      ytmShelves.length > 0 || (!isLoading && !homeData?.ytmShelves?.length && !quickPicks.length) ? (
+        <>
+          {ytmShelves.map((shelf, sIdx) => {
         const shelfSongs: Track[] = shelf.items
           .filter((x) => x.type === 'song')
           .map((x) => ({
@@ -992,9 +898,11 @@ export default function HomePage() {
           {ytmConnected ? 'Не удалось получить рекомендации YouTube Music. Обновите страницу или переподключите аккаунт.' : 'Подключите YouTube Music в разделе «Интеграции», чтобы увидеть свои рекомендации.'}
         </div>
       )}
+        </>
+      ) : null,
 
-      {/* 2. Персональные миксы (HomeMixPagesSection port: 9 tracks per mix from YT & Spotify) */}
-      {mixPages.length > 0 && (
+    mixes: () =>
+      mixPages.length > 0 ? (
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <Disc3 size={18} className="text-primary" />
@@ -1075,10 +983,10 @@ export default function HomePage() {
             })}
           </div>
         </section>
-      )}
+      ) : null,
 
-      {/* 3. Spotify: Плейлисты и Дейли Миксы (SpotifyDailyDiscoverSection port) */}
-      {spotifyPlaylists.length > 0 && (
+    spotifyPlaylists: () =>
+      spotifyPlaylists.length > 0 ? (
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1136,15 +1044,15 @@ export default function HomePage() {
             ))}
           </div>
         </section>
-      )}
+      ) : null,
 
-      {/* 4. Spotify: Избранные и рекомендуемые треки (SpotifyTrendingSection port) */}
-      {spotifyTracks.length > 0 && (
+    spotifyTracks: () =>
+      spotifyTracks.length > 0 ? (
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Flame size={18} className="text-emerald-400" />
-              <h2 id={spotifyPlaylists.length ? undefined : 'home-spotify'} tabIndex={spotifyPlaylists.length ? undefined : -1} className="text-lg font-bold text-on-surface tracking-tight">
+              <h2 id="home-spotify-tracks" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
                 В твоём вкусе из Spotify
               </h2>
             </div>
@@ -1190,10 +1098,10 @@ export default function HomePage() {
             ))}
           </div>
         </section>
-      )}
+      ) : null,
 
-      {/* 5. Послушать ещё раз (YouTube Music History + Local History) */}
-      {keepListening.length > 0 && (
+    recent: () =>
+      keepListening.length > 0 ? (
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1252,10 +1160,10 @@ export default function HomePage() {
             ))}
           </div>
         </section>
-      )}
+      ) : null,
 
-      {/* 7. Забытые фавориты (Forgotten Favorites from Unified Library) */}
-      {forgottenFavorites.length > 0 && (
+    collection: () =>
+      forgottenFavorites.length > 0 ? (
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <h2 id="home-collection" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
@@ -1280,6 +1188,129 @@ export default function HomePage() {
             ))}
           </div>
         </section>
+      ) : null,
+  };
+
+  return (
+    <div className="screen home-page" data-density={homeLayout.density}>
+      <div ref={introRef} className="home-intro">
+        <header className="screen-header">
+          <div>
+            <h1 id="home-title" tabIndex={-1}>{greeting}</h1>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => navigate('/explore')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
+            >
+              <Compass size={14} className="text-primary" /> Обзор
+            </button>
+            <button
+              onClick={() => navigate('/together')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
+            >
+              <Users size={14} className="text-primary" /> Вместе
+            </button>
+            <button
+              onClick={handleRefresh}
+              disabled={isRefreshing || isFetching}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 text-xs font-bold text-primary transition-all active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isRefreshing || isFetching ? 'animate-spin' : ''} />
+              <span>{isRefreshing ? 'Обновление…' : 'Обновить'}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Home Customize & Blend Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setCustomizeOpen(true)}
+            className="btn-tonal inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors"
+          >
+            <SlidersHorizontal size={14} />
+            <span>Настроить главную</span>
+          </button>
+
+          <button
+            onClick={() => setShowBlendControls((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
+              showBlendControls
+                ? 'bg-primary/15 text-primary border-primary/40'
+                : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
+            }`}
+            title="Adjust Spotify / YouTube blend"
+          >
+            <SlidersHorizontal size={13} />
+            <span>Spotify {spotifyRatio}% / YT {100 - spotifyRatio}%</span>
+          </button>
+        </div>
+
+        {/* Spotify <-> YouTube Blend Slider Popover */}
+        {showBlendControls && (
+          <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#1DB954]">Spotify {spotifyRatio}%</span>
+              <span className="text-on-surface-variant">Source Blend Ratio</span>
+              <span className="font-semibold text-red-400">YouTube {100 - spotifyRatio}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={spotifyRatio}
+              onChange={(e) => setSpotifyRatio(Number(e.target.value))}
+              className="w-full accent-primary cursor-pointer"
+            />
+            <div className="flex items-center gap-2 flex-wrap">
+              {[
+                { label: '100% Spotify', val: 100 },
+                { label: '70 / 30', val: 70 },
+                { label: '50 / 50', val: 50 },
+                { label: '30 / 70', val: 30 },
+                { label: '100% YouTube', val: 0 },
+              ].map((preset) => (
+                <button
+                  key={preset.val}
+                  onClick={() => setSpotifyRatio(preset.val)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    spotifyRatio === preset.val
+                      ? 'bg-primary text-on-primary'
+                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <FeaturedCarousel tracks={carouselTracks} onPlay={playCarouselTrack} source={homeData?.quickPicksSource || 'unavailable'} />
+      </div>
+
+      {sections.length > 0 && <HomeSectionNav introRef={introRef} sections={sections} />}
+
+      {visibleSectionIds.length > 0 ? (
+        visibleSectionIds.map((id) => <Fragment key={id}>{renderSection[id]()}</Fragment>)
+      ) : (
+        <div className="p-8 rounded-2xl bg-surface-container border border-outline-variant/20 text-center space-y-3">
+          <p className="text-base font-bold text-on-surface">Все секции скрыты</p>
+          <p className="text-xs text-on-surface-variant">
+            Включите нужные блоки, чтобы настроить главную страницу под себя.
+          </p>
+          <button
+            type="button"
+            onClick={() => setCustomizeOpen(true)}
+            className="btn-tonal inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold"
+          >
+            <SlidersHorizontal size={14} />
+            <span>Настроить главную</span>
+          </button>
+        </div>
       )}
 
       {isLoading && quickPicks.length === 0 && (
@@ -1295,6 +1326,54 @@ export default function HomePage() {
           ))}
         </div>
       )}
+
+      <AnimatePresence>
+        {customizeOpen && (
+          <div className="fixed inset-0 z-50 flex justify-end">
+            <motion.div
+              key="home-customize-scrim"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reducedMotion ? 0 : 0.16 }}
+              onClick={() => setCustomizeOpen(false)}
+              className="fixed inset-0 bg-black/40"
+              aria-hidden="true"
+            />
+            <motion.aside
+              key="home-customize-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Настроить главную"
+              initial={reducedMotion ? false : { opacity: 0, x: 32 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
+              transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.16 } }}
+              style={{ width: 'min(380px, 92vw)', height: '100%' }}
+              className="relative z-10 bg-surface border-l border-outline-variant/25 shadow-2xl flex flex-col px-4 pb-4 pt-11"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-outline-variant/15 flex-shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal size={17} className="text-primary flex-shrink-0" />
+                  <h2 className="text-sm font-bold text-on-surface truncate">Настроить главную</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCustomizeOpen(false)}
+                  aria-label="Закрыть"
+                  className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <HomeSectionsEditor
+                className="flex-1 min-h-0"
+                listClassName="flex-1 overflow-y-auto min-h-0"
+              />
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
