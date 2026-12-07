@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, globalShortcut } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import { version } from '../../package.json';
+import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
 import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
 import { setupYTMusicIPC } from './ytmusic';
@@ -171,7 +173,9 @@ process.on('unhandledRejection', (reason) => {
   console.error('ArchiveTune Unhandled Rejection:', reason);
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (await relaunchUpdatedTarball()) return;
+  setupDesktopUpdater(() => mainWindow, version);
   createWindow();
 
   const iconPath = resolveIconPath();

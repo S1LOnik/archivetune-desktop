@@ -1,7 +1,7 @@
 /**
  * lyrics.ts — Comprehensive 10-Provider Lyrics Waterfall & Word-by-Word Karaoke Engine
  *
- * Ports S1LOnik/ArchiveTune's multi-provider lyrics suite:
+ * Ports the S1LOnik/ArchiveTune mobile app's multi-provider lyrics suite:
  * 1. YouLyPlus (lyricsplus.binimum.org — Word-by-Word syllables & TTML)
  * 2. BetterLyrics (lyrics-api.boidu.dev — TTML word-synced XML, Kugou, QQ Music)
  * 3. LRCLib (Exact & Fuzzy Search, including Enhanced LRC <mm:ss.xx> word tags)
@@ -14,6 +14,7 @@ import { ipcMain } from 'electron';
 import https from 'https';
 import http from 'http';
 import { version } from '../../package.json';
+import { DESKTOP_REPOSITORY_URL } from '../shared/desktopUpdater';
 import { getDb } from './db';
 import { getValidSpotifyTokenOrNull } from './spotify';
 import { spotifyTrackId } from './spotifyNative';
@@ -60,7 +61,7 @@ function fetchUrl(urlStr: string, timeoutMs = 8000): Promise<string> {
       u,
       {
         headers: {
-          'User-Agent': `ArchiveTune-Desktop/${version} (https://github.com/S1LOnik/ArchiveTune)`,
+          'User-Agent': `ArchiveTune-Desktop/${version} (${DESKTOP_REPOSITORY_URL})`,
           Accept: 'application/json, text/plain, application/xml, */*',
         },
       },

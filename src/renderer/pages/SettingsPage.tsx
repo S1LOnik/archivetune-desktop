@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
+import DesktopUpdates from '../components/DesktopUpdates';
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -7,8 +8,6 @@ import {
   Palette,
   Radio,
   Disc3,
-  Info,
-  ExternalLink,
   Sliders,
   Sparkles,
   FolderDown,
@@ -424,6 +423,8 @@ export default function SettingsPage() {
           </button>
         ))}
       </div>
+
+      {(settingsCategory === 'all' || settingsCategory === 'system') && <DesktopUpdates />}
 
       {/* 1. Theme, UI Scale, Visualizer & Player Styles */}
       {(settingsCategory === 'all' || settingsCategory === 'ui') && (
@@ -1637,24 +1638,6 @@ export default function SettingsPage() {
       </section>
       )}
 
-      {/* About */}
-      <section className="settings-section p-5 flex items-center justify-between flex-wrap gap-4">
-        <div className="flex items-center gap-3">
-          <Info className="text-primary" size={20} />
-          <div>
-            <p className="text-sm font-bold text-on-surface">ArchiveTune Desktop V2.0 RC</p>
-            <p className="text-xs text-on-surface-variant">
-              Вдохновлено S1LOnik/ArchiveTune, Feishin, Pear Desktop и Nuclear
-            </p>
-          </div>
-        </div>
-        <button
-          onClick={() => window.electronAPI?.openExternal('https://github.com/S1LOnik/archivetune-desktop')}
-          className="flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
-        >
-          GitHub <ExternalLink size={12} />
-        </button>
-      </section>
     </div>
   );
 }

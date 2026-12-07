@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
+import { useDesktopUpdate } from '../lib/useDesktopUpdate';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -13,6 +14,7 @@ import {
   PlugZap,
   ListMusic,
   Sparkles,
+  Download,
 } from 'lucide-react';
 import { useAccountsStore, usePlayerStore, useUIStore } from '../store';
 
@@ -29,6 +31,7 @@ const NAV_ITEMS = [
 
 export default function Sidebar() {
   const navigate = useNavigate();
+  const update = useDesktopUpdate();
   const { hover, press, controlTransition } = useInterfaceMotion();
   const { pathname } = useLocation();
   const { spotifyConnected, ytmConnected, scConnected, together } = useAccountsStore();
@@ -113,6 +116,12 @@ export default function Sidebar() {
                 <Icon size={18} strokeWidth={active ? 2.5 : 2} className={active ? 'text-primary' : 'opacity-70'} />
                 {label}
               </span>
+              {path === '/settings' && update?.available && (
+                <span className="rounded-full bg-primary/20 p-1.5 text-primary"
+                  title={`Доступно обновление ${update.release?.version}`} aria-label="Доступно обновление">
+                  <Download size={13} aria-hidden="true" />
+                </span>
+              )}
               {path === '/together' && together.role !== 'idle' && (
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               )}

@@ -1,6 +1,6 @@
 {
   "name": "archivetune-desktop",
-  "version": "16.6.10",
+  "version": "16.6.11",
   "description": "ArchiveTune Desktop — Dual-Deck Smart DJ Automix, Universal Lossless Matrix, Word-by-Word Lyrics & Motion Canvas",
   "private": true,
   "author": {
@@ -40,6 +40,7 @@
     "node-shazam": "^1.2.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-markdown": "9.1.0",
     "react-router-dom": "^6.28.0",
     "ws": "^8.22.2",
     "youtubei.js": "^18.3.0",
@@ -115,5 +116,13 @@
         ]
       }
     ]
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/S1LOnik/archivetune-desktop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/S1LOnik/archivetune-desktop/issues"
+  },
+  "homepage": "https://github.com/S1LOnik/archivetune-desktop"
 }
