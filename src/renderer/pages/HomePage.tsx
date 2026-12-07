@@ -37,6 +37,7 @@ import {
   buildQuickPicksFeed,
   createBalancedRecommendations,
 } from '../../shared/recommendationEngine';
+import { getHomeWidgetGridSize } from '../../shared/homeWidgetGrid';
 
 const EMPTY_TRACKS: Track[] = [];
 const AI_SLOP_REGEX = /\b(ai generated|suno ai|udio ai|10 hours)\b/i;
@@ -70,25 +71,29 @@ interface YtmShelf {
 }
 
 const MIXES_PAGE_LABELS = ['Last 30', 'Last 60', 'Last 90'] as const;
+const WIDGET_GRID_COLUMNS = { 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' } as const;
 
-interface DesktopWidgetStripProps {
+interface DesktopWidgetGridProps {
   tracks: Track[];
+  columns: keyof typeof WIDGET_GRID_COLUMNS;
   keyPrefix: string;
-  onPlayTile: (track: Track, index: number) => void;
+  onPlayTile: (index: number) => void;
 }
 
-function DesktopWidgetStrip({ tracks, keyPrefix, onPlayTile }: DesktopWidgetStripProps) {
+function DesktopWidgetGrid({ tracks, columns, keyPrefix, onPlayTile }: DesktopWidgetGridProps) {
   return (
-    <div className="flex gap-3.5 overflow-x-auto pb-2 scrollbar-none">
+    <div className={`grid w-full max-w-5xl gap-2 sm:gap-3 ${WIDGET_GRID_COLUMNS[columns]}`}>
       {tracks.map((track, i) => {
         const isSp = track.source === 'spotify' || track.id.startsWith('spotify:');
         return (
-          <div
+          <button
+            type="button"
             key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
-            onClick={() => onPlayTile(track, i)}
-            className="group w-40 shrink-0 p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2 border border-outline-variant/15"
+            onClick={() => onPlayTile(i)}
+            title={`${track.title} — ${track.artist}`}
+            className="group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
           >
-            <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
+            <div className="relative aspect-square rounded-lg overflow-hidden bg-surface-container-highest">
               {track.thumbnail ? (
                 <img
                   loading="lazy"
@@ -109,17 +114,17 @@ function DesktopWidgetStrip({ tracks, keyPrefix, onPlayTile }: DesktopWidgetStri
               >
                 {isSp ? 'SP' : 'YT'}
               </span>
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
                 <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
                   <Play size={16} fill="currentColor" />
                 </div>
               </div>
             </div>
-            <div className="min-w-0">
+            <div className="mt-1.5 min-w-0">
               <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
               <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
             </div>
-          </div>
+          </button>
         );
       })}
     </div>
@@ -139,6 +144,10 @@ export default function HomePage() {
   const [mixesPage, setMixesPage] = useState(0);
   const [speedDialSeed, setSpeedDialSeed] = useState(1);
   const [speedDialPage, setSpeedDialPage] = useState(0);
+  const [{ columns: widgetColumns, tileCount: widgetTileCount }, setWidgetGridSize] = useState(
+    () => getHomeWidgetGridSize(window.innerWidth)
+  );
+  const widgetGridCaption = `${widgetColumns}×${widgetColumns}`;
   const [showBlendControls, setShowBlendControls] = useState(false);
   const [wasmReady, setWasmReady] = useState(false);
 
@@ -165,6 +174,13 @@ export default function HomePage() {
     ensureWasmLoaded().then((exp) => {
       if (exp) setWasmReady(true);
     });
+  }, []);
+
+  useEffect(() => {
+    const updateWidgetGridSize = () => setWidgetGridSize(getHomeWidgetGridSize(window.innerWidth));
+    window.addEventListener('resize', updateWidgetGridSize);
+    updateWidgetGridSize();
+    return () => window.removeEventListener('resize', updateWidgetGridSize);
   }, []);
 
   const greeting = useMemo(() => {
@@ -330,17 +346,18 @@ export default function HomePage() {
     return combined;
   }, [history, savedTracks, likedSongs, statsSummary?.recentEvents]);
 
-  // Section 1: "Mixes for you" (History 30 / 60 / 90, 3 pages x 9 tiles)
+  // Mixes for you draws from the 30 / 60 / 90 history windows.
   const mixesResult = useMemo(() => {
     void wasmReady;
     return generateMixesForYouPages({
       historyPool: historySeedPool,
       spotifyRatio,
       seed: mixesSeed,
+      tileCount: widgetTileCount,
     });
-  }, [historySeedPool, spotifyRatio, mixesSeed, wasmReady]);
+  }, [historySeedPool, spotifyRatio, mixesSeed, widgetTileCount, wasmReady]);
 
-  // Section 2: "Speed dial" (YTM + Spotify semi-random discovery, 3 pages x 9 tiles)
+  // Speed dial draws from YouTube Music and Spotify discovery pools.
   const speedDialResult = useMemo(() => {
     void wasmReady;
     const ytPool: WeightedDiscoveryTrack<Track>[] = [
@@ -366,6 +383,7 @@ export default function HomePage() {
       spotifyDiscoveryPool: spPool,
       spotifyRatio,
       seed: speedDialSeed,
+      tileCount: widgetTileCount,
     });
   }, [
     ytmMixes,
@@ -377,6 +395,7 @@ export default function HomePage() {
     savedTracks,
     spotifyRatio,
     speedDialSeed,
+    widgetTileCount,
     wasmReady,
   ]);
 
@@ -581,7 +600,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Section 1: Mixes for you / Миксы для вас (Desktop shelf strip, 30 / 60 / 90) */}
+        {/* Mixes for you / Миксы для вас */}
         {showMixesForYou && (
           <section className="home-shelf space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -595,12 +614,12 @@ export default function HomePage() {
                     </span>
                   </div>
                   <p className="text-[11px] text-on-surface-variant">
-                    Mixes for you · подборки из истории прослушиваний (30 / 60 / 90)
+                    Mixes for you · {widgetGridCaption} · подборки из истории прослушиваний (30 / 60 / 90)
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-1 bg-surface-container-high p-1 rounded-xl">
                   {(['30', '60', '90'] as const).map((label, idx) => (
                     <button
@@ -642,13 +661,11 @@ export default function HomePage() {
             </div>
 
             {activeMixPageTracks.length > 0 ? (
-              <DesktopWidgetStrip
+              <DesktopWidgetGrid
                 tracks={activeMixPageTracks}
+                columns={widgetColumns}
                 keyPrefix={`mixes-p${mixesPage}`}
-                onPlayTile={(track, i) => {
-                  setQueue(activeMixPageTracks, i);
-                  void playTrack(track);
-                }}
+                onPlayTile={(i) => handlePlayQueue(activeMixPageTracks, i)}
               />
             ) : (
               <p className="text-xs text-on-surface-variant py-6 text-center">
@@ -658,7 +675,7 @@ export default function HomePage() {
           </section>
         )}
 
-        {/* Section 2: Speed dial / Быстрый набор (Desktop shelf strip, YTM + Spotify discovery) */}
+        {/* Speed dial / Быстрый набор */}
         {showSpeedDial && (
           <section className="home-shelf space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -667,12 +684,12 @@ export default function HomePage() {
                 <div>
                   <h2 id="home-speed-dial" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Быстрый набор</h2>
                   <p className="text-[11px] text-on-surface-variant">
-                    Speed dial · рекомендации YouTube Music и Spotify
+                    Speed dial · {widgetGridCaption} · рекомендации YouTube Music и Spotify
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   onClick={() => setSpeedDialPage((p) => (p + 2) % 3)}
                   className="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
@@ -716,13 +733,11 @@ export default function HomePage() {
             </div>
 
             {activeSpeedDialTracks.length > 0 ? (
-              <DesktopWidgetStrip
+              <DesktopWidgetGrid
                 tracks={activeSpeedDialTracks}
+                columns={widgetColumns}
                 keyPrefix={`sd-p${speedDialPage}`}
-                onPlayTile={(track, i) => {
-                  setQueue(activeSpeedDialTracks, i);
-                  void playTrack(track);
-                }}
+                onPlayTile={(i) => handlePlayQueue(activeSpeedDialTracks, i)}
               />
             ) : (
               <p className="text-xs text-on-surface-variant py-6 text-center">

@@ -321,7 +321,7 @@ pub extern "C" fn viz_get_beat() -> f32 {
 
 pub const MAX_HOME_CANDIDATES: usize = 512;
 pub const HOME_PAGES: usize = 3;
-pub const HOME_TILES_PER_PAGE: usize = 9;
+pub const HOME_TILES_PER_PAGE: usize = 25;
 pub const HOME_TOTAL_TILES: usize = HOME_PAGES * HOME_TILES_PER_PAGE;
 
 struct FastRng(u32);
@@ -376,9 +376,7 @@ fn is_artist_used(artist_hash: u32, used_artists: &[u32; HOME_TILES_PER_PAGE], c
     false
 }
 
-/// Shared selector for a 9-tile page: enforces no cross-page duplicates,
-/// artist diversity (Pass 1 unique artists, Pass 2 backfill), and proportional
-/// Spotify/YouTube blending + interleaving.
+/// Selects a page with no cross-page duplicates, preferring source quotas and artist diversity.
 #[allow(clippy::too_many_arguments)]
 fn pick_page_diverse_blended(
     ordered_indices: &[usize],
@@ -391,13 +389,10 @@ fn pick_page_diverse_blended(
     spotify_ratio: u32,
     out_page: &mut [i32],
 ) -> u32 {
-    for slot in out_page.iter_mut().take(HOME_TILES_PER_PAGE) {
-        *slot = -1;
-    }
-
+    let tile_count = out_page.len();
     let ratio = spotify_ratio.min(100);
-    let want_sp = ((HOME_TILES_PER_PAGE as u32 * ratio + 50) / 100) as usize;
-    let want_yt = HOME_TILES_PER_PAGE - want_sp;
+    let want_sp = ((tile_count as u32 * ratio + 50) / 100) as usize;
+    let want_yt = tile_count - want_sp;
 
     let mut sp_picked = [0usize; HOME_TILES_PER_PAGE];
     let mut sp_count = 0usize;
@@ -419,66 +414,36 @@ fn pick_page_diverse_blended(
         }
     };
 
-    // Pass 1: artist-diverse picks up to target source quotas
-    for &idx in ordered_indices {
-        if sp_count >= want_sp && yt_count >= want_yt {
-            break;
-        }
-        if used_idx[idx] || is_track_hash_used(track_hashes[idx], used_hashes, *used_hash_count) {
-            continue;
-        }
-        let ah = artist_hashes[idx];
-        if is_artist_used(ah, &page_artists, page_artist_count) {
-            continue;
-        }
-        let is_sp = sources[idx] == 1;
-        if is_sp && sp_count < want_sp {
-            sp_picked[sp_count] = idx;
-            sp_count += 1;
+    // Meet source quotas first, then backfill. Prefer unique artists in both stages.
+    'passes: for (respect_quota, unique_artist) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        for &idx in ordered_indices {
+            if sp_count + yt_count == tile_count {
+                break 'passes;
+            }
+            if used_idx[idx] || is_track_hash_used(track_hashes[idx], used_hashes, *used_hash_count) {
+                continue;
+            }
+            let is_sp = sources[idx] == 1;
+            let quota_reached = if is_sp { sp_count >= want_sp } else { yt_count >= want_yt };
+            if respect_quota && quota_reached {
+                continue;
+            }
+            let ah = artist_hashes[idx];
+            if unique_artist && is_artist_used(ah, &page_artists, page_artist_count) {
+                continue;
+            }
+            if is_sp {
+                sp_picked[sp_count] = idx;
+                sp_count += 1;
+            } else {
+                yt_picked[yt_count] = idx;
+                yt_count += 1;
+            }
             page_artists[page_artist_count] = ah;
             page_artist_count += 1;
             mark_picked(idx, used_idx, used_hashes, used_hash_count);
-        } else if !is_sp && yt_count < want_yt {
-            yt_picked[yt_count] = idx;
-            yt_count += 1;
-            page_artists[page_artist_count] = ah;
-            page_artist_count += 1;
-            mark_picked(idx, used_idx, used_hashes, used_hash_count);
-        }
-    }
-
-    // Pass 2: backfill remaining slots (preferring unique artists first, then any unused)
-    if sp_count + yt_count < HOME_TILES_PER_PAGE {
-        for pass_unique_artist in [true, false] {
-            if sp_count + yt_count >= HOME_TILES_PER_PAGE {
-                break;
-            }
-            for &idx in ordered_indices {
-                if sp_count + yt_count >= HOME_TILES_PER_PAGE {
-                    break;
-                }
-                if used_idx[idx]
-                    || is_track_hash_used(track_hashes[idx], used_hashes, *used_hash_count)
-                {
-                    continue;
-                }
-                let ah = artist_hashes[idx];
-                if pass_unique_artist && is_artist_used(ah, &page_artists, page_artist_count) {
-                    continue;
-                }
-                if sources[idx] == 1 {
-                    sp_picked[sp_count] = idx;
-                    sp_count += 1;
-                } else {
-                    yt_picked[yt_count] = idx;
-                    yt_count += 1;
-                }
-                if page_artist_count < HOME_TILES_PER_PAGE {
-                    page_artists[page_artist_count] = ah;
-                    page_artist_count += 1;
-                }
-                mark_picked(idx, used_idx, used_hashes, used_hash_count);
-            }
         }
     }
 
@@ -488,7 +453,7 @@ fn pick_page_diverse_blended(
     let mut yi = 0usize;
     let mut out_len = 0usize;
 
-    while (si < sp_count || yi < yt_count) && out_len < HOME_TILES_PER_PAGE {
+    while si < sp_count || yi < yt_count {
         let cur_sp_frac = if out_len == 0 {
             0.0
         } else {
@@ -527,8 +492,9 @@ impl MixesState {
         }
     }
 
-    fn generate(&mut self, candidate_count: usize, spotify_ratio: u32, seed: u32) {
+    fn generate(&mut self, candidate_count: usize, spotify_ratio: u32, seed: u32, tile_count: usize) {
         let n = candidate_count.min(MAX_HOME_CANDIDATES);
+        let tile_count = tile_count.min(HOME_TILES_PER_PAGE);
         self.out_indices = [-1; HOME_TOTAL_TILES];
         self.out_page_counts = [0; HOME_PAGES];
         if n == 0 {
@@ -563,7 +529,7 @@ impl MixesState {
                 &mut used_hashes,
                 &mut used_hash_count,
                 spotify_ratio,
-                &mut self.out_indices[start..start + HOME_TILES_PER_PAGE],
+                &mut self.out_indices[start..start + tile_count],
             );
             self.out_page_counts[page] = count;
         }
@@ -591,8 +557,9 @@ impl SpeedDialState {
         }
     }
 
-    fn generate(&mut self, candidate_count: usize, spotify_ratio: u32, seed: u32) {
+    fn generate(&mut self, candidate_count: usize, spotify_ratio: u32, seed: u32, tile_count: usize) {
         let n = candidate_count.min(MAX_HOME_CANDIDATES);
+        let tile_count = tile_count.min(HOME_TILES_PER_PAGE);
         self.out_indices = [-1; HOME_TOTAL_TILES];
         self.out_page_counts = [0; HOME_PAGES];
         if n == 0 {
@@ -639,7 +606,7 @@ impl SpeedDialState {
                 &mut used_hashes,
                 &mut used_hash_count,
                 spotify_ratio,
-                &mut self.out_indices[start..start + HOME_TILES_PER_PAGE],
+                &mut self.out_indices[start..start + tile_count],
             );
             self.out_page_counts[page] = count;
         }
@@ -670,9 +637,9 @@ pub extern "C" fn mixes_track_hashes_ptr() -> *mut u32 {
 }
 
 #[no_mangle]
-pub extern "C" fn mixes_generate(candidate_count: u32, spotify_ratio: u32, seed: u32) {
+pub extern "C" fn mixes_generate_sized(candidate_count: u32, spotify_ratio: u32, seed: u32, tile_count: u32) {
     unsafe {
-        (*MIXES_STATE.0.get()).generate(candidate_count as usize, spotify_ratio, seed);
+        (*MIXES_STATE.0.get()).generate(candidate_count as usize, spotify_ratio, seed, tile_count as usize);
     }
 }
 
@@ -707,9 +674,9 @@ pub extern "C" fn sd_weights_ptr() -> *mut f32 {
 }
 
 #[no_mangle]
-pub extern "C" fn sd_generate(candidate_count: u32, spotify_ratio: u32, seed: u32) {
+pub extern "C" fn sd_generate_sized(candidate_count: u32, spotify_ratio: u32, seed: u32, tile_count: u32) {
     unsafe {
-        (*SD_STATE.0.get()).generate(candidate_count as usize, spotify_ratio, seed);
+        (*SD_STATE.0.get()).generate(candidate_count as usize, spotify_ratio, seed, tile_count as usize);
     }
 }
 
@@ -780,33 +747,36 @@ mod tests {
         let mut st = MixesState::new();
         for i in 0..100 {
             st.sources[i] = if i % 2 == 0 { 1 } else { 0 };
-            st.artist_hashes[i] = 1000 + i as u32;
+            st.artist_hashes[i] = 1000 + (i % 7) as u32;
             st.track_hashes[i] = 5000 + i as u32;
         }
-        st.generate(100, 50, 42);
+        for tile_count in [25, 16, 9] {
+            st.generate(100, 50, 42, tile_count);
+            assert_eq!(st.out_page_counts, [tile_count as u32; HOME_PAGES]);
 
-        assert_eq!(st.out_page_counts, [9, 9, 9]);
-
-        let mut seen = [false; 100];
-        for page in 0..3 {
-            let max_idx = (page + 1) * 30;
-            let start = page * HOME_TILES_PER_PAGE;
-            let mut sp_count = 0usize;
-            for slot in 0..HOME_TILES_PER_PAGE {
-                let idx = st.out_indices[start + slot];
-                assert!(idx >= 0 && (idx as usize) < max_idx, "page {page} picked {idx} >= {max_idx}");
-                assert!(!seen[idx as usize], "duplicate index {idx} across pages");
-                seen[idx as usize] = true;
-                if st.sources[idx as usize] == 1 {
-                    sp_count += 1;
+            let mut seen = [false; 100];
+            for page in 0..HOME_PAGES {
+                let max_idx = (page + 1) * 30;
+                let start = page * HOME_TILES_PER_PAGE;
+                let mut sp_count = 0;
+                for &idx in &st.out_indices[start..start + tile_count] {
+                    assert!(idx >= 0 && (idx as usize) < max_idx, "page {page} picked {idx} >= {max_idx}");
+                    assert!(!seen[idx as usize], "duplicate index {idx} across pages");
+                    seen[idx as usize] = true;
+                    if st.sources[idx as usize] == 1 {
+                        sp_count += 1;
+                    }
                 }
+                assert_eq!(sp_count, tile_count.div_ceil(2));
+                assert!(st.out_indices[start + tile_count..start + HOME_TILES_PER_PAGE]
+                    .iter()
+                    .all(|&index| index == -1));
             }
-            assert!((4..=5).contains(&sp_count), "expected ~50% spotify on page {page}, got {sp_count}");
         }
     }
 
     #[test]
-    fn speed_dial_produces_27_unique_semi_random_tiles_and_rerolls() {
+    fn speed_dial_fills_pages_with_unique_tracks_and_rerolls() {
         let mut st1 = SpeedDialState::new();
         let mut st2 = SpeedDialState::new();
         for i in 0..80 {
@@ -824,11 +794,11 @@ mod tests {
             st2.weights[i] = w;
         }
 
-        st1.generate(80, 50, 1);
-        st2.generate(80, 50, 2);
+        st1.generate(80, 50, 1, HOME_TILES_PER_PAGE);
+        st2.generate(80, 50, 2, HOME_TILES_PER_PAGE);
 
-        assert_eq!(st1.out_page_counts, [9, 9, 9]);
-        assert_eq!(st2.out_page_counts, [9, 9, 9]);
+        assert_eq!(st1.out_page_counts, [HOME_TILES_PER_PAGE as u32; HOME_PAGES]);
+        assert_eq!(st2.out_page_counts, [HOME_TILES_PER_PAGE as u32; HOME_PAGES]);
 
         let mut seen = [false; 80];
         for &idx in st1.out_indices.iter() {
