@@ -164,6 +164,7 @@ test('Mixes for you TS fallback builds 30/60/90 pages with no cross-page duplica
     historyPool,
     spotifyRatio: 50,
     seed: 123,
+    tileCount: 9,
   });
 
   assert.equal(pages.length, 3);
@@ -201,12 +202,14 @@ test('Speed dial TS fallback builds 3x9 semi-random discovery pages and varies o
     spotifyDiscoveryPool: sp,
     spotifyRatio: 50,
     seed: 1,
+    tileCount: 9,
   });
   const pages2 = buildSpeedDialPagesTS({
     youtubeDiscoveryPool: yt,
     spotifyDiscoveryPool: sp,
     spotifyRatio: 50,
     seed: 2,
+    tileCount: 9,
   });
 
   assert.equal(pages1.length, 3);
@@ -235,6 +238,7 @@ test('Speed dial preserves discovery weights when WASM is unavailable', () => {
     exports,
     require(id) {
       if (id === './wasmVisualizer') return { getWasmExports: () => null };
+      if (id === '../../shared/homeWidgetGrid') return require('../dist/shared/homeWidgetGrid.js');
       assert.equal(id, '../../shared/recommendationEngine');
       return require('../dist/shared/recommendationEngine.js');
     },
@@ -260,8 +264,10 @@ test('Speed dial preserves discovery weights when WASM is unavailable', () => {
       spotifyDiscoveryPool: weighted(spotify, spotify[index]),
       spotifyRatio: 50,
       seed: 1,
+      tileCount: 16,
     });
     assert.equal(result.engine, 'ts');
+    assert.equal(result.pages[0].length, 16);
     assert.equal(result.pages[0][0], spotify[index]);
     assert.equal(result.pages[0][1], youtube[index]);
   }

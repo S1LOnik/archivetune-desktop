@@ -1,10 +1,11 @@
 /**
  * wasmHomeEngine.ts — Rust/WASM-accelerated Home recommendation engines with clean TS fallbacks:
- * 1. Mixes for you (History 30 / 60 / 90, 3 pages x 9 tiles, no cross-page duplicates)
- * 2. Speed dial (YTM + Spotify semi-random discovery, 3 pages x 9 tiles)
+ * 1. Mixes for you (History 30 / 60 / 90, no cross-page duplicates)
+ * 2. Speed dial (YTM + Spotify semi-random discovery)
  */
 
 import type { LibrarySortableTrack } from '../../shared/libraryHelpers';
+import { MAX_HOME_WIDGET_TILES, type HomeWidgetTileCount } from '../../shared/homeWidgetGrid';
 import {
   buildMixesForYouPagesTS,
   buildSpeedDialPagesTS,
@@ -16,7 +17,6 @@ export type { WeightedDiscoveryTrack } from '../../shared/recommendationEngine';
 
 const MAX_HOME_CANDIDATES = 512;
 const HOME_PAGES = 3;
-const HOME_TILES_PER_PAGE = 9;
 
 function normalizePrimaryArtistHash(artist: string | undefined): number {
   const key = (artist || 'unknown').split(',')[0].trim().toLowerCase() || 'unknown';
@@ -29,15 +29,15 @@ function readWasmPages<T>(
   outIndicesPtr: number,
   outCountsPtr: number
 ): T[][] {
-  const indices = new Int32Array(buffer, outIndicesPtr, HOME_PAGES * HOME_TILES_PER_PAGE);
+  const indices = new Int32Array(buffer, outIndicesPtr, HOME_PAGES * MAX_HOME_WIDGET_TILES);
   const counts = new Uint32Array(buffer, outCountsPtr, HOME_PAGES);
   const pages: T[][] = [];
 
   for (let p = 0; p < HOME_PAGES; p++) {
-    const count = Math.min(HOME_TILES_PER_PAGE, counts[p] ?? 0);
+    const count = Math.min(MAX_HOME_WIDGET_TILES, counts[p] ?? 0);
     const page: T[] = [];
     for (let s = 0; s < count; s++) {
-      const idx = indices[p * HOME_TILES_PER_PAGE + s];
+      const idx = indices[p * MAX_HOME_WIDGET_TILES + s];
       if (idx >= 0 && idx < candidates.length) {
         page.push(candidates[idx]);
       }
@@ -51,12 +51,13 @@ export function generateMixesForYouPages<T extends LibrarySortableTrack>(params:
   historyPool: T[];
   spotifyRatio: number;
   seed: number;
+  tileCount: HomeWidgetTileCount;
 }): { pages: T[][]; engine: 'wasm' | 'ts' } {
-  const { historyPool, spotifyRatio, seed } = params;
+  const { historyPool, spotifyRatio, seed, tileCount } = params;
   const exp = getWasmExports();
   const candidates = historyPool.filter((t) => t && t.id).slice(0, MAX_HOME_CANDIDATES);
 
-  if (exp && typeof exp.mixes_generate === 'function' && candidates.length > 0) {
+  if (exp?.mixes_generate_sized && candidates.length > 0) {
     try {
       const mem = exp.memory.buffer;
       const sources = new Uint8Array(mem, exp.mixes_sources_ptr(), MAX_HOME_CANDIDATES);
@@ -71,7 +72,7 @@ export function generateMixesForYouPages<T extends LibrarySortableTrack>(params:
       }
 
       const ratio = Math.max(0, Math.min(100, Math.round(spotifyRatio)));
-      exp.mixes_generate(candidates.length, ratio, seed >>> 0);
+      exp.mixes_generate_sized(candidates.length, ratio, seed >>> 0, tileCount);
 
       return {
         pages: readWasmPages(
@@ -83,12 +84,12 @@ export function generateMixesForYouPages<T extends LibrarySortableTrack>(params:
         engine: 'wasm',
       };
     } catch (err) {
-      console.warn('WASM mixes_generate failed, falling back to TS:', err);
+      console.warn('WASM Mixes for you failed, falling back to TS:', err);
     }
   }
 
   return {
-    pages: buildMixesForYouPagesTS({ historyPool: candidates, spotifyRatio, seed }),
+    pages: buildMixesForYouPagesTS({ historyPool: candidates, spotifyRatio, seed, tileCount }),
     engine: 'ts',
   };
 }
@@ -98,8 +99,9 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
   spotifyDiscoveryPool: Array<T | WeightedDiscoveryTrack<T>>;
   spotifyRatio: number;
   seed: number;
+  tileCount: HomeWidgetTileCount;
 }): { pages: T[][]; engine: 'wasm' | 'ts' } {
-  const { youtubeDiscoveryPool, spotifyDiscoveryPool, spotifyRatio, seed } = params;
+  const { youtubeDiscoveryPool, spotifyDiscoveryPool, spotifyRatio, seed, tileCount } = params;
   const exp = getWasmExports();
 
   const normalizeEntries = (
@@ -128,7 +130,7 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
     }
   }
 
-  if (exp && typeof exp.sd_generate === 'function' && combined.length > 0) {
+  if (exp?.sd_generate_sized && combined.length > 0) {
     try {
       const mem = exp.memory.buffer;
       const sources = new Uint8Array(mem, exp.sd_sources_ptr(), MAX_HOME_CANDIDATES);
@@ -145,7 +147,7 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
       }
 
       const ratio = Math.max(0, Math.min(100, Math.round(spotifyRatio)));
-      exp.sd_generate(combined.length, ratio, seed >>> 0);
+      exp.sd_generate_sized(combined.length, ratio, seed >>> 0, tileCount);
 
       const candidateTracks = combined.map((c) => c.track);
       return {
@@ -158,7 +160,7 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
         engine: 'wasm',
       };
     } catch (err) {
-      console.warn('WASM sd_generate failed, falling back to TS:', err);
+      console.warn('WASM Speed dial failed, falling back to TS:', err);
     }
   }
 
@@ -168,6 +170,7 @@ export function generateSpeedDialPages<T extends LibrarySortableTrack>(params: {
       spotifyDiscoveryPool: spEntries,
       spotifyRatio,
       seed,
+      tileCount,
     }),
     engine: 'ts',
   };

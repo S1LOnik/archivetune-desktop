@@ -1,4 +1,5 @@
 import type { LibrarySortableTrack } from './libraryHelpers';
+import { MAX_HOME_WIDGET_TILES, type HomeWidgetTileCount } from './homeWidgetGrid';
 
 export type RecommendationMode = 'smart' | 'fresh30' | 'deep60';
 
@@ -256,16 +257,15 @@ export function buildSmartMixClusters<T extends LibrarySortableTrack>(params: {
 
 /**
  * TypeScript fallback for Section 1: "Mixes for you" (History 30 / 60 / 90).
- * - Page 1: 9 diverse picks from last 30 history items.
- * - Page 2: 9 diverse picks from last 60 history items (no dupes from Page 1).
- * - Page 3: 9 diverse picks from last 90 history items (no dupes from Pages 1-2).
+ * Picks up to the requested tile count per history window, with no cross-page duplicates.
  */
 export function buildMixesForYouPagesTS<T extends LibrarySortableTrack>(params: {
   historyPool: T[];
   spotifyRatio: number;
   seed?: number;
+  tileCount?: HomeWidgetTileCount;
 }): T[][] {
-  const { historyPool, spotifyRatio, seed = 1 } = params;
+  const { historyPool, spotifyRatio, seed = 1, tileCount = MAX_HOME_WIDGET_TILES } = params;
   const windows = [30, 60, 90];
   const usedIds = new Set<string>();
   const pages: T[][] = [];
@@ -278,7 +278,7 @@ export function buildMixesForYouPagesTS<T extends LibrarySortableTrack>(params: 
 
     const spPool = eligible.filter((t) => t.source === 'spotify');
     const ytPool = eligible.filter((t) => t.source !== 'spotify');
-    const pageTracks = blendPoolsByRatio(spPool, ytPool, spotifyRatio, 9, rng);
+    const pageTracks = blendPoolsByRatio(spPool, ytPool, spotifyRatio, tileCount, rng);
     for (const t of pageTracks) {
       usedIds.add(t.id);
     }
@@ -296,15 +296,18 @@ export interface WeightedDiscoveryTrack<T extends LibrarySortableTrack = Library
 /**
  * TypeScript fallback for Section 2: "Speed dial" (YouTube Music-style semi-random discovery).
  * Combines YTM discovery/mixes/playlists with semi-random Spotify tracks/playlists
- * across 3 pages x 9 tiles (no duplicates across pages).
+ * across three pages with no cross-page duplicates.
  */
 export function buildSpeedDialPagesTS<T extends LibrarySortableTrack>(params: {
   youtubeDiscoveryPool: Array<T | WeightedDiscoveryTrack<T>>;
   spotifyDiscoveryPool: Array<T | WeightedDiscoveryTrack<T>>;
   spotifyRatio: number;
   seed?: number;
+  tileCount?: HomeWidgetTileCount;
 }): T[][] {
-  const { youtubeDiscoveryPool, spotifyDiscoveryPool, spotifyRatio, seed = 1 } = params;
+  const {
+    youtubeDiscoveryPool, spotifyDiscoveryPool, spotifyRatio, seed = 1, tileCount = MAX_HOME_WIDGET_TILES,
+  } = params;
   const rng = createSeededRng((seed ^ 0x517cc1b7) >>> 0);
   const usedIds = new Set<string>();
   const pages: T[][] = [];
@@ -329,7 +332,7 @@ export function buildSpeedDialPagesTS<T extends LibrarySortableTrack>(params: {
   for (let p = 0; p < 3; p++) {
     const availSp = rankedSp.filter((t) => !usedIds.has(t.id));
     const availYt = rankedYt.filter((t) => !usedIds.has(t.id));
-    const pageTracks = blendPoolsByRatio(availSp, availYt, Math.round(spotifyRatio), 9, null);
+    const pageTracks = blendPoolsByRatio(availSp, availYt, Math.round(spotifyRatio), tileCount, null);
     for (const t of pageTracks) {
       usedIds.add(t.id);
     }

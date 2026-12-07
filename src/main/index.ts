@@ -107,7 +107,7 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 840,
-    minWidth: 900,
+    minWidth: 620,
     minHeight: 600,
     show: true,
     frame: isMac,
