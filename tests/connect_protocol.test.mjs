@@ -181,7 +181,7 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         deviceId: 'android-1',
-        deviceName: 'Galaxy S21',
+        deviceName: 'Test phone',
         platform: 'android',
         pin: '000000',
       }),
@@ -194,7 +194,7 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         deviceId: 'android-1',
-        deviceName: 'Galaxy S21',
+        deviceName: 'Test phone',
         platform: 'android',
         pin: status.pairingPin,
       }),
@@ -227,11 +227,11 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
       type: 'hello',
       protocolVersion: 1,
       deviceId: 'android-1',
-      deviceName: 'Galaxy S21',
+      deviceName: 'Test phone',
       platform: 'android',
       state: {
         deviceId: 'android-1',
-        deviceName: 'Galaxy S21',
+        deviceName: 'Test phone',
         platform: 'android',
         isActive: false,
         currentTrack: track,
@@ -255,7 +255,7 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
       type: 'state_update',
       state: {
         deviceId: 'android-1',
-        deviceName: 'Galaxy S21',
+        deviceName: 'Test phone',
         platform: 'android',
         isActive: true,
         currentTrack: track,
@@ -280,7 +280,7 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
       type: 'state_update',
       state: {
         deviceId: 'android-1',
-        deviceName: 'Galaxy S21',
+        deviceName: 'Test phone',
         platform: 'android',
         isActive: false,
         currentTrack: track,
@@ -320,4 +320,106 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
     server.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('two phones see each other and transfer playback between phones and desktop', async (t) => {
+  const tmpDir = makeTempDir();
+  const port = await getFreePort();
+  const onAssumePlayback = t.mock.fn();
+  const onPauseForHandoff = t.mock.fn();
+  const server = new ConnectServer(tmpDir, new StatsStore(tmpDir, 'desktop-test'), {
+    onAssumePlayback,
+    onPauseForHandoff,
+  });
+  t.after(() => {
+    server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+  await server.updateSettings({ enabled: true, port });
+  const { deviceId: desktopId, pairingPin } = server.getStatus();
+  const currentTrack = { id: 'song', title: 'Song', artist: 'Artist', durationMs: 120_000, source: 'youtube' };
+  const playback = {
+    currentTrack,
+    positionMs: 15_000,
+    updatedAtMs: Date.now(),
+    isPlaying: true,
+    queue: [currentTrack],
+    currentIndex: 0,
+    volume: 0.75,
+    repeatMode: 'off',
+    shuffle: false,
+  };
+
+  async function connectPhone(deviceId, deviceName) {
+    const identity = { deviceId, deviceName, platform: 'android' };
+    const response = await fetch(`http://127.0.0.1:${port}/api/connect/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...identity, pin: pairingPin }),
+    });
+    assert.equal(response.status, 200);
+    const { authToken } = await response.json();
+    assert.equal(server.getStatus().devices.find((peer) => peer.deviceId === deviceId).isOnline, false);
+    const phone = await connectWs(`ws://127.0.0.1:${port}/ws/connect?token=${authToken}`);
+    phone.sendJson({ type: 'hello', protocolVersion: 1, ...identity });
+    return {
+      ...phone,
+      deviceId,
+      publishPlayback() {
+        phone.sendJson({ type: 'state_update', state: { ...identity, ...playback, isActive: true } });
+      },
+      handoff(targetDeviceId, transferId) {
+        phone.sendJson({ type: 'handoff_to_device', transferId, fromDeviceId: deviceId, targetDeviceId, playImmediately: true });
+      },
+    };
+  }
+
+  const a = await connectPhone('phone-a', 'Test phone A');
+  await a.nextMessage((message) => message.type === 'welcome');
+  const b = await connectPhone('phone-b', 'Test phone B');
+  const [listForA, listForB] = await Promise.all([
+    a.nextMessage((message) => message.type === 'devices_update' && message.devices.filter((peer) => peer.isOnline).length === 3),
+    b.nextMessage((message) => message.type === 'welcome'),
+  ]);
+  for (const { devices } of [listForA, listForB]) {
+    assert.deepEqual(devices.map(({ deviceId }) => deviceId).sort(), [desktopId, a.deviceId, b.deviceId].sort());
+    assert.ok(devices.every((peer) => peer.isOnline && peer.lastSeenAtMs > 0));
+    assert.equal(devices.find((peer) => peer.isActive).deviceId, desktopId);
+  }
+
+  a.publishPlayback();
+  await a.nextMessage((message) => message.type === 'devices_update' && message.activeDeviceId === a.deviceId);
+  a.handoff(b.deviceId, 'a-to-b');
+  const [pausedA, assumedB] = await Promise.all([
+    a.nextMessage((message) => message.type === 'pause_for_handoff' && message.transferId === 'a-to-b'),
+    b.nextMessage((message) => message.type === 'assume_playback' && message.transferId === 'a-to-b'),
+  ]);
+  assert.equal(pausedA.newActiveDeviceId, b.deviceId);
+  assert.equal(assumedB.sourceDeviceId, a.deviceId);
+  assert.deepEqual(assumedB.snapshot.queue, [currentTrack]);
+  assert.equal(assumedB.snapshot.positionMs, playback.positionMs);
+  assert.equal(assumedB.snapshot.isPlaying, true);
+
+  b.publishPlayback();
+  b.handoff(desktopId, 'b-to-desktop');
+  await b.nextMessage((message) => message.type === 'pause_for_handoff' && message.transferId === 'b-to-desktop');
+  assert.equal(onAssumePlayback.mock.calls[0].arguments[0].sourceDeviceId, b.deviceId);
+  assert.equal(server.getStatus().activeDeviceId, desktopId);
+
+  server.updateDesktopState(playback);
+  assert.equal(server.transferFromDesktop(a.deviceId).ok, true);
+  const assumedA = await a.nextMessage((message) => message.type === 'assume_playback');
+  assert.equal(assumedA.sourceDeviceId, desktopId);
+  assert.equal(onPauseForHandoff.mock.calls.at(-1).arguments[0].newActiveDeviceId, a.deviceId);
+
+  b.close();
+  const { devices } = await a.nextMessage((message) => message.type === 'devices_update' &&
+    message.devices.find((peer) => peer.deviceId === b.deviceId)?.isOnline === false &&
+    message.activeDeviceId === a.deviceId);
+  assert.ok(devices.find((peer) => peer.deviceId === b.deviceId).lastSeenAtMs >= playback.updatedAtMs);
+  a.handoff(b.deviceId, 'to-offline');
+  const error = await a.nextMessage((message) => message.type === 'error' && message.refId === 'to-offline');
+  assert.equal(error.code, 'DEVICE_OFFLINE');
+  assert.equal(server.getStatus().activeDeviceId, a.deviceId);
+  a.close();
 });

@@ -251,6 +251,14 @@ export class ConnectServer {
 
   public stop() {
     this.stopDiscovery();
+    if (this.connectedClients.size > 0) {
+      const lastSeenAtMs = Date.now();
+      for (const { client } of this.connectedClients.values()) {
+        client.auth.lastSeenAtMs = lastSeenAtMs;
+      }
+      this.connectedClients.clear();
+      this.saveConfig();
+    }
     if (this.wsServer) {
       this.wsServer.closeAll();
       this.wsServer = null;
@@ -263,7 +271,9 @@ export class ConnectServer {
       }
       this.httpServer = null;
     }
-    this.connectedClients.clear();
+    this.remoteStates.clear();
+    this.activeDeviceId = this.config.deviceId;
+    this.desktopState.isActive = true;
     this.running = false;
     this.emitStatus();
   }
@@ -416,7 +426,7 @@ export class ConnectServer {
 
     if (method === 'POST' && pathname === '/api/connect/pair') {
       const body = await this.readJsonBody<PairRequest>(req);
-      if (!body || !body.deviceId || !body.deviceName) {
+      if (!body || !body.deviceId || !body.deviceName || body.deviceId === this.config.deviceId) {
         this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
         return;
       }
@@ -442,11 +452,19 @@ export class ConnectServer {
         pairedAtMs: Date.now(),
       };
       if (existingIdx >= 0) {
+        record.lastSeenAtMs = this.config.pairedDevices[existingIdx].lastSeenAtMs;
         this.config.pairedDevices[existingIdx] = record;
+        for (const { client } of this.connectedClients.values()) {
+          if (client.auth.deviceId === record.deviceId) {
+            this.handleWsDisconnect(client);
+            client.close(1000, 'Replaced by new pairing');
+          }
+        }
       } else {
         this.config.pairedDevices.push(record);
       }
       this.saveConfig();
+      this.broadcastDevicesUpdate();
       this.emitStatus();
 
       const resp: PairResponse = {
@@ -518,9 +536,17 @@ export class ConnectServer {
     const stillConnected = Array.from(this.connectedClients.values()).some(
       (c) => c.deviceId === entry.deviceId
     );
-    if (!stillConnected && this.activeDeviceId === entry.deviceId) {
-      this.activeDeviceId = this.config.deviceId;
-      this.desktopState.isActive = true;
+    if (!stillConnected) {
+      const paired = this.config.pairedDevices.find((device) => device.deviceId === entry.deviceId);
+      if (paired) {
+        paired.lastSeenAtMs = Date.now();
+        this.saveConfig();
+      }
+      this.remoteStates.delete(entry.deviceId);
+      if (this.activeDeviceId === entry.deviceId) {
+        this.activeDeviceId = this.config.deviceId;
+        this.desktopState.isActive = true;
+      }
     }
 
     this.broadcastDevicesUpdate();
@@ -609,7 +635,8 @@ export class ConnectServer {
         break;
       }
 
-      case 'transfer_request': {
+      case 'transfer_request':
+      case 'handoff_to_device': {
         this.handleTransferRequest(msg, client);
         break;
       }
@@ -668,56 +695,42 @@ export class ConnectServer {
   public handleTransferRequest(
     req: WsTransferRequestMessage,
     senderClient?: WsClient<PairedDeviceRecord>
-  ) {
-    const sourceState =
-      req.snapshot ??
-      (this.activeDeviceId ? this.getStateForDevice(this.activeDeviceId) : undefined) ??
-      this.getStateForDevice(req.fromDeviceId);
-
-    if (!sourceState || !sourceState.currentTrack) {
+  ): { ok: boolean; error?: string } {
+    const fail = (code: WsErrorMessage['code'], message: string) => {
       const err: WsErrorMessage = {
         type: 'error',
-        code: 'TRANSFER_FAILED',
-        message: 'No active track to transfer',
+        code,
+        message,
         refId: req.transferId,
       };
       senderClient?.sendJson(err);
-      return;
+      return { ok: false, error: message };
+    };
+    const toDesktop = req.targetDeviceId === this.config.deviceId;
+    const target = toDesktop ? undefined : this.findClientByDeviceId(req.targetDeviceId);
+    if (!toDesktop && !target) {
+      return fail('DEVICE_OFFLINE', 'Target device is offline');
     }
 
+    const oldActive = this.activeDeviceId ?? this.config.deviceId;
+    if (oldActive === req.targetDeviceId) return { ok: true };
+    const auth = senderClient?.auth;
+    const sourceState = auth?.deviceId === oldActive && req.snapshot?.currentTrack
+      ? { ...req.snapshot, deviceId: auth.deviceId, deviceName: auth.deviceName, platform: auth.platform }
+      : this.getStateForDevice(oldActive);
+    if (!sourceState?.currentTrack) {
+      return fail('TRANSFER_FAILED', 'No active track to transfer');
+    }
     if (sourceState.currentTrack.source === 'local') {
-      const err: WsErrorMessage = {
-        type: 'error',
-        code: 'LOCAL_TRACK_UNSUPPORTED',
-        message: 'Local files cannot be transferred across devices',
-        refId: req.transferId,
-      };
-      senderClient?.sendJson(err);
-      return;
+      return fail('LOCAL_TRACK_UNSUPPORTED', 'Local files cannot be transferred across devices');
     }
 
-    if (req.targetDeviceId !== this.config.deviceId) {
-      const targetClient = this.findClientByDeviceId(req.targetDeviceId);
-      if (!targetClient) {
-        const err: WsErrorMessage = {
-          type: 'error',
-          code: 'DEVICE_OFFLINE',
-          message: 'Target device is offline',
-          refId: req.transferId,
-        };
-        senderClient?.sendJson(err);
-        return;
-      }
-    }
-
-    const oldActive = this.activeDeviceId;
-    if (oldActive && oldActive !== req.targetDeviceId) {
-      this.deliverPauseForHandoff(oldActive, {
-        type: 'pause_for_handoff',
-        transferId: req.transferId,
-        newActiveDeviceId: req.targetDeviceId,
-      });
-    }
+    const snapshot = { ...sourceState };
+    this.deliverPauseForHandoff(oldActive, {
+      type: 'pause_for_handoff',
+      transferId: req.transferId,
+      newActiveDeviceId: req.targetDeviceId,
+    });
 
     this.activeDeviceId = req.targetDeviceId;
     this.desktopState.isActive = req.targetDeviceId === this.config.deviceId;
@@ -726,19 +739,19 @@ export class ConnectServer {
     const assumeMsg: WsAssumePlaybackMessage = {
       type: 'assume_playback',
       transferId: req.transferId,
-      sourceDeviceId: sourceState.deviceId,
-      snapshot: sourceState,
+      sourceDeviceId: snapshot.deviceId,
+      snapshot,
       playImmediately: req.playImmediately,
     };
 
-    if (req.targetDeviceId === this.config.deviceId) {
+    if (toDesktop) {
       this.hooks.onAssumePlayback?.(assumeMsg);
     } else {
-      const target = this.findClientByDeviceId(req.targetDeviceId);
       target?.client.sendJson(assumeMsg);
     }
 
     this.emitStatus();
+    return { ok: true };
   }
 
   public updateDesktopState(partial: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) {
@@ -791,18 +804,14 @@ export class ConnectServer {
   }
 
   public transferFromDesktop(targetDeviceId: string, playImmediately = true): { ok: boolean; error?: string } {
-    const sourceId = this.activeDeviceId ?? this.config.deviceId;
-    const snapshot = this.getStateForDevice(sourceId) ?? this.desktopState;
     const req: WsTransferRequestMessage = {
       type: 'transfer_request',
       transferId: crypto.randomUUID(),
       fromDeviceId: this.config.deviceId,
       targetDeviceId,
-      snapshot,
       playImmediately,
     };
-    this.handleTransferRequest(req);
-    return { ok: true };
+    return this.handleTransferRequest(req);
   }
 
   public sendStatsSyncHint() {
@@ -861,6 +870,7 @@ export class ConnectServer {
   }
 
   public unpairDevice(deviceId: string) {
+    this.remoteStates.delete(deviceId);
     this.config.pairedDevices = this.config.pairedDevices.filter((d) => d.deviceId !== deviceId);
     for (const [cid, conn] of this.connectedClients.entries()) {
       if (conn.deviceId === deviceId) {
@@ -923,6 +933,18 @@ export class ConnectServer {
         isOnline: true,
         isActive: this.activeDeviceId === conn.deviceId,
         lastSeenAtMs: conn.lastSeenAtMs,
+      });
+    }
+
+    for (const paired of this.config.pairedDevices) {
+      if (seen.has(paired.deviceId)) continue;
+      list.push({
+        deviceId: paired.deviceId,
+        deviceName: paired.deviceName,
+        platform: paired.platform,
+        isOnline: false,
+        isActive: false,
+        lastSeenAtMs: paired.lastSeenAtMs ?? paired.pairedAtMs,
       });
     }
 
