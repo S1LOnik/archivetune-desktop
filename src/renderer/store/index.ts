@@ -1048,6 +1048,7 @@ interface UIState {
   moveHomeSection: (id: HomeSectionId, delta: number) => void;
   setHomeOrder: (ids: HomeSectionId[]) => void;
   setHomeDensity: (density: HomeDensity) => void;
+  setHomeLayout: (layout: HomeLayout) => void;
   resetHomeLayout: () => void;
   setShowMixesForYou: (show: boolean) => void;
   setShowSpeedDial: (show: boolean) => void;
@@ -1262,6 +1263,9 @@ export const useUIStore = create<UIState>((set, get) => {
   },
   setHomeDensity: (density) => {
     applyHomeLayout(setHomeDensityLayout(get().homeLayout, density));
+  },
+  setHomeLayout: (layout) => {
+    applyHomeLayout(layout);
   },
   resetHomeLayout: () => {
     applyHomeLayout(getDefaultHomeLayout());
