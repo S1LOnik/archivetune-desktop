@@ -12,6 +12,17 @@ import type {
 } from '../types/electron';
 import { generateMaterialYouScheme, extractPaletteFromArtwork, hexToRgb } from '../lib/color';
 import type { BackdropTonePalette, ExtractedArtworkResult } from '../lib/color';
+import {
+  getDefaultHomeLayout,
+  loadHomeLayout,
+  moveHomeSectionLayout,
+  reorderHomeLayout,
+  saveHomeLayout,
+  setHomeDensityLayout,
+  setHomeSectionVisibility,
+  toggleHomeSectionLayout,
+} from '../lib/homeSections';
+import type { HomeDensity, HomeLayout, HomeSectionId } from '../lib/homeSections';
 
 export type { Track, PlaylistItem, PlayerStyleId, AudioSourceId, AutomixMode, AutoMixPlan };
 export { generateMaterialYouScheme, extractPaletteFromArtwork, hexToRgb };
@@ -995,6 +1006,7 @@ interface UIState {
   waybarExport: boolean;
   spotifyRatio: number;
   recommendationMode: RecommendationMode;
+  homeLayout: HomeLayout;
   showMixesForYou: boolean;
   showSpeedDial: boolean;
   toasts: SmartToast[];
@@ -1032,6 +1044,11 @@ interface UIState {
   setWaybarExport: (enabled: boolean) => void;
   setSpotifyRatio: (ratio: number) => void;
   setRecommendationMode: (mode: RecommendationMode) => void;
+  toggleHomeSection: (id: HomeSectionId) => void;
+  moveHomeSection: (id: HomeSectionId, delta: number) => void;
+  setHomeOrder: (ids: HomeSectionId[]) => void;
+  setHomeDensity: (density: HomeDensity) => void;
+  resetHomeLayout: () => void;
   setShowMixesForYou: (show: boolean) => void;
   setShowSpeedDial: (show: boolean) => void;
   toggleQueueDrawer: () => void;
@@ -1105,7 +1122,18 @@ export function applyThemeCssVars(
   root.style.setProperty('--md-primary-rgb', `${rgb.r}, ${rgb.g}, ${rgb.b}`);
 }
 
-export const useUIStore = create<UIState>((set, get) => ({
+export const useUIStore = create<UIState>((set, get) => {
+  const initialHomeLayout = loadHomeLayout();
+  const applyHomeLayout = (next: HomeLayout) => {
+    const saved = saveHomeLayout(next);
+    set({
+      homeLayout: saved,
+      showMixesForYou: !saved.hidden.includes('mixesForYou'),
+      showSpeedDial: !saved.hidden.includes('speedDial'),
+    });
+  };
+
+  return {
   theme: 'dark',
   seedColor: '#cbb9f5',
   dynamicColorFromArt: true,
@@ -1128,8 +1156,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   waybarExport: true,
   spotifyRatio: Math.max(0, Math.min(100, readStoredNumber('archivetune_spotify_ratio', 50))),
   recommendationMode: readStoredString('archivetune_rec_mode', ['smart', 'fresh30', 'deep60'] as const, 'smart'),
-  showMixesForYou: readStoredBoolean('archivetune_show_mixes_for_you', true),
-  showSpeedDial: readStoredBoolean('archivetune_show_speed_dial', true),
+  homeLayout: initialHomeLayout,
+  showMixesForYou: !initialHomeLayout.hidden.includes('mixesForYou'),
+  showSpeedDial: !initialHomeLayout.hidden.includes('speedDial'),
   toasts: [],
   contextMenu: null,
   sourceSwitcherTrack: null,
@@ -1222,13 +1251,26 @@ export const useUIStore = create<UIState>((set, get) => ({
     try { localStorage.setItem('archivetune_rec_mode', recommendationMode); } catch { /* ignore */ }
     set({ recommendationMode });
   },
+  toggleHomeSection: (id) => {
+    applyHomeLayout(toggleHomeSectionLayout(get().homeLayout, id));
+  },
+  moveHomeSection: (id, delta) => {
+    applyHomeLayout(moveHomeSectionLayout(get().homeLayout, id, delta));
+  },
+  setHomeOrder: (ids) => {
+    applyHomeLayout(reorderHomeLayout(get().homeLayout, ids));
+  },
+  setHomeDensity: (density) => {
+    applyHomeLayout(setHomeDensityLayout(get().homeLayout, density));
+  },
+  resetHomeLayout: () => {
+    applyHomeLayout(getDefaultHomeLayout());
+  },
   setShowMixesForYou: (showMixesForYou) => {
-    try { localStorage.setItem('archivetune_show_mixes_for_you', String(showMixesForYou)); } catch { /* ignore */ }
-    set({ showMixesForYou });
+    applyHomeLayout(setHomeSectionVisibility(get().homeLayout, 'mixesForYou', showMixesForYou));
   },
   setShowSpeedDial: (showSpeedDial) => {
-    try { localStorage.setItem('archivetune_show_speed_dial', String(showSpeedDial)); } catch { /* ignore */ }
-    set({ showSpeedDial });
+    applyHomeLayout(setHomeSectionVisibility(get().homeLayout, 'speedDial', showSpeedDial));
   },
   toggleQueueDrawer: () => set((s) => ({ queueDrawerOpen: !s.queueDrawerOpen })),
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
@@ -1260,7 +1302,8 @@ export const useUIStore = create<UIState>((set, get) => ({
     }
     window.electronAPI?.db?.updateSettings(partial);
   },
-}));
+  };
+});
 
 export async function extractArtworkColors(imageUrl: string, seedColor: string) {
   let palette = await extractPaletteFromArtwork(imageUrl, seedColor);
