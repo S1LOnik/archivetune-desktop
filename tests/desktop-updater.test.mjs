@@ -119,6 +119,7 @@ test('replaces an AppImage only after verifying the download', async t => {
   t.after(() => rm(root, { force: true, recursive: true }));
   const image = path.join(root, 'ArchiveTune.AppImage');
   await writeFile(image, 'original', { mode: 0o755 });
+  const originalMode = (await stat(image)).mode & 0o777;
   const details = mockDownload(t, appImage, Buffer.from('new AppImage'));
   await assert.rejects(
     installAppImage(image, { ...details, digest: 'sha256:' + '0'.repeat(64) }, 'ArchiveTune test', () => {}),
@@ -128,7 +129,7 @@ test('replaces an AppImage only after verifying the download', async t => {
   const progress = [];
   assert.equal(await installAppImage(image, details, 'ArchiveTune test', (_message, value) => progress.push(value)), image);
   assert.equal(await readFile(image, 'utf8'), 'new AppImage');
-  assert.equal((await stat(image)).mode & 0o777, 0o755);
+  assert.equal((await stat(image)).mode & 0o777, originalMode);
   assert.ok(progress.includes(100));
 });
 
