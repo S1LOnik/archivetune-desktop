@@ -3,7 +3,11 @@ import { Minus, Square, X } from 'lucide-react';
 import { version } from '../../../package.json';
 
 export default function TitleBar() {
-  const isMac = window.electronAPI?.platform === 'darwin';
+  const platform = window.electronAPI?.platform;
+  if (platform === 'linux') return null;
+
+  const isMac = platform === 'darwin';
+  const isWin = platform === 'win32';
   return (
     <div
       className={`flex items-center justify-between h-9 pr-4 bg-surface-container/70 backdrop-blur-xl flex-shrink-0 select-none z-50 ${isMac ? 'pl-24' : 'pl-4'}`}
@@ -19,7 +23,7 @@ export default function TitleBar() {
         </span>
       </div>
 
-      {!isMac && <div
+      {isWin && <div
         className="flex items-center gap-1"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
