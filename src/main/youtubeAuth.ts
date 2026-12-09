@@ -129,7 +129,7 @@ export async function innerTubePost<T = any>(
     client: {
       clientName: 'WEB_REMIX',
       clientVersion: YTM_CLIENT_VERSION,
-      hl: 'ru',
+      hl: 'en',
       gl: 'US',
       ...(acc?.visitorData ? { visitorData: acc.visitorData } : {}),
     },
@@ -612,7 +612,7 @@ export function setupYouTubeAuthIPC(): void {
       const authWin = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в YouTube Music — ArchiveTune Desktop',
+        title: 'Sign in to YouTube Music — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -752,7 +752,7 @@ export function setupYouTubeAuthIPC(): void {
         }
         if (!finished) {
           finished = true;
-          resolve({ ok: false, error: 'Окно входа YouTube Music было закрыто.' });
+          resolve({ ok: false, error: 'YouTube Music sign-in window was closed.' });
         }
       });
 

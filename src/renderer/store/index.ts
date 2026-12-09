@@ -250,7 +250,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsWordByWord: true,
   lyricsRomanize: true,
   lyricsTranslate: false,
-  lyricsTranslateLang: 'ru',
+  lyricsTranslateLang: 'en',
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
@@ -942,7 +942,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 
       await Promise.allSettled(tasks);
       if (forceAll) {
-        useUIStore.getState().pushToast('Библиотека синхронизирована (Spotify + YTM + SC)', 'info');
+        useUIStore.getState().pushToast('Library synced (Spotify + YTM + SC)', 'info');
       }
     } finally {
       set({ syncingAll: false });
@@ -1401,7 +1401,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       lyricsWordByWord: s.lyricsWordByWord ?? true,
       lyricsRomanize: s.lyricsRomanize ?? true,
       lyricsTranslate: s.lyricsTranslate ?? false,
-      lyricsTranslateLang: s.lyricsTranslateLang ?? 'ru',
+      lyricsTranslateLang: s.lyricsTranslateLang ?? 'en',
       sponsorBlockEnabled: s.sponsorBlockEnabled ?? true,
       sponsorBlockCategories: s.sponsorBlockCategories ?? [
         'sponsor',

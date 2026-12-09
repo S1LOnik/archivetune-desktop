@@ -557,7 +557,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
 
   const hasSpotify = tracks.some((t) => t.source === 'spotify' || t.id.startsWith('spotify:'));
   const hasYouTube = tracks.some((t) => t.source === 'youtube');
-  const youtubeLabel = source === 'history_radio' ? 'Подборка по истории YouTube Music' : 'YouTube Music';
+  const youtubeLabel = source === 'history_radio' ? 'Based on your YouTube Music history' : 'YouTube Music';
   const sourceLabel = hasSpotify
     ? hasYouTube
       ? `${youtubeLabel} · Spotify`
@@ -565,10 +565,10 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
     : youtubeLabel;
 
   return (
-    <section className="featured-section" aria-label="Рекомендованные треки">
+    <section className="featured-section" aria-label="Featured tracks">
       <div className="featured-header">
         <div>
-          <h2>Для вас</h2>
+          <h2>For You</h2>
           <p className="featured-subtitle">{sourceLabel}</p>
         </div>
         <div className="featured-controls">
@@ -616,7 +616,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
         }}
         onScroll={onScroll}
         role="region"
-        aria-label="Лента рекомендованных треков"
+        aria-label="Featured tracks carousel"
         tabIndex={-1}
         onKeyDown={(e) => {
           if (e.key === 'ArrowLeft') {
@@ -647,7 +647,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
               aria-busy={isLoading || undefined}
               aria-current={virtualIndex === selectedVirtual ? 'true' : undefined}
               tabIndex={virtualIndex === selectedVirtual ? 0 : -1}
-              aria-label={`Воспроизвести ${track.title}, ${track.artist}`}
+              aria-label={`Play ${track.title}, ${track.artist}`}
               onMouseEnter={() => schedulePreview(track.id, track.source)}
               onMouseLeave={clearPreview}
               onClick={(event) => {

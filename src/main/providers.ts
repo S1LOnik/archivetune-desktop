@@ -742,7 +742,7 @@ async function resolveCandidateDirectStream(
     const ytm = await ytmusicSearchSongs(`${cand.title} ${cand.artist}`, 3);
     if (ytm[0]?.id) {
       const url = await ytmusicGetStreamUrl(ytm[0].id);
-      if (url) return { url, qualityLabel: 'YouTube Music • подбор по Spotify', lossless: false };
+      if (url) return { url, qualityLabel: 'YouTube Music • matched via Spotify', lossless: false };
     }
   }
   return null;
@@ -929,9 +929,9 @@ export async function resolveUniversalStream(
         const actualSource = resolved.actualSource || source;
         const switched = actualSource !== track.source;
         let switchedReason: string | undefined;
-        if (forceSource) switchedReason = `Ручное переключение → ${resolved.qualityLabel}`;
-        else if (switched && actualSource === 'spotify' && source === chain[0]) switchedReason = 'Воспроизведение из Spotify';
-        else if (switched) switchedReason = `${resolved.lossless ? 'Авто-апгрейд' : 'Fallback'} → ${resolved.qualityLabel}`;
+        if (forceSource) switchedReason = `Manual switch → ${resolved.qualityLabel}`;
+        else if (switched && actualSource === 'spotify' && source === chain[0]) switchedReason = 'Playing from Spotify';
+        else if (switched) switchedReason = `${resolved.lossless ? 'Auto-upgrade' : 'Fallback'} → ${resolved.qualityLabel}`;
         const outcome: SmartStreamResolution = {
           streamUrl: resolved.url,
           spotifyId: resolved.spotifyId,
@@ -966,10 +966,10 @@ export async function resolveUniversalStream(
       lossless: false,
       switched: false,
       error: externalSignal?.aborted
-        ? 'Запрос отменён'
+        ? 'Request cancelled'
         : forceSource
-          ? `Источник ${forceSource.toUpperCase()} не смог открыть трек.`
-          : 'Не удалось открыть трек из доступных источников.',
+          ? `${forceSource.toUpperCase()} source could not open this track.`
+          : 'Could not play track from available sources.',
     };
   })();
 

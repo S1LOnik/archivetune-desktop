@@ -202,7 +202,7 @@ async function refreshWebToken(): Promise<string> {
       if (!resolved) {
         resolved = true;
         cleanup();
-        reject(new Error('Не удалось обновить токен Spotify. Пожалуйста, войдите заново.'));
+        reject(new Error('Failed to refresh Spotify token. Please sign in again.'));
       }
     }, 15000);
 
@@ -613,7 +613,7 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
           duration: parsed.duration,
           thumbnail: parsed.thumbnail,
           source: 'spotify',
-          qualityLabel: 'Каталог Spotify • подбор аудио',
+          qualityLabel: 'Spotify Catalog • matched audio',
           codec: 'Vorbis',
           lossless: false,
         });
@@ -642,7 +642,7 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
       duration: Math.round((track.duration_ms || 0) / 1000),
       thumbnail: track.album?.images?.[0]?.url,
       source: 'spotify',
-      qualityLabel: 'Каталог Spotify • подбор аудио',
+      qualityLabel: 'Spotify catalog • audio match',
       codec: 'Vorbis',
       lossless: false,
     }));
@@ -699,7 +699,7 @@ export function setupSpotifyIPC(): void {
       const authWindow = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в Spotify — ArchiveTune Desktop',
+        title: 'Sign in to Spotify — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -885,7 +885,7 @@ export function setupSpotifyIPC(): void {
       authWindow.on('closed', () => {
         cleanup();
         if (!resolved) {
-          resolve({ ok: false, error: 'Окно входа Spotify было закрыто.' });
+          resolve({ ok: false, error: 'Spotify sign-in window was closed.' });
         }
       });
     });
@@ -893,13 +893,13 @@ export function setupSpotifyIPC(): void {
 
   ipcMain.handle('spotify:connectManual', async (_e, rawInput: string) => {
     const input = rawInput.trim();
-    if (!input) return { ok: false, error: 'Введите куки sp_dc или Bearer-токен Spotify.' };
+    if (!input) return { ok: false, error: 'Enter a Spotify sp_dc cookie or Bearer token.' };
 
     if (/^[0-9a-fA-F]{32}$/.test(input)) {
       return {
         ok: false,
         error:
-          'Это Client ID (32 символа), а не сессионный куки sp_dc. Нажмите «Войти (WebWindow)» или вставьте значение куки sp_dc (начинается с AQ...).',
+          'That is a 32-character Client ID, not an sp_dc session cookie. Click "Sign in (WebWindow)" or paste your sp_dc cookie value (starts with AQ...).',
       };
     }
 
@@ -923,7 +923,7 @@ export function setupSpotifyIPC(): void {
         });
         return { ok: true, user: getStoredConfig().user };
       } catch (err: any) {
-        return { ok: false, error: `Невалидный Bearer-токен: ${err.message}` };
+        return { ok: false, error: `Invalid Bearer token: ${err.message}` };
       }
     }
 
@@ -931,7 +931,7 @@ export function setupSpotifyIPC(): void {
     if (cleanCookie.length < 40) {
       return {
         ok: false,
-        error: 'Слишком короткое значение sp_dc (куки sp_dc обычно длиннее 80 символов и начинается с AQ...).',
+        error: 'sp_dc value is too short (sp_dc cookies are usually over 80 characters and start with AQ...).',
       };
     }
 
@@ -966,7 +966,7 @@ export function setupSpotifyIPC(): void {
     } catch (err: any) {
       return {
         ok: false,
-        error: err.message || 'Не удалось авторизоваться по куки sp_dc.',
+        error: err.message || 'Failed to authenticate with sp_dc cookie.',
       };
     }
   });

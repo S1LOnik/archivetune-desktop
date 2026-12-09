@@ -29,16 +29,16 @@ export default function ArtistPage() {
   }, [id]);
 
   if (loading) {
-    return <div className="p-8 text-sm text-on-surface-variant">Загрузка профиля артиста...</div>;
+    return <div className="p-8 text-sm text-on-surface-variant">Loading artist profile...</div>;
   }
 
   if (!artist) {
     return (
       <div className="p-8 space-y-3">
         <button onClick={() => navigate(-1)} className="text-xs text-primary flex items-center gap-1">
-          <ArrowLeft size={14} /> Назад
+          <ArrowLeft size={14} /> Back
         </button>
-        <p className="text-sm text-on-surface-variant">Артист не найден.</p>
+        <p className="text-sm text-on-surface-variant">Artist not found.</p>
       </div>
     );
   }
@@ -49,7 +49,7 @@ export default function ArtistPage() {
         onClick={() => navigate(-1)}
         className="text-xs font-semibold text-on-surface-variant hover:text-on-surface flex items-center gap-1.5"
       >
-        <ArrowLeft size={15} /> Назад
+        <ArrowLeft size={15} /> Back
       </button>
 
       <div className="flex items-center gap-6 bg-surface-container rounded-3xl p-6  ">
@@ -64,7 +64,7 @@ export default function ArtistPage() {
         </div>
         <div className="space-y-2">
           <span className="text-[11px] font-bold uppercase tracking-widest text-primary">
-            Исполнитель
+            Artist
           </span>
           <h1 className="text-3xl font-black text-on-surface">{artist.name}</h1>
           {artist.subscribers && (
@@ -75,7 +75,7 @@ export default function ArtistPage() {
               onClick={() => void playFromQueue(artist.songs, 0)}
               className="mt-2 px-5 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 shadow-lg"
             >
-              <Play size={15} /> Играть популярное
+              <Play size={15} /> Play Top Tracks
             </button>
           )}
         </div>
@@ -84,7 +84,7 @@ export default function ArtistPage() {
       {artist.songs.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-            Популярные треки
+            Top Tracks
           </h2>
           {artist.songs.map((t, i) => (
             <TrackRow key={`${t.id}_${i}`} track={t} index={i} showIndex queue={artist.songs} />
@@ -95,7 +95,7 @@ export default function ArtistPage() {
       {artist.albums.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-            <Disc size={15} className="text-primary" /> Дискография и релизы
+            <Disc size={15} className="text-primary" /> Discography & Releases
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-4">
             {artist.albums.map((al, i) => (

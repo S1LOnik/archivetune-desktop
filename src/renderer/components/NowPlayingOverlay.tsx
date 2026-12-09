@@ -75,12 +75,12 @@ function formatTimecode(seconds: number): string {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SLEEP_TIMER_OPTIONS: Array<{ label: string; value: number | 'track' | null }> = [
-  { label: 'Выключить', value: null },
-  { label: '15 мин', value: 15 },
-  { label: '30 мин', value: 30 },
-  { label: '45 мин', value: 45 },
-  { label: '60 мин', value: 60 },
-  { label: 'До конца трека', value: 'track' },
+  { label: 'Off', value: null },
+  { label: '15 min', value: 15 },
+  { label: '30 min', value: 30 },
+  { label: '45 min', value: 45 },
+  { label: '60 min', value: 60 },
+  { label: 'End of track', value: 'track' },
 ];
 
 const PLAYER_STYLES: Array<{ id: PlayerStyleId; label: string; badge: string }> = [
@@ -315,7 +315,7 @@ export default function NowPlayingOverlay() {
   const handleDownload = async () => {
     if (downloadState === 'downloading' || !currentTrack) return;
     setDownloadState('downloading');
-    setDownloadMsg(`Сохранение ${downloadFormat.toUpperCase()}...`);
+    setDownloadMsg(`Saving ${downloadFormat.toUpperCase()}...`);
     try {
       const { embedMetadataAndLyrics } = useUIStore.getState();
       let lrcContent: string | undefined;
@@ -337,16 +337,16 @@ export default function NowPlayingOverlay() {
       const res = await downloadCurrentTrack(downloadFormat, lrcContent);
       if (res?.ok) {
         setDownloadState('done');
-        setDownloadMsg([res.filePath ? `Сохранено: ${res.filePath}` : 'Файл сохранён', res.warning].filter(Boolean).join(' · '));
+        setDownloadMsg([res.filePath ? `Saved: ${res.filePath}` : 'File saved', res.warning].filter(Boolean).join(' · '));
         setTimeout(() => setDownloadState('idle'), 5000);
       } else {
         setDownloadState('error');
-        setDownloadMsg(res?.error || 'Ошибка при скачивании трека');
+        setDownloadMsg(res?.error || 'Failed to download track');
         setTimeout(() => setDownloadState('idle'), 5000);
       }
     } catch (err: any) {
       setDownloadState('error');
-      setDownloadMsg(err?.message || 'Ошибка при скачивании трека');
+      setDownloadMsg(err?.message || 'Failed to download track');
       setTimeout(() => setDownloadState('idle'), 5000);
     }
   };
@@ -554,7 +554,7 @@ export default function NowPlayingOverlay() {
         }`}
       >
         <Sparkles size={13} />
-        <span>Нормализация</span>
+        <span>Normalization</span>
       </button>
 
       {/* Sleep Timer */}
@@ -573,10 +573,10 @@ export default function NowPlayingOverlay() {
           <Moon size={13} />
           <span>
             {sleepAfterTrack
-              ? 'До конца трека'
+              ? 'End of track'
               : sleepTimerRemainingSec !== null
-                ? `${Math.ceil(sleepTimerRemainingSec / 60)} мин`
-                : 'Таймер сна'}
+                ? `${Math.ceil(sleepTimerRemainingSec / 60)} min`
+                : 'Sleep timer'}
           </span>
         </button>
         {showSleepMenu && (
@@ -629,7 +629,7 @@ export default function NowPlayingOverlay() {
             ? 'bg-primary text-on-primary'
             : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
         }`}
-        title="Повтор фрагмента. Нажмите для установки начала, конца и сброса"
+        title="A-B repeat. Click to set start, end, and reset"
       >
         <Repeat1 size={13} />
         <span>
@@ -646,7 +646,7 @@ export default function NowPlayingOverlay() {
         <div className="flex items-center bg-surface-container-high rounded-full p-0.5">
           <select
             value={downloadFormat}
-            aria-label="Формат загрузки"
+            aria-label="Download format"
             onChange={(e) => setDownloadFormat(e.target.value as 'mp3' | 'flac' | 'opus')}
             className="bg-transparent text-[11px] font-bold text-primary pl-2.5 pr-1 py-1 outline-none cursor-pointer"
           >
@@ -675,10 +675,10 @@ export default function NowPlayingOverlay() {
             />
             <span>
               {downloadState === 'downloading'
-                ? 'Скачиваем…'
+                ? 'Downloading…'
                 : downloadState === 'done'
-                  ? 'Скачано'
-                  : 'Скачать'}
+                  ? 'Downloaded'
+                  : 'Download'}
             </span>
           </button>
         </div>
@@ -693,7 +693,7 @@ export default function NowPlayingOverlay() {
         className={`p-2 rounded-full transition-colors ${
           shuffle ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
         }`}
-        title="Перемешивание" aria-pressed={shuffle}
+        title="Shuffle" aria-pressed={shuffle}
       >
         <Shuffle size={19} />
       </button>
@@ -704,8 +704,8 @@ export default function NowPlayingOverlay() {
         transition={controlTransition}
         onClick={handleInstantPrev}
         className="p-2.5 text-on-surface hover:text-primary transition-colors"
-        title="Предыдущий трек"
-        aria-label="Предыдущий трек"
+        title="Previous track"
+        aria-label="Previous track"
       >
         <SkipBack size={28} aria-hidden="true" />
       </motion.button>
@@ -722,7 +722,7 @@ export default function NowPlayingOverlay() {
         }}
         aria-disabled={loading}
         aria-busy={loading}
-        aria-label={loading ? 'Запускаем трек…' : playbackError ? 'Повторить запуск' : isPlaying ? 'Пауза' : 'Воспроизвести'}
+        aria-label={loading ? 'Starting track…' : playbackError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
         className={`playback-trigger ${playSize} ${playColor} flex items-center justify-center shadow-xl shadow-primary/30 hover:opacity-95 ${loading ? 'opacity-85 cursor-wait' : ''}`}
       >
         <PlaybackPulse />
@@ -744,8 +744,8 @@ export default function NowPlayingOverlay() {
         transition={controlTransition}
         onClick={handleInstantNext}
         className="p-2.5 text-on-surface hover:text-primary transition-colors"
-        title="Следующий трек"
-        aria-label="Следующий трек"
+        title="Next track"
+        aria-label="Next track"
       >
         <SkipForward size={28} aria-hidden="true" />
       </motion.button>
@@ -757,7 +757,7 @@ export default function NowPlayingOverlay() {
             ? 'text-primary bg-primary/15'
             : 'text-on-surface-variant hover:text-on-surface'
         }`}
-        title={`Повтор · ${REPEAT_LABELS[repeat]}`}
+        title={`Repeat · ${REPEAT_LABELS[repeat]}`}
       >
         <Repeat size={19} />
         {repeat === 'one' && (
@@ -777,24 +777,24 @@ export default function NowPlayingOverlay() {
             <div>
               <h3 className="text-base font-bold text-on-surface flex items-center gap-2">
                 <Sliders size={18} className="text-primary" />
-                <span>Эквалайзер и переходы</span>
+                <span>Equalizer &amp; Transitions</span>
               </h3>
             </div>
             <button
               onClick={() => setShowDspModal(false)}
               className="text-xs px-3 py-1 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface"
             >
-              К тексту песни
+              Back to lyrics
             </button>
           </div>
 
           <div className="flex items-center justify-between p-4 rounded-2xl bg-surface-container-high/80  ">
             <div>
               <p className="text-sm font-bold text-on-surface">
-                Автосведение
+                AutoMix
               </p>
               <p className="text-xs text-on-surface-variant mt-0.5">
-                Подбирает переходы по ритму треков и убирает паузы
+                Beat-matches transitions between tracks and removes silence gaps
               </p>
             </div>
             <button
@@ -805,7 +805,7 @@ export default function NowPlayingOverlay() {
                   : 'bg-surface-container-highest text-on-surface-variant'
               }`}
             >
-              {smartDjAutomix ? 'Включено' : 'Выключено'}
+              {smartDjAutomix ? 'Enabled' : 'Disabled'}
             </button>
           </div>
 
@@ -813,7 +813,7 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-3">
                 <span className="text-sm font-bold text-on-surface">
-                  10-полосный эквалайзер
+                  10-Band Equalizer
                 </span>
                 <button
                   onClick={() => setEqualizerState(!eqEnabled, eqBands, eqPreset)}
@@ -823,7 +823,7 @@ export default function NowPlayingOverlay() {
                       : 'bg-surface-container-highest text-on-surface-variant'
                   }`}
                 >
-                  {eqEnabled ? 'Включён' : 'Выключен'}
+                  {eqEnabled ? 'On' : 'Off'}
                 </button>
               </div>
 
@@ -874,11 +874,11 @@ export default function NowPlayingOverlay() {
           </div>
 
           <div className="p-4 rounded-2xl bg-surface-container-high/80   space-y-3 text-xs">
-            <div className="font-bold text-on-surface text-sm">Эффекты</div>
+            <div className="font-bold text-on-surface text-sm">Effects</div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Высота тона</span>
+                  <span className="text-on-surface-variant">Pitch</span>
                   <span className="font-bold text-primary">
                     {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
                   </span>
@@ -895,7 +895,7 @@ export default function NowPlayingOverlay() {
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Усиление баса</span>
+                  <span className="text-on-surface-variant">Bass boost</span>
                   <span className="font-bold text-primary">+{bassBoost} dB</span>
                 </div>
                 <input
@@ -910,7 +910,7 @@ export default function NowPlayingOverlay() {
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Ширина стерео</span>
+                  <span className="text-on-surface-variant">Stereo width</span>
                   <span className="font-bold text-primary">{Math.round(stereoWidener * 100)}%</span>
                 </div>
                 <input
@@ -934,7 +934,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-surface-container text-on-surface-variant'
                 }`}
               >
-                Пропуск тишины
+                Skip silence
               </button>
               <button
                 aria-pressed={audioCompressor}
@@ -945,7 +945,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-surface-container text-on-surface-variant'
                 }`}
               >
-                Компрессор
+                Compressor
               </button>
             </div>
           </div>
@@ -966,7 +966,7 @@ export default function NowPlayingOverlay() {
                 className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-500/10"
               >
                 <Trash2 size={12} />
-                Очистить очередь
+                Clear queue
               </button>
             )}
           </div>
@@ -1046,7 +1046,7 @@ export default function NowPlayingOverlay() {
         <div className="flex items-center justify-between pb-3 mb-2   flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-on-surface uppercase tracking-wider">
-              Текст песни
+              Lyrics
             </span>
             {lyricsSource && lyricsSource !== 'none' && lyricsSource !== 'Searching 10+ providers...' && (
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
@@ -1065,7 +1065,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-surface-container-high text-on-surface-variant'
                 }`}
               >
-                По словам
+                Word-by-word
               </button>
             )}
             <button
@@ -1076,7 +1076,7 @@ export default function NowPlayingOverlay() {
                   : 'bg-surface-container-high text-on-surface-variant'
               }`}
             >
-              Транслитерация
+              Romanize
             </button>
             <button
               onClick={() => setLyricsTranslate(!lyricsTranslate)}
@@ -1087,7 +1087,7 @@ export default function NowPlayingOverlay() {
               }`}
             >
               <Languages size={12} />
-              <span>Перевод</span>
+              <span>Translate</span>
             </button>
             <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
               <button
@@ -1119,7 +1119,7 @@ export default function NowPlayingOverlay() {
                 <button
                   key={sz}
                   onClick={() => setLyricsFontSize(sz)}
-                  title={sz === 'small' ? 'Мелкий шрифт' : sz === 'medium' ? 'Средний шрифт' : 'Крупный шрифт'}
+                  title={sz === 'small' ? 'Small font' : sz === 'medium' ? 'Medium font' : 'Large font'}
                   className={`px-2 py-0.5 rounded text-[11px] font-black uppercase transition-all ${
                     lyricsFontSize === sz
                       ? 'bg-primary text-on-primary shadow-sm scale-105'
@@ -1241,8 +1241,8 @@ export default function NowPlayingOverlay() {
               <Layers size={42} className="text-primary/35" />
               <p className="text-sm font-medium">
                 {lyricsSource === 'Searching 10+ providers...'
-                  ? 'Ищем текст песни…'
-                  : 'Текст для этого трека не найден'}
+                  ? 'Searching for lyrics…'
+                  : 'No lyrics found for this track'}
               </p>
             </div>
           )}
@@ -1310,16 +1310,16 @@ export default function NowPlayingOverlay() {
             <button
               onClick={() => setShowNowPlaying(false)}
               className="px-3.5 py-1.5 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary text-on-surface text-xs font-bold   transition inline-flex items-center gap-1.5 shadow-sm"
-              title="Свернуть полноэкранный плеер (Esc)"
+              title="Minimize fullscreen player (Esc)"
             >
               <ChevronDown size={15} />
-              <span>Свернуть (Esc)</span>
+              <span>Minimize (Esc)</span>
             </button>
             <button
               type="button"
               onClick={() => setSourceSwitcherTrack(currentTrack)}
               className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15   hover:bg-primary/25 transition inline-flex items-center gap-1.5"
-              title="Выбрать источник звука"
+              title="Select audio source"
             >
               <ArrowLeftRight size={11} aria-hidden="true" />
               {resolvedSourceBadge || currentTrack.source.toUpperCase()}
@@ -1336,10 +1336,10 @@ export default function NowPlayingOverlay() {
                 <span className="w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" aria-hidden="true" />
                 <span>
                   {loadingStage === 'slow'
-                    ? 'Долгое ожидание источника…'
+                    ? 'Waiting on source…'
                     : loadingStage === 'buffering'
-                      ? 'Запускаем аудио…'
-                      : 'Ищем аудиопоток…'}
+                      ? 'Starting audio…'
+                      : 'Finding audio stream…'}
                 </span>
                 {loadingStage === 'slow' && (
                   <button
@@ -1347,7 +1347,7 @@ export default function NowPlayingOverlay() {
                     onClick={() => setSourceSwitcherTrack(currentTrack)}
                     className="ml-1 px-2 py-0.5 rounded-full bg-amber-500/30 hover:bg-amber-500/45 text-amber-100 font-bold transition"
                   >
-                    Сменить источник
+                    Switch source
                   </button>
                 )}
               </span>
@@ -1364,30 +1364,30 @@ export default function NowPlayingOverlay() {
                   className="px-2 py-0.5 rounded-full bg-red-500/35 hover:bg-red-500/50 text-white font-bold inline-flex items-center gap-1 transition flex-shrink-0"
                 >
                   <RotateCcw size={11} aria-hidden="true" />
-                  Повторить
+                  Retry
                 </button>
                 <button
                   type="button"
                   onClick={() => setSourceSwitcherTrack(currentTrack)}
                   className="px-2 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
                 >
-                  Источник
+                  Source
                 </button>
               </span>
             )}
             <button
               onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
               className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 text-on-surface-variant hover:text-primary   transition inline-flex items-center gap-1"
-              title="Спектр звука"
+              title="Audio spectrum"
             >
               <Activity size={11} />
-              Спектр
+              Spectrum
             </button>
 
             {automixing && (
               <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300   animate-pulse flex items-center gap-1">
                 <Disc3 size={12} className="animate-spin" />
-                Переход между треками
+                Crossfading tracks
               </span>
             )}
 
@@ -1431,20 +1431,20 @@ export default function NowPlayingOverlay() {
                   ? 'bg-primary/20 text-primary  '
                   : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
               }`}
-              title="Эквалайзер и переходы"
+              title="Equalizer & transitions"
             >
               <Sliders size={14} />
-              <span>Звук</span>
+              <span>Audio</span>
             </button>
 
             {lyrics.length > 0 && (
               <button
                 onClick={() => setShowShareModal(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
-                title="Создать карточку с текстом"
+                title="Create lyrics card"
               >
                 <Share2 size={14} />
-                <span>Поделиться</span>
+                <span>Share</span>
               </button>
             )}
 
@@ -1458,7 +1458,7 @@ export default function NowPlayingOverlay() {
               }`}
             >
               <List size={14} />
-              <span>Очередь ({queue.length})</span>
+              <span>Queue ({queue.length})</span>
             </button>
           </div>
         </div>
@@ -1582,7 +1582,7 @@ export default function NowPlayingOverlay() {
                 <div
                   onClick={() => setPlayerStyle('flamingo')}
                   className="w-full rounded-3xl bg-primary/10   px-5 py-3 text-center cursor-pointer hover:bg-primary/15 transition"
-                  title="Нажмите для полного текста"
+                  title="Click for full lyrics"
                 >
                   <p className="text-base font-extrabold text-on-surface truncate">
                     ♪ {lyrics[activeIndex]?.text || lyrics[0]?.text}
@@ -1622,7 +1622,7 @@ export default function NowPlayingOverlay() {
                   <PlaybackPulse />
                   {loading ? <span className="w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
                     : isPlaying ? <Pause size={26} /> : <Play size={26} fill="currentColor" />}
-                  <span>{loading ? 'Запуск…' : isPlaying ? 'Пауза' : 'Воспроизвести'}</span>
+                  <span>{loading ? 'Starting…' : isPlaying ? 'Pause' : 'Play'}</span>
                 </button>
                 <button
                   onClick={handleInstantNext}
@@ -1885,28 +1885,28 @@ export default function NowPlayingOverlay() {
                 className={`w-12 h-12 rounded-full flex flex-col items-center justify-center transition ${
                   liked ? 'bg-pink-500 text-white' : 'bg-surface-container-highest text-on-surface'
                 }`}
-                title="Добавить в любимые"
+                title="Add to liked songs"
               >
                 <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
               </button>
               <button
                 onClick={() => setSourceSwitcherTrack(currentTrack)}
                 className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Выбрать источник звука"
+                title="Select audio source"
               >
                 <ArrowLeftRight size={18} />
               </button>
               <button
                 onClick={() => setShowShareModal(true)}
                 className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Создать карточку с текстом"
+                title="Create lyrics card"
               >
                 <Share2 size={18} />
               </button>
               <button
                 onClick={handleDownload}
                 className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Скачать для прослушивания без интернета"
+                title="Download for offline listening"
               >
                 <Download size={18} />
               </button>
@@ -2003,9 +2003,9 @@ export default function NowPlayingOverlay() {
             <div className="bg-surface-container-high   rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-bold text-on-surface">Карточка с текстом</h3>
+                  <h3 className="text-lg font-bold text-on-surface">Lyrics Card</h3>
                   <p className="text-xs text-on-surface-variant">
-                    Выберите до четырёх строк для карточки.
+                    Select up to 4 lines for your card.
                   </p>
                 </div>
                 <button
@@ -2046,13 +2046,13 @@ export default function NowPlayingOverlay() {
                   onClick={() => setShowShareModal(false)}
                   className="px-4 py-2 rounded-xl text-xs font-semibold bg-surface-container text-on-surface-variant"
                 >
-                  Отмена
+                  Cancel
                 </button>
                 <button
                   onClick={exportLyricsShareCardPng}
                   className="px-5 py-2 rounded-xl text-xs font-bold bg-primary text-on-primary shadow-lg shadow-primary/25"
                 >
-                  Скачать PNG
+                  Download PNG
                 </button>
               </div>
             </div>

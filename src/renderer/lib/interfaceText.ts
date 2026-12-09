@@ -1,17 +1,17 @@
-const numberFormat = new Intl.NumberFormat('ru');
-const pluralRules = new Intl.PluralRules('ru');
+const numberFormat = new Intl.NumberFormat('en');
+const pluralRules = new Intl.PluralRules('en');
 
-export function formatCount(count: number, one: string, few: string, many: string): string {
+export function formatCount(count: number, one: string, other = `${one}s`, many?: string): string {
   const form = pluralRules.select(count);
-  return `${numberFormat.format(count)} ${form === 'one' ? one : form === 'few' ? few : many}`;
+  return `${numberFormat.format(count)} ${form === 'one' ? one : (many ?? other)}`;
 }
 
 export function trackCount(count: number): string {
-  return formatCount(count, 'трек', 'трека', 'треков');
+  return formatCount(count, 'track', 'tracks');
 }
 
 export const REPEAT_LABELS = {
-  none: 'Выключен',
-  all: 'Вся очередь',
-  one: 'Один трек',
+  none: 'Off',
+  all: 'All',
+  one: 'One',
 } as const;

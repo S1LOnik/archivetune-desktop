@@ -195,7 +195,7 @@ class DualDeckMpvPlayer {
     const trackId = meta?.id;
     if (!meta || !meta.title || !meta.artist || meta.source === 'local' || meta.strictSource || this.recoveryRevision === revision) {
       if (revision === this.playbackRevision && this.recoveryRevision !== revision) {
-        this.notifyRecovery(revision, trackId, { loading: false, error: 'Аудиопоток недоступен' });
+        this.notifyRecovery(revision, trackId, { loading: false, error: 'Audio stream unavailable' });
       }
       return { ok: false, error: 'Audio stream unavailable' };
     }
@@ -230,7 +230,7 @@ class DualDeckMpvPlayer {
         this.failedSources.add(meta.source || 'youtube');
         replacement = await resolveUniversalStream(resolveOpts, undefined, [...this.failedSources]);
         if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-        if (!replacement.streamUrl) throw new Error('Доступные источники не смогли восстановить трек');
+        if (!replacement.streamUrl) throw new Error('Available sources could not recover playback');
         result = await this.playAttempt(replacement.streamUrl, {
           ...meta, source: replacement.actualSource, headers: replacement.headers, spotifyId: replacement.spotifyId,
         });
@@ -833,7 +833,7 @@ class DualDeckMpvPlayer {
             await this.sendDeckCommand(deck, ['set_property', 'time-pos', hit.end]);
             if (!isCurrent()) return;
             deck.position = hit.end;
-            this.emitToast(`SponsorBlock: пропущено (${hit.category})`, 'sponsorblock');
+            this.emitToast(`SponsorBlock: skipped (${hit.category})`, 'sponsorblock');
           }
         }
 
@@ -1177,7 +1177,7 @@ class DualDeckMpvPlayer {
           this.sleepTimerEndMs = null;
           await this.pause();
           await this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'volume', this.mpvVolume()]);
-          this.emitToast('Таймер сна: воспроизведение остановлено', 'info');
+          this.emitToast('Sleep timer: playback paused', 'info');
         }
         this.emitSleepUpdate();
       }, 1000);
@@ -1331,14 +1331,14 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           await runFile('ffmpeg', args, options);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-            return { ok: false, error: 'FFmpeg не установлен' };
+            return { ok: false, error: 'FFmpeg is not installed' };
           }
-          return { ok: false, error: 'FFmpeg не удалось сохранить аудио из выбранного источника' };
+          return { ok: false, error: 'FFmpeg failed to save audio from the selected source' };
         }
       } else {
         const id = track.id.replace(/^youtube:/, '');
         if ((source !== 'youtube' && !track.id.startsWith('youtube:')) || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
-          return { ok: false, error: 'Не найден доступный аудиопоток для скачивания' };
+          return { ok: false, error: 'No downloadable audio stream found' };
         }
         const args = ['-x', '--audio-format', format, '-o', path.join(temporaryDir, 'audio.%(ext)s')];
         if (format === 'mp3') args.push('--audio-quality', '320K');
@@ -1349,23 +1349,23 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           return {
             ok: false,
             error: (error as NodeJS.ErrnoException).code === 'ENOENT'
-              ? 'yt-dlp не установлен'
-              : 'YouTube не предоставил аудио для скачивания',
+              ? 'yt-dlp is not installed'
+              : 'YouTube did not provide downloadable audio',
           };
         }
       }
-      if (!(await fs.promises.stat(audio)).size) return { ok: false, error: 'Загруженный аудиофайл пуст' };
+      if (!(await fs.promises.stat(audio)).size) return { ok: false, error: 'Downloaded audio file is empty' };
       await fs.promises.rename(audio, filePath);
       if (track.lrc && settings.embedMetadataAndLyrics) {
         try {
           await fs.promises.writeFile(path.join(directory, `${name}.lrc`), track.lrc, 'utf8');
         } catch {
-          return { ok: true, filePath, warning: 'Не удалось сохранить текст песни' };
+          return { ok: true, filePath, warning: 'Failed to save lyrics file' };
         }
       }
       return { ok: true, filePath };
     } catch {
-      return { ok: false, error: 'Не удалось записать аудиофайл в папку загрузок' };
+      return { ok: false, error: 'Failed to write audio file to the downloads folder' };
     } finally {
       if (temporaryDir) await fs.promises.rm(temporaryDir, { recursive: true, force: true }).catch(() => {});
     }

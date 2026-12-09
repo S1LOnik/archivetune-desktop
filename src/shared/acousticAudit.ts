@@ -63,16 +63,16 @@ export function formatAcousticAuditViewModel(
   let summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
   if (!summary) {
     if (isLosslessOk) {
-      summary = `Высокочастотный спектр сохраняется до ${cutoffKhz} без признаков lossy-среза.`;
+      summary = `High-frequency spectrum preserved up to ${cutoffKhz} with no signs of lossy cutoff.`;
     } else if (isFake) {
-      summary = `Резкий спектральный срез около ${cutoffKhz} — вероятный транскод из сжатого формата.`;
+      summary = `Sharp spectral cutoff around ${cutoffKhz} — likely transcoded from a lossy source.`;
     } else {
-      summary = `Спектральный спад зафиксирован около ${cutoffKhz} (roll-off ${rollOffKhz}).`;
+      summary = `Spectral roll-off detected around ${cutoffKhz} (roll-off ${rollOffKhz}).`;
     }
   }
 
   const hasCodec = typeof raw.codec === 'string' && raw.codec.trim().length > 0;
-  const codecOrStreamTitle = hasCodec ? 'Кодек / Контейнер' : 'Анализ спектра';
+  const codecOrStreamTitle = hasCodec ? 'Codec / Container' : 'Spectrum Analysis';
   const codecOrStreamValue = hasCodec
     ? `${raw.codec!.trim().toUpperCase()} ${raw.declaredLossless ? '(Lossless)' : '(Lossy)'}`
     : isLosslessOk
@@ -91,7 +91,7 @@ export function formatAcousticAuditViewModel(
 
   const bitrateKbps = finiteOrNull(raw.bitrateKbps);
   const highBandRatio = finiteOrNull(raw.highBandEnergyRatio);
-  const rollOffTitle = bitrateKbps !== null ? 'Битрейт / Roll-Off' : 'Roll-Off / ВЧ энергия';
+  const rollOffTitle = bitrateKbps !== null ? 'Bitrate / Roll-Off' : 'Roll-Off / HF Energy';
   const rollOffValue =
     bitrateKbps !== null
       ? `${bitrateKbps} kbps • ${rollOffKhz}`

@@ -28,7 +28,7 @@ function shutdown() {
 function start(): ChildProcess | null {
   if(child && !child.killed) return child;
   const dir = candidates().find(p => fs.existsSync(path.join(p,'archivetune-spotify.jar')));
-  if(!dir) { lastError='Аудиодвижок Spotify не собран'; return null; }
+  if(!dir) { lastError='Spotify audio engine is not built'; return null; }
   const proc=spawn('java',['-Dorg.slf4j.simpleLogger.defaultLogLevel=off','-cp',path.join(dir,'*'),'ArchiveTuneSpotify'],{stdio:['pipe','pipe','ignore']});
   child=proc;
   proc.stdin?.on('error',()=>{if(child===proc)shutdown();});
@@ -37,11 +37,11 @@ function start(): ChildProcess | null {
       const result=JSON.parse(line);const request=pending.get(result.requestId);
       if(!request)return;
       pending.delete(result.requestId);clearTimeout(request.timer);
-      if(result.ok){connected=true;lastError='';}else{const code = typeof result.code === 'string' && /^[A-Za-z][A-Za-z0-9]{0,80}$/.test(result.code) ? ` (${result.code})` : '';lastError=result.httpStatus ? `Spotify отклонил аудиозапрос (HTTP ${Number(result.httpStatus)})` : `Не удалось открыть нативное аудио${code}: проверьте соединение и доступ аккаунта`;if ([401, 429].includes(Number(result.httpStatus))) cooldownUntil = Date.now() + 10000;}
+      if(result.ok){connected=true;lastError='';}else{const code = typeof result.code === 'string' && /^[A-Za-z][A-Za-z0-9]{0,80}$/.test(result.code) ? ` (${result.code})` : '';lastError=result.httpStatus ? `Spotify rejected the audio request (HTTP ${Number(result.httpStatus)})` : `Could not open native audio${code}: check your connection and account access`;if ([401, 429].includes(Number(result.httpStatus))) cooldownUntil = Date.now() + 10000;}
       request.resolve(result);
     }catch{/* Ignore non-protocol diagnostic output. */}
   });
-  const ended=()=>{if(child===proc){lastError='Аудиодвижок Spotify недоступен: требуется Java 17+';cooldownUntil=Date.now()+10000;shutdown();}};
+  const ended=()=>{if(child===proc){lastError='Spotify audio engine unavailable: requires Java 17+';cooldownUntil=Date.now()+10000;shutdown();}};
   proc.on('error',ended);proc.on('exit',ended);
   return proc;
 }
@@ -90,7 +90,7 @@ function requestNative(
       }
       options.signal?.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => {
-        lastError = 'Spotify не ответил вовремя';
+        lastError = 'Spotify timed out';
         cooldownUntil = Date.now() + 10000;
         shutdown();
       }, 12000);
@@ -169,7 +169,7 @@ export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredenti
     shutdown();
     const track = getDb().likedSongs.find((t) => /^spotify:(track:)?[A-Za-z0-9]{22}$/.test(t.id));
     const auth = await credentials();
-    if (!auth) return { ok: false, error: 'Сначала войдите в Spotify через OAuth или sp_dc' };
+    if (!auth) return { ok: false, error: 'Sign in to Spotify first via OAuth or sp_dc' };
     const testId = track?.id || 'spotify:track:3XvMSVOIQOJ56fObAhs8eY';
     const result = await resolveNativeSpotify(testId, auth);
     if (result) {
@@ -178,7 +178,7 @@ export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredenti
       lastError = '';
       return { ok: true };
     }
-    return { ok: false, error: lastError || 'Spotify не предоставил нативный аудиопоток' };
+    return { ok: false, error: lastError || 'Spotify did not provide a native audio stream' };
   });
   ipcMain.handle('spotify:nativeDisable',()=>{updateSettings({nativeSpotifyEnabled:false});shutdown();return {ok:true};});
   app.on('before-quit',shutdown);

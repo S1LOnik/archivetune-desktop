@@ -49,11 +49,11 @@ export class OfflineLibrary {
         const args = ['-nostdin', '-v', 'error', '-y'];
         if (headers && Object.keys(headers).length) args.push('-headers', Object.entries(headers).map(([k,v]) => `${k}: ${v}\r\n`).join(''));
         args.push('-i', url, '-map', '0:a:0', '-vn', '-c:a', 'copy', '-metadata', `title=${track.title}`, '-metadata', `artist=${track.artist}`, temporary);
-        await new Promise<void>((resolve, reject) => execFile('ffmpeg', args, { timeout: 180000, signal }, err => err ? reject(new Error('Не удалось сохранить аудио офлайн')) : resolve()));
+        await new Promise<void>((resolve, reject) => execFile('ffmpeg', args, { timeout: 180000, signal }, err => err ? reject(new Error('Failed to save audio offline')) : resolve()));
         let bytes = fs.statSync(temporary).size;
-        if (!bytes) throw new Error('Аудиофайл пуст');
+        if (!bytes) throw new Error('Audio file is empty');
         const cover = track.thumbnail ? await readArtwork(track.thumbnail, signal) : null;
-        if (signal?.aborted) throw new Error('Сохранение отменено');
+        if (signal?.aborted) throw new Error('Save cancelled');
         if (cover) { fs.writeFileSync(coverPath, cover); bytes += cover.length; }
         fs.renameSync(temporary, filePath);
         // Do not persist short-lived signed stream URLs or request headers.
@@ -78,7 +78,7 @@ export class OfflineLibrary {
   }
   remove(id: string): void {
     const key = this.key(id);
-    if (this.pending.has(key)) throw new Error('Дождитесь завершения сохранения');
+    if (this.pending.has(key)) throw new Error('Wait for the download to finish');
     const entry = this.entries[key];
     if (entry && path.dirname(entry.filePath) === this.root) fs.rmSync(entry.filePath, { force: true });
     fs.rmSync(path.join(this.root, key + '.cover.png'), { force: true });
@@ -101,7 +101,7 @@ export function setupOfflineIPC(resolve: (track: PersistedTrack) => Promise<{ st
       const existing = library.find(track.id);
       if (existing) return { ok: true, entry: existing };
       const stream = await resolve(track);
-      if (!stream.streamUrl) throw new Error('Не найден доступный аудиопоток');
+      if (!stream.streamUrl) throw new Error('No audio stream available');
       return { ok: true, entry: await library.save(track, stream.streamUrl, stream.headers) };
     } catch (error: any) { return { ok: false, error: error.message }; }
   });

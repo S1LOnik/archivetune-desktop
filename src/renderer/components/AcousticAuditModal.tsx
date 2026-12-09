@@ -56,13 +56,13 @@ export default function AcousticAuditModal() {
               Acoustic Quality Auditor (FFT 4096)
             </h2>
             <p className="text-xs text-on-surface-variant mt-0.5 truncate max-w-sm">
-              {auditTarget.track?.title || 'Неизвестный трек'} — {auditTarget.track?.artist || 'Неизвестный исполнитель'}
+              {auditTarget.track?.title || 'Unknown Track'} — {auditTarget.track?.artist || 'Unknown Artist'}
             </p>
           </div>
           <button
             onClick={() => setAuditTarget(null)}
             className="p-1.5 rounded-xl hover:bg-surface-container-high text-on-surface-variant"
-            aria-label="Закрыть"
+            aria-label="Close"
           >
             <X size={16} />
           </button>
@@ -70,11 +70,11 @@ export default function AcousticAuditModal() {
 
         {loading ? (
           <div className="py-10 text-center text-sm text-on-surface-variant">
-            Декодирование PCM сегмента и расчёт спектрального cutoff...
+            Decoding PCM segment and calculating spectral cutoff...
           </div>
         ) : !view ? (
           <div className="py-8 text-center text-sm text-on-surface-variant">
-            Не удалось выполнить FFT-анализ активного потока.
+            Failed to run FFT analysis on the active stream.
           </div>
         ) : (
           <div className="space-y-4">
@@ -115,7 +115,7 @@ export default function AcousticAuditModal() {
                 </div>
               </div>
               <div className="p-3 rounded-2xl bg-surface-container-high">
-                <div className="text-on-surface-variant">Спектральный Cutoff</div>
+                <div className="text-on-surface-variant">Spectral Cutoff</div>
                 <div className="text-sm font-bold text-on-surface mt-0.5">
                   {view.cutoffValue}
                 </div>

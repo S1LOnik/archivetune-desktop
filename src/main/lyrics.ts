@@ -740,7 +740,7 @@ async function enrichLyricsWithRomanizationAndTranslation(
 
   if (settings.lyricsTranslate && result.synced.length <= 120) {
     try {
-      const targetLang = settings.lyricsTranslateLang || 'ru';
+      const targetLang = settings.lyricsTranslateLang || 'en';
       const joined = result.synced.map((l) => l.text).join('\n');
       const params = new URLSearchParams({
         client: 'gtx',

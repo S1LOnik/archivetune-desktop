@@ -32,16 +32,16 @@ export default function AlbumPage() {
   }, [id]);
 
   if (loading) {
-    return <div className="p-8 text-sm text-on-surface-variant">Загрузка альбома...</div>;
+    return <div className="p-8 text-sm text-on-surface-variant">Loading album...</div>;
   }
 
   if (!album) {
     return (
       <div className="p-8 space-y-3">
         <button onClick={() => navigate(-1)} className="text-xs text-primary flex items-center gap-1">
-          <ArrowLeft size={14} /> Назад
+          <ArrowLeft size={14} /> Back
         </button>
-        <p className="text-sm text-on-surface-variant">Не удалось загрузить альбом.</p>
+        <p className="text-sm text-on-surface-variant">Failed to load album.</p>
       </div>
     );
   }
@@ -52,7 +52,7 @@ export default function AlbumPage() {
         onClick={() => navigate(-1)}
         className="text-xs font-semibold text-on-surface-variant hover:text-on-surface flex items-center gap-1.5"
       >
-        <ArrowLeft size={15} /> Назад
+        <ArrowLeft size={15} /> Back
       </button>
 
       <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container rounded-3xl p-6  ">
@@ -66,19 +66,19 @@ export default function AlbumPage() {
           )}
         </div>
         <div className="space-y-2 flex-1 min-w-0">
-          <span className="text-[11px] font-bold uppercase tracking-widest text-primary">Альбом</span>
+          <span className="text-[11px] font-bold uppercase tracking-widest text-primary">Album</span>
           <h1 className="text-2xl sm:text-3xl font-black text-on-surface leading-tight">
             {album.title}
           </h1>
           <p className="text-sm text-on-surface-variant">
-            {album.artist} {album.year ? `• ${album.year}` : ''} • {album.tracks.length} треков
+            {album.artist} {album.year ? `• ${album.year}` : ''} • {album.tracks.length} {album.tracks.length === 1 ? 'track' : 'tracks'}
           </p>
           <div className="flex items-center gap-3 pt-2">
             <button
               onClick={() => void playFromQueue(album.tracks, 0)}
               className="px-5 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 shadow-lg"
             >
-              <Play size={15} /> Воспроизвести
+              <Play size={15} /> Play
             </button>
             <button
               onClick={() => {
@@ -93,11 +93,11 @@ export default function AlbumPage() {
                   tracks: album.tracks,
                   updatedAt: Date.now(),
                 });
-                pushToast(`Альбом "${album.title}" сохранён в плейлисты`, 'info');
+                pushToast(`Album "${album.title}" saved to playlists`, 'info');
               }}
               className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <Plus size={14} /> В библиотеку
+              <Plus size={14} /> Add to Library
             </button>
           </div>
         </div>

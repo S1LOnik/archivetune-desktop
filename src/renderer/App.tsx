@@ -161,7 +161,7 @@ function AppContent() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.14 } }}
           >
-            <Suspense fallback={<div className="p-6 text-on-surface-variant" role="status">Загрузка…</div>}>
+            <Suspense fallback={<div className="p-6 text-on-surface-variant" role="status">Loading…</div>}>
             <Routes location={location}>
               <Route path="/" element={<HomePage />} />
               <Route path="/home" element={<HomePage />} />

@@ -321,7 +321,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsWordByWord: true,
   lyricsRomanize: true,
   lyricsTranslate: false,
-  lyricsTranslateLang: 'ru',
+  lyricsTranslateLang: 'en',
 
   downloadFormat: 'flac',
   downloadPath: '',

@@ -89,7 +89,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
     >
       <div className="w-6 text-center flex-shrink-0">
         {isLoading ? (
-          <Loader2 size={14} className="mx-auto text-primary animate-spin playback-spinner" aria-label="Запускаем трек" />
+          <Loader2 size={14} className="mx-auto text-primary animate-spin playback-spinner" aria-label="Starting track" />
         ) : isActive ? (
           isPlaying ? (
             <Pause size={14} className="mx-auto text-primary" />
@@ -128,11 +128,11 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
           </p>
           {isLoading ? (
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-primary/20 text-primary">
-              Запуск…
+              Starting…
             </span>
           ) : hasError ? (
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-red-500/20 text-red-300">
-              Ошибка · повторить
+              Error · retry
             </span>
           ) : badgeText ? (
             <span
@@ -170,7 +170,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
             ? 'text-pink-400 opacity-100'
             : 'text-on-surface-variant opacity-0 group-hover:opacity-100 hover:text-on-surface'
         }`}
-        title={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
+        title={liked ? 'Remove from Liked' : 'Add to Liked'}
       >
         <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
       </button>
@@ -179,10 +179,10 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
         onClick={(e) => {
           e.stopPropagation();
           addToQueue(track);
-          pushToast(`"${track.title}" добавлен в очередь`, 'info');
+          pushToast(`"${track.title}" added to queue`, 'info');
         }}
         className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-        title="В очередь"
+        title="Add to Queue"
       >
         <Plus size={14} />
       </button>
@@ -190,7 +190,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       <button
         onClick={openMenu}
         className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-        title="Действия (ПКМ)"
+        title="Actions (Right-click)"
       >
         <MoreVertical size={14} />
       </button>

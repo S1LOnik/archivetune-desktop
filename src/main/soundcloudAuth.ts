@@ -234,7 +234,7 @@ export function setupSoundCloudAuthIPC(): void {
       const authWin = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в SoundCloud — ArchiveTune Desktop',
+        title: 'Sign in to SoundCloud — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -376,7 +376,7 @@ export function setupSoundCloudAuthIPC(): void {
         }
         if (!resolved) {
           resolved = true;
-          resolve({ ok: false, error: 'Окно входа SoundCloud было закрыто.' });
+          resolve({ ok: false, error: 'SoundCloud sign-in window was closed.' });
         }
       });
 

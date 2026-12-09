@@ -189,11 +189,11 @@ export default function StatsPage() {
         <div>
           <h1 className="flex items-center gap-2.5">
             <BarChart3 className="text-primary" size={24} />
-            Статистика прослушиваний
+            Listening Stats
           </h1>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            Единая история (Desktop + Android Connect) и локальная почасовая активность
-            {summary.lastSyncAtMs ? ` · Синхр.: ${formatDateTime(summary.lastSyncAtMs)}` : ''}
+            Unified history (Desktop + Android Connect) and local hourly activity
+            {summary.lastSyncAtMs ? ` · Synced: ${formatDateTime(summary.lastSyncAtMs)}` : ''}
           </p>
         </div>
 
@@ -217,7 +217,7 @@ export default function StatsPage() {
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              По часам (Local)
+              Hourly (Local)
             </button>
           </div>
 
@@ -238,7 +238,7 @@ export default function StatsPage() {
               }}
               className="px-3.5 py-2 rounded-xl bg-red-500/15 text-red-300 text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <Trash2 size={13} /> Сбросить статистику
+              <Trash2 size={13} /> Reset Stats
             </button>
           )}
         </div>
@@ -573,31 +573,31 @@ export default function StatsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-5 rounded-3xl bg-gradient-to-br from-primary/25 to-surface-container">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Flame size={14} className="text-primary" /> Всего прослушиваний
+                <Flame size={14} className="text-primary" /> Total Plays
               </div>
               <div className="text-3xl font-black text-on-surface mt-1">{localStats?.totalPlays || 0}</div>
             </div>
             <div className="p-5 rounded-3xl bg-surface-container">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Clock size={14} className="text-primary" /> Время в музыке
+                <Clock size={14} className="text-primary" /> Listening Time
               </div>
               <div className="text-3xl font-black text-on-surface mt-1">
-                {totalMins >= 60 ? `${Math.floor(totalMins / 60)}ч ${totalMins % 60}м` : `${totalMins} мин`}
+                {totalMins >= 60 ? `${Math.floor(totalMins / 60)}h ${totalMins % 60}m` : `${totalMins}m`}
               </div>
             </div>
             <div className="p-5 rounded-3xl bg-surface-container">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Trophy size={14} className="text-amber-300" /> Топ исполнитель
+                <Trophy size={14} className="text-amber-300" /> Top Artist
               </div>
               <div className="text-xl font-black text-on-surface mt-2 truncate">
-                {localTopArtists[0]?.[0] || 'Пока нет данных'}
+                {localTopArtists[0]?.[0] || 'No data yet'}
               </div>
             </div>
           </div>
 
           {/* Hourly Heatmap */}
           <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-            <h2 className="text-sm font-bold text-on-surface">Активность по часам суток</h2>
+            <h2 className="text-sm font-bold text-on-surface">Hourly Activity</h2>
             <div className="flex items-end gap-1.5 h-32 pt-4">
               {hourly.map((val, hour) => {
                 const pct = Math.max(4, Math.round((val / maxHour) * 100));
@@ -606,7 +606,7 @@ export default function StatsPage() {
                     <div
                       className="w-full rounded-t-md bg-primary/80 transition-all"
                       style={{ height: `${pct}%` }}
-                      title={`${hour}:00 — ${val} треков`}
+                      title={`${hour}:00 — ${val} ${val === 1 ? 'track' : 'tracks'}`}
                     />
                     <span className="text-[9px] text-on-surface-variant">{hour}</span>
                   </div>
@@ -617,9 +617,9 @@ export default function StatsPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-              <h2 className="text-base font-bold text-on-surface">Популярные треки</h2>
+              <h2 className="text-base font-bold text-on-surface">Top Tracks</h2>
               {localTopTracks.length === 0 ? (
-                <p className="text-xs text-on-surface-variant">Послушайте пару треков, чтобы увидеть топ.</p>
+                <p className="text-xs text-on-surface-variant">Listen to a few tracks to see your top picks.</p>
               ) : (
                 <div className="space-y-2">
                   {localTopTracks.map((t, i) => (
@@ -651,9 +651,9 @@ export default function StatsPage() {
             </section>
 
             <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-              <h2 className="text-base font-bold text-on-surface">Популярные исполнители</h2>
+              <h2 className="text-base font-bold text-on-surface">Top Artists</h2>
               {localTopArtists.length === 0 ? (
-                <p className="text-xs text-on-surface-variant">Пока недостаточно данных.</p>
+                <p className="text-xs text-on-surface-variant">Not enough data yet.</p>
               ) : (
                 <div className="space-y-2">
                   {localTopArtists.map(([artist, count], i) => (
@@ -665,7 +665,7 @@ export default function StatsPage() {
                         #{i + 1} {artist}
                       </span>
                       <span className="px-2.5 py-0.5 rounded-full bg-primary/15 text-primary font-bold">
-                        {count} прослушиваний
+                        {count} {count === 1 ? 'play' : 'plays'}
                       </span>
                     </div>
                   ))}

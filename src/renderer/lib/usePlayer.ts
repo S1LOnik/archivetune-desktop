@@ -263,7 +263,7 @@ export function usePlayer() {
           }));
         }
       })();
-      setResolvedStreamMeta(forceSource ? `Подключаем ${forceSource.toUpperCase()}…` : 'Ищем аудиопоток…', null, false);
+      setResolvedStreamMeta(forceSource ? `Connecting ${forceSource.toUpperCase()}…` : 'Finding audio stream…', null, false);
 
       try {
         const resolved = await resolveTrackStreamUrl(track, forceSource, 'playback');
@@ -278,7 +278,7 @@ export function usePlayer() {
             resolved.lossless ? 'lossless' : 'switch'
           );
         } else if (forceSource) {
-          ui.pushToast(`Источник переключён: ${resolved.badge}`, resolved.lossless ? 'lossless' : 'switch');
+          ui.pushToast(`Source switched: ${resolved.badge}`, resolved.lossless ? 'lossless' : 'switch');
         }
 
         const latestThumbnail = usePlayerStore.getState().currentTrack?.id === track.id
@@ -349,12 +349,12 @@ export function usePlayer() {
       } catch (err: any) {
         if (generation !== playbackGeneration) return;
         clearSlowLoadingTimer();
-        const message = err?.message || 'Поток недоступен';
+        const message = err?.message || 'Stream unavailable';
         console.error('Playback error:', err);
-        useUIStore.getState().pushToast(`Ошибка воспроизведения: ${message}`, 'error');
+        useUIStore.getState().pushToast(`Playback error: ${message}`, 'error');
         setPlaybackError(message);
         setLoadingStage('idle');
-        setResolvedStreamMeta('Поток недоступен', null, false);
+        setResolvedStreamMeta('Stream unavailable', null, false);
         setIsPlaying(false);
       } finally {
         if (generation === playbackGeneration) {
@@ -397,7 +397,7 @@ export function usePlayer() {
       const api = window.electronAPI;
       const ui = useUIStore.getState();
       if (!api) return;
-      ui.pushToast(`Запуск радио по "${seedTrack.title}"...`, 'info');
+      ui.pushToast(`Starting radio from "${seedTrack.title}"...`, 'info');
       usePlayerStore.getState().setQueue([seedTrack], 0);
       const radioQueue = usePlayerStore.getState().queue;
       const playback = playTrack(seedTrack);
@@ -572,7 +572,7 @@ export function usePlayer() {
   const downloadCurrentTrack = useCallback(
     async (format?: 'mp3' | 'flac' | 'opus', lrc?: string) => {
       const t = usePlayerStore.getState().currentTrack;
-      if (!t) return { ok: false, error: 'Нет активного трека' };
+      if (!t) return { ok: false, error: 'No active track' };
       return window.electronAPI.player.downloadTrack({ ...t, format, lrc });
     },
     []
@@ -824,7 +824,7 @@ export function usePlayerEvents() {
       store.setLoadingStage(info.loading ? 'resolving' : 'idle');
       if (info.error) {
         store.setPlaybackError(info.error);
-        store.setResolvedStreamMeta('Поток недоступен', null, false);
+        store.setResolvedStreamMeta('Stream unavailable', null, false);
         store.setIsPlaying(false);
         useUIStore.getState().pushToast(info.error, 'error');
       } else if (info.badge && info.source) {

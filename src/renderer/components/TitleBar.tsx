@@ -26,21 +26,21 @@ export default function TitleBar() {
         <button
           onClick={() => window.electronAPI?.minimize()}
           className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-          title="Свернуть"
+          title="Minimize"
         >
           <Minus size={13} />
         </button>
         <button
           onClick={() => window.electronAPI?.maximize()}
           className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-          title="Развернуть"
+          title="Maximize"
         >
           <Square size={11} />
         </button>
         <button
           onClick={() => window.electronAPI?.close()}
           className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-red-500/80 text-on-surface-variant hover:text-white transition-all"
-          title="Закрыть"
+          title="Close"
         >
           <X size={13} />
         </button>
