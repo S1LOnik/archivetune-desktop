@@ -16,6 +16,7 @@ const youtube = require(path.join(base, 'ytmusic'));
 let candidates = [];
 const requested = [];
 youtube.ytmusicSearchSongs = async () => candidates;
+youtube.ytmusicSearchVideos = async () => [];
 youtube.ytmusicGetStreamUrl = async (id) => { requested.push(id); return 'https://example.invalid/audio'; };
 const { getDb } = require(path.join(base, 'db'));
 const spotify = require(path.join(base, 'spotify'));

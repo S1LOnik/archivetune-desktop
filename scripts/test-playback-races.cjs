@@ -99,6 +99,7 @@ async function testReverseOrderCancellationAndState() {
     return delayed(ms, signal, () => `https://example.invalid/stream/${videoId}`);
   };
   youtube.ytmusicSearchSongs = async () => [];
+  youtube.ytmusicSearchVideos = async () => [];
   spotify.spotifySearchCandidates = async () => [];
   native.resolveNativeSpotify = async (_id, _creds, _manual, signal) => {
     return delayed(200, signal, null);
