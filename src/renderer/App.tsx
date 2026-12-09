@@ -42,6 +42,36 @@ const queryClient = new QueryClient({
   },
 });
 
+class ModalErrorBoundary extends React.Component<
+  { children: React.ReactNode; onReset?: () => void },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode; onReset?: () => void }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[ModalErrorBoundary] Caught modal render error:', error);
+    this.props.onReset?.();
+  }
+
+  componentDidUpdate(prevProps: { children: React.ReactNode }) {
+    if (this.state.hasError && prevProps.children !== this.props.children) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
+
 function AppAmbientLight() {
   const playing = usePlayerStore((state) => state.isPlaying);
   const enabled = useUIStore((state) => state.ambientBackgroundBlur);
@@ -170,7 +200,9 @@ function AppContent() {
       <QuickSearchModal />
       <TrackContextMenu />
       <SourceSwitcherModal />
-      <AcousticAuditModal />
+      <ModalErrorBoundary onReset={() => useUIStore.getState().setAuditTarget(null)}>
+        <AcousticAuditModal />
+      </ModalErrorBoundary>
       <TagEditorModal />
       <ToastContainer />
     </div>

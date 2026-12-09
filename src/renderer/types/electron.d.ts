@@ -118,15 +118,25 @@ export interface AutoMixPlan {
 }
 
 export interface AcousticAuditResult {
-  codec: string;
-  sampleRate: number;
-  bitDepth: number;
-  bitrateKbps: number;
-  declaredLossless: boolean;
+  verdict:
+    | 'TRUE_LOSSLESS'
+    | 'UPSCALED_LOSSY'
+    | 'SUSPECTED_FAKE'
+    | 'VERIFIED_LOSSLESS'
+    | 'HIGH_QUALITY_LOSSY'
+    | 'SUSPECTED_TRANSCODE'
+    | 'UNKNOWN';
   cutoffHz: number;
   rollOffHz: number;
-  verdict: 'VERIFIED_LOSSLESS' | 'HIGH_QUALITY_LOSSY' | 'SUSPECTED_TRANSCODE' | 'UNKNOWN';
-  summary: string;
+  nyquistHz?: number;
+  sampleRate: number;
+  highBandEnergyRatio?: number;
+  isTrueLossless?: boolean;
+  codec?: string;
+  bitDepth?: number;
+  bitrateKbps?: number;
+  declaredLossless?: boolean;
+  summary?: string;
 }
 
 export interface SavedYouTubeAccountPublic {

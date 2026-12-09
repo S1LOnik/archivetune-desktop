@@ -1276,7 +1276,11 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   ipcMain.handle('player:auditQuality', async (_e, urlOrPath?: string) => {
     const target = urlOrPath || playerInstance.getStatus().currentUrl;
     if (!target) return null;
-    return auditTrackAcousticQuality(target);
+    try {
+      return await auditTrackAcousticQuality(target);
+    } catch {
+      return null;
+    }
   });
 
   const runFile = promisify(execFile);
