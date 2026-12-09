@@ -8,3 +8,4 @@ rust-wasm/target/
 *.sock
 
 native/spotify/build/
+native/at_napi.node

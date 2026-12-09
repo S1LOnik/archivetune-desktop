@@ -116,16 +116,36 @@ let cachedAddon: AtNapiAddon | null | undefined;
 let loadWarned = false;
 
 function resolveAddonCandidates(): string[] {
-  const candidates = [
+  const candidates: string[] = [];
+  const addCandidate = (candidate: string) => {
+    const resolved = path.resolve(candidate);
+    if (!candidates.includes(resolved)) {
+      candidates.push(resolved);
+    }
+  };
+
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    addCandidate(path.join(resourcesPath, 'native', 'at_napi.node'));
+    addCandidate(path.join(resourcesPath, 'app.asar.unpacked', 'native', 'at_napi.node'));
+  }
+
+  const baseCandidates = [
     path.resolve(__dirname, 'at_napi.node'),
     path.resolve(__dirname, '../../native/at_napi.node'),
     path.resolve(__dirname, '../native/at_napi.node'),
     path.resolve(process.cwd(), 'native/at_napi.node'),
   ];
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath) {
-    candidates.push(path.join(resourcesPath, 'native', 'at_napi.node'));
+
+  const asarSegment = `${path.sep}app.asar${path.sep}`;
+  const unpackedSegment = `${path.sep}app.asar.unpacked${path.sep}`;
+  for (const candidate of baseCandidates) {
+    if (candidate.includes(asarSegment)) {
+      addCandidate(candidate.replace(asarSegment, unpackedSegment));
+    }
+    addCandidate(candidate);
   }
+
   return candidates;
 }
 

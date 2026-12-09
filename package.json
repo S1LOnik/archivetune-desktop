@@ -118,6 +118,13 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "native",
+        "to": "native",
+        "filter": [
+          "at_napi.node"
+        ]
       }
     ]
   },
