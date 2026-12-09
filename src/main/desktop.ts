@@ -15,6 +15,23 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { getDb, updateSettings } from './db';
+import { getWaybarStateSnapshot, markWaybarLyricsRequested, updateWaybarLyricsSnapshot } from './waybar';
+
+const waybarLyricsDemandListeners = new Set<() => void>();
+export function onWaybarLyricsDemand(listener: () => void): () => void {
+  waybarLyricsDemandListeners.add(listener);
+  return () => waybarLyricsDemandListeners.delete(listener);
+}
+export function notifyWaybarLyricsDemand(): void {
+  markWaybarLyricsRequested(60_000);
+  for (const listener of waybarLyricsDemandListeners) {
+    try {
+      listener();
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 const DISCORD_CLIENT_ID = '1219655712830816306';
 
@@ -245,7 +262,22 @@ export class DesktopIntegration {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Access-Control-Allow-Origin', '*');
         if (req.method === 'GET' && req.url === '/api/v1/status') {
-          res.end(JSON.stringify(this.lastPresence || { isPlaying: false }));
+          const wb = getWaybarStateSnapshot();
+          res.end(JSON.stringify({ ...(this.lastPresence || { isPlaying: false }), lyric: wb.lyric, alignment: wb.alignment }));
+          return;
+        }
+        if (req.method === 'GET' && (req.url === '/api/v1/lyrics' || req.url === '/api/v1/waybar')) {
+          notifyWaybarLyricsDemand();
+          const wb = getWaybarStateSnapshot();
+          res.end(JSON.stringify({
+            track: wb.track,
+            isPlaying: wb.isPlaying,
+            position: wb.position,
+            duration: wb.duration,
+            lyric: wb.lyric,
+            alignment: wb.alignment,
+            lines: wb.syncedLyrics,
+          }));
           return;
         }
         if (req.method === 'POST' && req.url?.startsWith('/api/v1/control/')) {
@@ -310,19 +342,37 @@ export class DesktopIntegration {
       this.mprisPlayer.shuffle = Boolean(mode.shuffle);
       this.mprisPlayer.loopStatus = mode.repeat === 'one' ? 'Track' : mode.repeat === 'all' ? 'Playlist' : 'None';
     });
-    ipcMain.on('desktop:updateLyrics', (_e, trackId: string, lines: Array<{ time: number; text: string }>) => {
-      if (!trackId || !Array.isArray(lines)) return;
-      // Reject late lyrics updates for superseded tracks so MPRIS xesam:asText never desyncs.
-      if (this.lastPresence?.id && this.lastPresence.id !== trackId) return;
-      this.lyricsTrackId = trackId;
-      this.lyricsLrc = lines.filter(line => Number.isFinite(line.time) && typeof line.text === 'string').map(line => {
-        const hundredths = Math.max(0, Math.round(line.time * 100));
-        const minutes = Math.floor(hundredths / 6000);
-        const seconds = ((hundredths % 6000) / 100).toFixed(2).padStart(5, '0');
-        return `[${String(minutes).padStart(2, '0')}:${seconds}]${line.text.replace(/[\r\n]/g, ' ')}`;
-      }).join('\n');
-      if (this.lastPresence?.id === trackId) this.updatePresence(this.lastPresence);
-    });
+    ipcMain.on(
+      'desktop:updateLyrics',
+      (
+        _e,
+        trackId: string,
+        lines: Array<{ time: number; endTime?: number; text: string }>,
+        alignment?: { tempoRatio?: number; offsetMs?: number; source?: string }
+      ) => {
+        if (!trackId || !Array.isArray(lines)) return;
+        // Reject late lyrics updates for superseded tracks so MPRIS xesam:asText never desyncs.
+        if (this.lastPresence?.id && this.lastPresence.id !== trackId) return;
+        this.lyricsTrackId = trackId;
+        const cleanLines = lines
+          .filter((line) => Number.isFinite(line.time) && typeof line.text === 'string')
+          .map((line) => ({
+            time: Math.max(0, Number(line.time)),
+            ...(typeof line.endTime === 'number' && Number.isFinite(line.endTime) ? { endTime: Math.max(0, line.endTime) } : {}),
+            text: line.text.replace(/[\r\n]/g, ' '),
+          }));
+        this.lyricsLrc = cleanLines
+          .map((line) => {
+            const hundredths = Math.max(0, Math.round(line.time * 100));
+            const minutes = Math.floor(hundredths / 6000);
+            const seconds = ((hundredths % 6000) / 100).toFixed(2).padStart(5, '0');
+            return `[${String(minutes).padStart(2, '0')}:${seconds}]${line.text}`;
+          })
+          .join('\n');
+        updateWaybarLyricsSnapshot(cleanLines, alignment);
+        if (this.lastPresence?.id === trackId) this.updatePresence(this.lastPresence);
+      }
+    );
     ipcMain.on('desktop:updatePosition', (_e, position: number, seeked: boolean, trackId?: string) => {
       if (trackId && this.lastPresence?.id && this.lastPresence.id !== trackId) return;
       if (this.lastPresence && Number.isFinite(position)) {

@@ -120,12 +120,32 @@ function AppContent() {
     if (!currentTrack || !window.electronAPI?.lyrics) return;
     let cancelled = false;
     const track = currentTrack;
+    const unsubscribeAlign = window.electronAPI.lyrics.onAlignmentUpdated?.((payload) => {
+      if (!cancelled && payload.trackId === track.id && usePlayerStore.getState().currentTrack?.id === track.id) {
+        window.electronAPI.desktop.updateLyrics(payload.trackId, payload.synced || [], {
+          tempoRatio: payload.tempoRatio,
+          offsetMs: payload.offsetMs,
+          source: payload.alignmentSource,
+          confidence: payload.alignmentConfidence,
+          isTempoVariant: payload.isTempoVariant,
+        });
+      }
+    });
     void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId).then(result => {
       if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
-        window.electronAPI.desktop.updateLyrics(track.id, result.synced || []);
+        window.electronAPI.desktop.updateLyrics(track.id, result.synced || [], {
+          tempoRatio: result.tempoRatio,
+          offsetMs: result.offsetMs,
+          source: result.alignmentSource,
+          confidence: result.alignmentConfidence,
+          isTempoVariant: result.isTempoVariant,
+        });
       }
     }).catch(() => {});
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      unsubscribeAlign?.();
+    };
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId]);
 
   useEffect(() => {

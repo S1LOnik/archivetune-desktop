@@ -19,7 +19,7 @@ import { execFile } from 'child_process';
 import { runAudioDsp } from './audioDspClient';
 import { normalizeTrackTitleNative, scoreTrackMatchNative } from './archivetuneCore';
 
-function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer> | null> {
+export function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer> | null> {
   if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
     const args: string[] = ['-v', 'quiet'];

@@ -1,5 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  alignLyricsToAudioFallback,
+  clampTempoRatio,
+  type LyricsAlignIntervalMs,
+  type LyricsAlignResult,
+} from '../shared/lyricsTempoSync';
 
 export interface NoiseKeypair {
   publicKeyHex: string;
@@ -60,6 +66,13 @@ interface AtNapiAddon {
     windowEndMs: number,
   ): string;
   normalizeHistoryTrackKey(title: string, artist: string): string;
+  alignLyricsToAudio(
+    samples: Float32Array,
+    sampleRate: number,
+    intervals: LyricsAlignIntervalMs[],
+    trackDurationMs: number,
+    initialTempoRatio?: number | null,
+  ): LyricsAlignResult;
 }
 
 export type HistorySource = 'local' | 'youtube' | 'spotify';
@@ -544,5 +557,58 @@ export function aggregateUnifiedStatsNative(
     topTracks: [],
     topArtists: [],
     recentPlays: combined.slice(0, 100),
+  };
+}
+
+/**
+ * Level 2 vocal-envelope lyrics alignment using native Rust (`at_napi.node`)
+ * with pure-TypeScript fallback when the native addon is unavailable.
+ */
+export function alignLyricsToAudioNative(
+  samples: Float32Array,
+  sampleRate: number,
+  intervals: readonly LyricsAlignIntervalMs[],
+  trackDurationMs: number,
+  initialTempoRatio?: number | null,
+): { result: LyricsAlignResult; engine: 'rust-native' | 'ts-fallback' } {
+  const addon = loadAtNapi();
+  if (addon?.alignLyricsToAudio && samples.length > 0 && intervals.length > 0) {
+    try {
+      const ivs = intervals.map((iv) => ({
+        startMs: Math.max(0, Math.round(iv.startMs)),
+        endMs: Math.max(0, Math.round(iv.endMs)),
+      }));
+      const res = addon.alignLyricsToAudio(
+        samples,
+        Math.round(sampleRate),
+        ivs,
+        Math.max(0, Math.round(trackDurationMs)),
+        typeof initialTempoRatio === 'number' && Number.isFinite(initialTempoRatio)
+          ? initialTempoRatio
+          : null,
+      );
+      if (res && Number.isFinite(res.tempoRatio) && Number.isFinite(res.offsetMs)) {
+        return {
+          result: {
+            tempoRatio: clampTempoRatio(res.tempoRatio),
+            offsetMs: Math.round(res.offsetMs),
+            confidence: Number.isFinite(res.confidence) ? res.confidence : 0,
+          },
+          engine: 'rust-native',
+        };
+      }
+    } catch (err) {
+      console.warn('[at-napi] alignLyricsToAudio failed, using TS fallback:', err);
+    }
+  }
+  return {
+    result: alignLyricsToAudioFallback(
+      samples,
+      sampleRate,
+      intervals,
+      trackDurationMs,
+      initialTempoRatio ?? undefined,
+    ),
+    engine: 'ts-fallback',
   };
 }

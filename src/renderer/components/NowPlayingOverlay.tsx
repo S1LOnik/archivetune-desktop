@@ -189,9 +189,39 @@ export default function NowPlayingOverlay() {
   const [plainLyrics, setPlainLyrics] = useState('');
   const [lyricsSource, setLyricsSource] = useState('');
   const [hasWordSync, setHasWordSync] = useState(false);
+  const [tempoRatio, setTempoRatio] = useState(1);
+  const [trackOffsetMs, setTrackOffsetMs] = useState(0);
+  const [alignmentSource, setAlignmentSource] = useState<'none' | 'level1' | 'level2' | 'manual'>('none');
+  const [alignmentConfidence, setAlignmentConfidence] = useState<number | undefined>(undefined);
+  const [isTempoVariant, setIsTempoVariant] = useState(false);
+  const [isRealigning, setIsRealigning] = useState(false);
+  const lyricsAudioAlignEnabled = usePlayerStore((s) => s.lyricsAudioAlignEnabled);
   const [canvasData, setCanvasData] = useState<{ videoUrl: string; source: string } | null>(null);
 
   const [showQueue, setShowQueue] = useState(false);
+
+  useEffect(() => {
+    window.electronAPI?.lyrics?.setOverlayOpen?.(!showQueue);
+    return () => {
+      window.electronAPI?.lyrics?.setOverlayOpen?.(false);
+    };
+  }, [showQueue]);
+
+  useEffect(() => {
+    const trackId = currentTrack?.id;
+    const subscribeAlign = window.electronAPI?.lyrics?.onAlignmentUpdated;
+    if (!trackId || !subscribeAlign) return;
+    return subscribeAlign((payload) => {
+      if (payload.trackId !== trackId) return;
+      setLyrics(payload.synced || []);
+      setTempoRatio(typeof payload.tempoRatio === 'number' ? payload.tempoRatio : 1);
+      setTrackOffsetMs(typeof payload.offsetMs === 'number' ? payload.offsetMs : 0);
+      setAlignmentSource(payload.alignmentSource || 'none');
+      setAlignmentConfidence(payload.alignmentConfidence);
+      setIsTempoVariant(Boolean(payload.isTempoVariant));
+      setIsRealigning(false);
+    });
+  }, [currentTrack?.id]);
   const [showDspModal, setShowDspModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedShareLines, setSelectedShareLines] = useState<number[]>([]);
@@ -226,6 +256,12 @@ export default function NowPlayingOverlay() {
     setLyricsSource('Searching 10+ providers...');
     setHasWordSync(false);
 
+    setTempoRatio(1);
+    setTrackOffsetMs(0);
+    setAlignmentSource('none');
+    setAlignmentConfidence(undefined);
+    setIsTempoVariant(false);
+    setIsRealigning(false);
     window.electronAPI?.lyrics
       .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId)
       .then((res) => {
@@ -234,6 +270,11 @@ export default function NowPlayingOverlay() {
         setPlainLyrics(res.plain || '');
         setLyricsSource(res.source || 'none');
         setHasWordSync(Boolean(res.hasWordSync));
+        setTempoRatio(typeof res.tempoRatio === 'number' ? res.tempoRatio : 1);
+        setTrackOffsetMs(typeof res.offsetMs === 'number' ? res.offsetMs : 0);
+        setAlignmentSource(res.alignmentSource || 'none');
+        setAlignmentConfidence(res.alignmentConfidence);
+        setIsTempoVariant(Boolean(res.isTempoVariant));
         if (res.synced && res.synced.length > 0) {
           setSelectedShareLines([0, Math.min(1, res.synced.length - 1)]);
         }
@@ -1091,26 +1132,112 @@ export default function NowPlayingOverlay() {
             </button>
             <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
               <button
-                onClick={() => setLyricsOffset(lyricsOffset - 250)}
+                onClick={() => {
+                  if (currentTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
+                    void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { offsetMs: trackOffsetMs - 250 });
+                  } else {
+                    setLyricsOffset(lyricsOffset - 250);
+                  }
+                }}
                 className="hover:text-primary font-bold px-1"
               >
                 -0.25s
               </button>
               <span className="text-primary font-mono">
-                {lyricsOffset >= 0 ? `+${lyricsOffset}` : lyricsOffset}ms
+                {trackOffsetMs + lyricsOffset >= 0 ? `+${trackOffsetMs + lyricsOffset}` : trackOffsetMs + lyricsOffset}ms
               </span>
               <button
-                onClick={() => setLyricsOffset(lyricsOffset + 250)}
+                onClick={() => {
+                  if (currentTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
+                    void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { offsetMs: trackOffsetMs + 250 });
+                  } else {
+                    setLyricsOffset(lyricsOffset + 250);
+                  }
+                }}
                 className="hover:text-primary font-bold px-1"
               >
                 +0.25s
               </button>
-              {lyricsOffset !== 0 && (
+              {(trackOffsetMs !== 0 || lyricsOffset !== 0) && (
                 <button
-                  onClick={() => setLyricsOffset(0)}
+                  onClick={() => {
+                    if (lyricsOffset !== 0) setLyricsOffset(0);
+                    if (trackOffsetMs !== 0 && currentTrack?.id && window.electronAPI?.lyrics?.updateAlignment) {
+                      void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { offsetMs: 0 });
+                    }
+                  }}
+                  title="Reset lyrics timing offset"
                   className="text-on-surface-variant hover:text-on-surface ml-0.5"
                 >
                   <RotateCcw size={10} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
+              <button
+                onClick={() => {
+                  if (!currentTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
+                  const next = Math.max(0.65, Number((tempoRatio - 0.02).toFixed(2)));
+                  void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { tempoRatio: next });
+                }}
+                title="Decrease lyrics tempo (-0.02x)"
+                className="hover:text-primary font-bold px-1"
+              >
+                -0.02x
+              </button>
+              <span
+                className="text-primary font-mono font-bold"
+                title={
+                  alignmentSource === 'level2' && alignmentConfidence !== undefined
+                    ? `Rust vocal-envelope alignment (${Math.round(alignmentConfidence * 100)}% confidence)`
+                    : alignmentSource === 'level1'
+                      ? 'Auto duration/metadata tempo scale'
+                      : alignmentSource === 'manual'
+                        ? 'Manual per-track alignment'
+                        : 'Normal 1.00x lyrics tempo'
+                }
+              >
+                {alignmentSource === 'level1'
+                  ? `Auto ${tempoRatio.toFixed(2)}x`
+                  : alignmentSource === 'level2'
+                    ? `AI ${tempoRatio.toFixed(2)}x`
+                    : `${tempoRatio.toFixed(2)}x`}
+              </span>
+              <button
+                onClick={() => {
+                  if (!currentTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
+                  const next = Math.min(1.60, Number((tempoRatio + 0.02).toFixed(2)));
+                  void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { tempoRatio: next });
+                }}
+                title="Increase lyrics tempo (+0.02x)"
+                className="hover:text-primary font-bold px-1"
+              >
+                +0.02x
+              </button>
+              {(alignmentSource === 'manual' || alignmentSource === 'level2' || Math.abs(tempoRatio - 1) > 0.005) && (
+                <button
+                  onClick={() => {
+                    if (!currentTrack?.id || !window.electronAPI?.lyrics?.resetAlignment) return;
+                    void window.electronAPI.lyrics.resetAlignment(currentTrack.id);
+                  }}
+                  title="Reset track tempo & alignment"
+                  className="text-on-surface-variant hover:text-on-surface ml-0.5"
+                >
+                  <RotateCcw size={10} />
+                </button>
+              )}
+              {(lyricsAudioAlignEnabled || isTempoVariant) && lyrics.length > 0 && (
+                <button
+                  onClick={() => {
+                    if (!currentTrack?.id || isRealigning || !window.electronAPI?.lyrics?.realign) return;
+                    setIsRealigning(true);
+                    void window.electronAPI.lyrics.realign(currentTrack.id, true).finally(() => setIsRealigning(false));
+                  }}
+                  disabled={isRealigning}
+                  title="Re-align lyrics to vocals (Rust)"
+                  className="ml-0.5 px-1.5 py-0.5 rounded bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-50 font-bold"
+                >
+                  {isRealigning ? '...' : 'Align'}
                 </button>
               )}
             </div>

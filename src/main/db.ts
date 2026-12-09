@@ -14,7 +14,12 @@ import { app, dialog, ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
+import {
+  clampTempoRatio,
+  type AlignmentSource,
+  type LyricsAlignmentRecord,
+} from '../shared/lyricsTempoSync';
 
 export type PlayerStyleId =
   | 'flamingo'
@@ -156,6 +161,7 @@ export interface AppSettings {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
+  lyricsAudioAlignEnabled: boolean;
 
   // Downloads
   downloadFormat: 'mp3' | 'flac' | 'opus';
@@ -235,6 +241,7 @@ export interface DatabaseSchema {
   history: PersistedTrack[];
   blockedArtists: string[];
   recognitionHistory: RecognitionHistoryItem[];
+  lyricsAlignments: Record<string, LyricsAlignmentRecord>;
   stats: ListeningStats;
   youtubeAuth: {
     activeAccountId: string | null;
@@ -322,6 +329,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsRomanize: true,
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
+  lyricsAudioAlignEnabled: false,
 
   downloadFormat: 'flac',
   downloadPath: '',
@@ -381,6 +389,7 @@ const DEFAULT_DB: DatabaseSchema = {
   history: [],
   blockedArtists: [],
   recognitionHistory: [],
+  lyricsAlignments: {},
   stats: { ...DEFAULT_STATS, hourlyCounts: new Array(24).fill(0) },
   youtubeAuth: {
     activeAccountId: null,
@@ -406,11 +415,55 @@ let sqliteSyncedOnce = false;
 let sqliteSavePending = false;
 
 function getDataDir(): string {
+  if (process.env.ARCHIVETUNE_DATA_DIR) {
+    return process.env.ARCHIVETUNE_DATA_DIR;
+  }
   try {
     return app.getPath('userData');
   } catch {
     return path.join(os.homedir(), '.config', 'archivetune-desktop');
   }
+}
+
+export function __resetDbCacheForTests(): void {
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = null;
+  sqliteSyncedOnce = false;
+  sqliteSavePending = false;
+  dbCache = null;
+}
+
+function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsAlignmentRecord> {
+  const out: Record<string, LyricsAlignmentRecord> = {};
+  if (!fs.existsSync(sqliteFile)) return out;
+  try {
+    const raw = execFileSync(
+      'sqlite3',
+      [
+        '-json',
+        sqliteFile,
+        'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at FROM lyrics_alignments;',
+      ],
+      { encoding: 'utf-8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const rows = JSON.parse(raw || '[]');
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (!row?.track_id) continue;
+        out[String(row.track_id)] = {
+          trackId: String(row.track_id),
+          tempoRatio: clampTempoRatio(Number(row.tempo_ratio ?? 1)),
+          offsetMs: Math.round(Number(row.offset_ms ?? 0)),
+          alignmentSource: (row.alignment_source as AlignmentSource) || 'none',
+          confidence: row.confidence != null ? Number(row.confidence) : undefined,
+          updatedAt: Number(row.updated_at || Date.now()),
+        };
+      }
+    }
+  } catch {
+    // Table may not exist yet or sqlite3 CLI unavailable; safe to ignore.
+  }
+  return out;
 }
 
 function getDbJsonPath(): string {
@@ -461,6 +514,10 @@ export function getDb(): DatabaseSchema {
           ...DEFAULT_DB.soundcloudAuth,
           ...(raw.soundcloudAuth || {}),
         },
+        lyricsAlignments:
+          raw.lyricsAlignments && typeof raw.lyricsAlignments === 'object'
+            ? raw.lyricsAlignments
+            : hydrateAlignmentsFromSqlite(getSqlitePath()),
         queueState: {
           ...DEFAULT_DB.queueState,
           ...(raw.queueState || {}),
@@ -472,6 +529,10 @@ export function getDb(): DatabaseSchema {
     console.warn('[DB] Failed to read state JSON, using defaults:', err);
   }
   dbCache = JSON.parse(JSON.stringify(DEFAULT_DB));
+  const sqliteAlignments = hydrateAlignmentsFromSqlite(getSqlitePath());
+  if (Object.keys(sqliteAlignments).length > 0) {
+    dbCache!.lyricsAlignments = sqliteAlignments;
+  }
   return dbCache!;
 }
 
@@ -488,7 +549,8 @@ function syncToSqlite(db: DatabaseSchema): void {
       `CREATE TABLE IF NOT EXISTS liked_songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT, thumbnail TEXT, duration INTEGER, source TEXT, liked_at INTEGER);`,
       `CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, source TEXT, track_count INTEGER, updated_at INTEGER, data TEXT);`,
       `CREATE TABLE IF NOT EXISTS history (pos INTEGER PRIMARY KEY, id TEXT, title TEXT, artist TEXT, source TEXT, data TEXT);`,
-      `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`
+      `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`,
+      `CREATE TABLE IF NOT EXISTS lyrics_alignments (track_id TEXT PRIMARY KEY, tempo_ratio REAL NOT NULL, offset_ms INTEGER NOT NULL, alignment_source TEXT NOT NULL, confidence REAL, updated_at INTEGER NOT NULL);`
     );
     sqliteSyncedOnce = true;
   }
@@ -509,6 +571,14 @@ function syncToSqlite(db: DatabaseSchema): void {
   for (const pl of db.playlists.slice(0, 300)) {
     statements.push(
       `INSERT OR REPLACE INTO playlists (id, name, source, track_count, updated_at, data) VALUES (${sqlEscape(pl.id)}, ${sqlEscape(pl.name)}, ${sqlEscape(pl.source)}, ${pl.tracks.length}, ${pl.updatedAt || Date.now()}, ${sqlEscape(JSON.stringify(pl))});`
+    );
+  }
+
+  const alignments = Object.values(db.lyricsAlignments || {}).slice(0, 2000);
+  statements.push(`DELETE FROM lyrics_alignments;`);
+  for (const al of alignments) {
+    statements.push(
+      `INSERT OR REPLACE INTO lyrics_alignments (track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at) VALUES (${sqlEscape(al.trackId)}, ${clampTempoRatio(al.tempoRatio)}, ${Math.round(al.offsetMs || 0)}, ${sqlEscape(al.alignmentSource)}, ${al.confidence != null && Number.isFinite(al.confidence) ? al.confidence : 'NULL'}, ${Math.round(al.updatedAt || Date.now())});`
     );
   }
 
@@ -658,6 +728,39 @@ export function addRecognitionHistory(item: RecognitionHistoryItem): Recognition
 export const addRecognitionResult = addRecognitionHistory;
 export const saveDb = saveDbImmediate;
 
+export function getLyricsAlignment(trackId: string): LyricsAlignmentRecord | null {
+  if (!trackId) return null;
+  const db = getDb();
+  return db.lyricsAlignments?.[trackId] ?? null;
+}
+
+export function saveLyricsAlignment(
+  record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
+): LyricsAlignmentRecord {
+  const db = getDb();
+  if (!db.lyricsAlignments) db.lyricsAlignments = {};
+  const normalized: LyricsAlignmentRecord = {
+    trackId: record.trackId,
+    tempoRatio: clampTempoRatio(record.tempoRatio),
+    offsetMs: Math.round(record.offsetMs || 0),
+    alignmentSource: record.alignmentSource,
+    confidence: record.confidence,
+    updatedAt: record.updatedAt ?? Date.now(),
+  };
+  db.lyricsAlignments[record.trackId] = normalized;
+  saveDbImmediate();
+  return normalized;
+}
+
+export function deleteLyricsAlignment(trackId: string): boolean {
+  if (!trackId) return false;
+  const db = getDb();
+  if (!db.lyricsAlignments || !(trackId in db.lyricsAlignments)) return false;
+  delete db.lyricsAlignments[trackId];
+  saveDbImmediate();
+  return true;
+}
+
 export function setupDatabaseIPC(): void {
   ipcMain.handle('db:getInitialState', () => {
     return getDb();
@@ -761,6 +864,24 @@ export function setupDatabaseIPC(): void {
     };
     saveDbImmediate();
     return db.stats;
+  });
+
+  ipcMain.handle('db:getLyricsAlignment', (_e, trackId: string) => {
+    return getLyricsAlignment(trackId);
+  });
+
+  ipcMain.handle(
+    'db:saveLyricsAlignment',
+    (
+      _e,
+      record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
+    ) => {
+      return saveLyricsAlignment(record);
+    },
+  );
+
+  ipcMain.handle('db:deleteLyricsAlignment', (_e, trackId: string) => {
+    return deleteLyricsAlignment(trackId);
   });
 
   ipcMain.handle('db:exportBackup', async () => {

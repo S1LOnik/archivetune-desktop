@@ -159,6 +159,57 @@ export interface TogetherState {
   syncedTrack?: Track | null;
 }
 
+export interface LyricsSyncWord {
+  text: string;
+  startTime: number;
+  endTime: number;
+}
+
+export interface LyricsSyncLine {
+  time: number;
+  endTime?: number;
+  text: string;
+  words?: LyricsSyncWord[];
+  romanized?: string;
+  translation?: string;
+}
+
+export type LyricsAlignmentSource = 'none' | 'level1' | 'level2' | 'manual';
+
+export interface LyricsAlignmentRecord {
+  trackId: string;
+  tempoRatio: number;
+  offsetMs: number;
+  source: LyricsAlignmentSource;
+  confidence?: number;
+  updatedAt: number;
+}
+
+export interface LyricsAlignmentUpdatePayload {
+  trackId: string;
+  tempoRatio: number;
+  offsetMs: number;
+  alignmentSource: LyricsAlignmentSource;
+  alignmentConfidence?: number;
+  isTempoVariant: boolean;
+  synced: LyricsSyncLine[];
+}
+
+export interface LyricsFetchResult {
+  synced: LyricsSyncLine[];
+  plain: string;
+  source: string;
+  hasWordSync?: boolean;
+  providerDurationSec?: number;
+  lyricsDurationMs?: number;
+  tempoRatio?: number;
+  offsetMs?: number;
+  alignmentSource?: LyricsAlignmentSource;
+  alignmentConfidence?: number;
+  isTempoVariant?: boolean;
+  variantHint?: 'sped_up' | 'slowed' | 'duration_mismatch' | 'none';
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
@@ -208,6 +259,7 @@ export interface AppSettings {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
+  lyricsAudioAlignEnabled: boolean;
   downloadFormat: 'mp3' | 'flac' | 'opus';
   downloadPath: string;
   playbackCacheMB: number;
@@ -267,7 +319,17 @@ declare global {
       desktop: {
         updatePlaybackMode: (mode: { shuffle: boolean; repeat: string }) => void;
         onPlaybackMode: (cb: (mode: { shuffle?: boolean; repeat?: 'none' | 'one' | 'all' }) => void) => () => void;
-        updateLyrics: (trackId: string, lines: Array<{ time: number; text: string }>) => void;
+        updateLyrics: (
+          trackId: string,
+          lines: Array<{ time: number; text: string }>,
+          alignment?: {
+            tempoRatio?: number;
+            offsetMs?: number;
+            source?: 'none' | 'level1' | 'level2' | 'manual';
+            confidence?: number;
+            isTempoVariant?: boolean;
+          },
+        ) => void;
         updatePosition: (position: number, seeked?: boolean, trackId?: string) => void;
         updatePresence: (trackInfo: object | null) => Promise<{ ok: boolean }>;
         listenBrainzNowPlaying: (trackInfo: object) => Promise<{ ok: boolean }>;
@@ -295,6 +357,9 @@ declare global {
         resetStats: () => Promise<any>;
         exportBackup: () => Promise<{ ok: boolean; filePath?: string }>;
         importBackup: () => Promise<{ ok: boolean; state?: any }>;
+        getLyricsAlignment: (trackId: string) => Promise<LyricsAlignmentRecord | null>;
+        saveLyricsAlignment: (record: LyricsAlignmentRecord) => Promise<{ ok: boolean }>;
+        deleteLyricsAlignment: (trackId: string) => Promise<{ ok: boolean }>;
       };
       playbackCache: {
         info: () => Promise<{ bytes: number; count: number; limitMB: number }>;
@@ -443,8 +508,29 @@ declare global {
         getMetadata: (filePath: string) => Promise<Track | null>;
       };
       lyrics: {
-        get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string) => Promise<any>;
+        get: (
+          title: string,
+          artist: string,
+          duration: number,
+          trackId?: string,
+          spotifyId?: string,
+        ) => Promise<LyricsFetchResult>;
         searchCandidates: (query: string) => Promise<any[]>;
+        setOverlayOpen: (open: boolean) => void;
+        updateAlignment: (
+          trackId: string,
+          patch: {
+            tempoRatio?: number;
+            offsetMs?: number;
+            alignmentSource?: 'none' | 'level1' | 'level2' | 'manual';
+          },
+        ) => Promise<LyricsAlignmentUpdatePayload | null>;
+        resetAlignment: (trackId: string) => Promise<LyricsAlignmentUpdatePayload | null>;
+        realign: (
+          trackId?: string,
+          force?: boolean,
+        ) => Promise<{ ok: boolean; payload?: LyricsAlignmentUpdatePayload; reason?: string }>;
+        onAlignmentUpdated: (cb: (payload: LyricsAlignmentUpdatePayload) => void) => () => void;
       };
       canvas: {
         get: (track: { id: string; title: string; artist: string }) => Promise<any>;

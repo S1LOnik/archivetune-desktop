@@ -8,7 +8,7 @@ import { setupPlayerIPC, playerInstance } from './player';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
-import { setupLyricsIPC } from './lyrics';
+import { notifyLyricsTrackReady, setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
 import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC, getValidSpotifyTokenOrNull } from './spotify';
@@ -235,6 +235,7 @@ app.whenReady().then(async () => {
       mprisService?.updateTrack(track);
       updateWaybarTrack(track);
       trayService?.updateTrack(track, true);
+      notifyLyricsTrackReady(meta.id);
     },
     onProgressUpdate: (info) => {
       mprisService?.updatePlayback(info.isPlaying, info.position, info.duration);

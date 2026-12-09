@@ -197,6 +197,7 @@ export default function SettingsPage() {
     lyricsRomanize,
     lyricsTranslate,
     lyricsTranslateLang,
+    lyricsAudioAlignEnabled,
     sponsorBlockEnabled,
     sponsorBlockCategories,
     aiContentFilter,
@@ -242,6 +243,7 @@ export default function SettingsPage() {
     lyricsRomanize: state.lyricsRomanize,
     lyricsTranslate: state.lyricsTranslate,
     lyricsTranslateLang: state.lyricsTranslateLang,
+    lyricsAudioAlignEnabled: state.lyricsAudioAlignEnabled,
     sponsorBlockEnabled: state.sponsorBlockEnabled,
     sponsorBlockCategories: state.sponsorBlockCategories,
     aiContentFilter: state.aiContentFilter,
@@ -1662,13 +1664,14 @@ export default function SettingsPage() {
                     <Sparkles className="text-primary" size={22} />
                     <div>
                       <h2 className="text-base font-bold text-on-surface">Lyrics & Canvas</h2>
-                      <p className="text-xs text-on-surface-variant">Word-by-word karaoke, transliteration, timing offset & AI filter</p>
+                      <p className="text-xs text-on-surface-variant">Word-by-word karaoke, Rust vocal alignment for sped-up/slowed tracks, transliteration & AI filter</p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
                       { label: 'Word-by-Word karaoke', val: lyricsWordByWord, fn: () => setLyricsSettings({ lyricsWordByWord: !lyricsWordByWord }) },
+                      { label: 'Audio-guided lyrics alignment (Rust)', val: lyricsAudioAlignEnabled, fn: () => setLyricsSettings({ lyricsAudioAlignEnabled: !lyricsAudioAlignEnabled }) },
                       { label: 'Transliteration (Romaji/Romaja)', val: lyricsRomanize, fn: () => setLyricsSettings({ lyricsRomanize: !lyricsRomanize }) },
                       { label: 'Auto-translate lyrics', val: lyricsTranslate, fn: () => setLyricsSettings({ lyricsTranslate: !lyricsTranslate }) },
                       { label: 'Motion Canvas / Video backgrounds', val: canvasEnabled, fn: () => setCanvasEnabled(!canvasEnabled) },

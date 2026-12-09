@@ -681,6 +681,16 @@ export function usePlayerEvents() {
   const playSessionRef = useRef<ActivePlaySession | null>(null);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.lyrics?.onAlignmentUpdated) return;
+    return api.lyrics.onAlignmentUpdated((payload) => {
+      if (usePlayerStore.getState().currentTrack?.id === payload.trackId) {
+        syncedLyricsRef.current = payload.synced || [];
+      }
+    });
+  }, []);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const queue = usePlayerStore((s) => s.queue);
   const queueIndex = usePlayerStore((s) => s.queueIndex);
@@ -742,7 +752,13 @@ export function usePlayerEvents() {
     api.desktop?.setActiveLyric?.('');
 
     api.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration)
+      .get(
+        currentTrack.title,
+        currentTrack.artist,
+        currentTrack.duration,
+        currentTrack.id,
+        currentTrack.spotifyUri || (currentTrack.source === 'spotify' ? currentTrack.id : undefined),
+      )
       .then((res) => {
         if (usePlayerStore.getState().currentTrack?.id === currentTrack.id) {
           syncedLyricsRef.current = res.synced || [];

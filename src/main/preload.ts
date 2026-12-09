@@ -30,7 +30,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   desktop: {
     updatePlaybackMode: (mode: unknown) => ipcRenderer.send('desktop:updatePlaybackMode', mode),
     onPlaybackMode: (cb: (mode: unknown) => void) => subscribe('desktop:playbackMode', cb),
-    updateLyrics: (trackId: string, lines: unknown[]) => ipcRenderer.send('desktop:updateLyrics', trackId, lines),
+    updateLyrics: (trackId: string, lines: unknown[], alignment?: unknown) =>
+      ipcRenderer.send('desktop:updateLyrics', trackId, lines, alignment),
     updatePosition: (position: number, seeked = false, trackId?: string) => ipcRenderer.send('desktop:updatePosition', position, seeked, trackId),
     updatePresence: (trackInfo: unknown) => ipcRenderer.invoke('desktop:updatePresence', trackInfo),
     listenBrainzNowPlaying: (trackInfo: unknown) =>
@@ -67,6 +68,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     resetStats: () => ipcRenderer.invoke('db:resetStats'),
     exportBackup: () => ipcRenderer.invoke('db:exportBackup'),
     importBackup: () => ipcRenderer.invoke('db:importBackup'),
+    getLyricsAlignment: (trackId: string) => ipcRenderer.invoke('db:getLyricsAlignment', trackId),
+    saveLyricsAlignment: (record: unknown) => ipcRenderer.invoke('db:saveLyricsAlignment', record),
+    deleteLyricsAlignment: (trackId: string) => ipcRenderer.invoke('db:deleteLyricsAlignment', trackId),
   },
 
   // Dual-Deck mpv Audio Player, Smart Automix, SponsorBlock & DSP
@@ -278,6 +282,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string) =>
       ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId),
     searchCandidates: (query: string) => ipcRenderer.invoke('lyrics:searchCandidates', query),
+    setOverlayOpen: (open: boolean) => ipcRenderer.send('lyrics:setOverlayOpen', open),
+    updateAlignment: (
+      trackId: string,
+      patch: { tempoRatio?: number; offsetMs?: number; alignmentSource?: string },
+    ) => ipcRenderer.invoke('lyrics:updateAlignment', trackId, patch),
+    resetAlignment: (trackId: string) => ipcRenderer.invoke('lyrics:resetAlignment', trackId),
+    realign: (trackId?: string, force = true) => ipcRenderer.invoke('lyrics:realign', trackId, force),
+    onAlignmentUpdated: (cb: (payload: unknown) => void) => subscribe('lyrics:alignmentUpdated', cb),
   },
   canvas: {
     get: (track: { id: string; title: string; artist: string }) =>
