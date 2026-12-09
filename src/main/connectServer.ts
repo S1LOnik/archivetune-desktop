@@ -12,17 +12,34 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { spawn, ChildProcess } from 'child_process';
+import { spawn, execFile, ChildProcess } from 'child_process';
 import { ZeroDepWsServer, WsClient } from './wsServer';
 import { StatsStore } from './statsStore';
+import {
+  createClockSync,
+  createQueueCrdt,
+  generateNoiseKeypairNative,
+  rankConnectEndpointsNative,
+  spake2RoundtripDeriveKeyNative,
+  type ClockSyncHandleLike,
+  type NoiseKeypair,
+  type QueueCrdtHandleLike,
+} from './archivetuneCore';
 import type {
+  ConnectCapabilities,
   ConnectDeviceInfo,
+  ConnectEndpoint,
   ConnectInfoResponse,
+  ConnectInfoV2Response,
   ConnectServerStatus,
   DevicePlatform,
   PairedDeviceRecord,
   PairRequest,
   PairResponse,
+  PairV2FinishRequest,
+  PairV2FinishResponse,
+  PairV2StartRequest,
+  PairV2StartResponse,
   PlaybackState,
   StatsSyncRequest,
   WsAssumePlaybackMessage,
@@ -31,6 +48,7 @@ import type {
   WsErrorMessage,
   WsPauseForHandoffMessage,
   WsPongMessage,
+  WsQueueOpMessage,
   WsStateUpdateMessage,
   WsStatsSyncHintMessage,
   WsTransferRequestMessage,
@@ -59,13 +77,30 @@ export interface ConnectServerHooks {
   onPauseForHandoff?: (msg: WsPauseForHandoffMessage) => void;
   onAssumePlayback?: (msg: WsAssumePlaybackMessage) => void;
   onStatsUpdated?: () => void;
+  onQueueOp?: (msg: WsQueueOpMessage) => void;
+  resolveCacheFile?: (atid: string) => { filePath: string; mimeType?: string } | null;
+}
+
+interface PendingPairV2Session {
+  sessionId: string;
+  deviceId: string;
+  deviceName: string;
+  platform: DevicePlatform;
+  clientPublicKeyHex?: string;
+  expiresAtMs: number;
 }
 
 export class ConnectServer {
+  private readonly userDataDir: string;
   private configPath: string;
   private config: ConnectConfigFile;
   private statsStore: StatsStore;
   private hooks: ConnectServerHooks;
+  private noiseKeypair: NoiseKeypair | null;
+  private clockSync: ClockSyncHandleLike | null;
+  private queueCrdt: QueueCrdtHandleLike | null;
+  private pendingPairV2Sessions = new Map<string, PendingPairV2Session>();
+  private cachedTailscaleIps: string[] = [];
 
   private httpServer: http.Server | null = null;
   private wsServer: ZeroDepWsServer<PairedDeviceRecord> | null = null;
@@ -91,10 +126,14 @@ export class ConnectServer {
   >();
 
   constructor(userDataDir: string, statsStore: StatsStore, hooks: ConnectServerHooks = {}) {
+    this.userDataDir = userDataDir;
     this.configPath = path.join(userDataDir, 'connect_config.json');
     this.statsStore = statsStore;
     this.hooks = hooks;
     this.config = this.loadOrInitConfig();
+    this.noiseKeypair = generateNoiseKeypairNative();
+    this.clockSync = createClockSync();
+    this.queueCrdt = createQueueCrdt(this.config.deviceId);
     this.statsStore.setDeviceId(this.config.deviceId);
     this.activeDeviceId = this.config.deviceId;
     this.desktopState = {
@@ -242,6 +281,7 @@ export class ConnectServer {
       server.listen(this.config.port, '0.0.0.0', () => {
         this.httpServer = server;
         this.running = true;
+        void this.refreshTailscaleIps();
         this.startDiscovery();
         this.emitStatus();
         resolve();
@@ -396,15 +436,23 @@ export class ConnectServer {
 
   private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse) {
     const method = (req.method ?? 'GET').toUpperCase();
-    const pathname = (req.url ?? '/').split('?')[0];
+    const urlObj = new URL(req.url ?? '/', 'http://localhost');
+    const pathname = urlObj.pathname;
 
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
 
     if (method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    // Security fix (#2/#3): reject query-string ?token= on regular HTTP endpoints.
+    // WS upgrade requests still support ?token= via authenticateWsRequest().
+    if (urlObj.searchParams.has('token')) {
+      this.sendJson(res, 401, { error: 'QUERY_TOKEN_NOT_ALLOWED' });
       return;
     }
 
@@ -424,6 +472,113 @@ export class ConnectServer {
       return;
     }
 
+    if (method === 'GET' && pathname === '/api/connect/v2/info') {
+      const trusted =
+        this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
+      const infoV2: ConnectInfoV2Response = {
+        protocolVersion: 2,
+        deviceId: this.config.deviceId,
+        deviceName: this.config.deviceName,
+        platform: 'desktop',
+        appVersion: '2.0.0',
+        requiresPin: !trusted,
+        autoTrustLocalNetwork: this.config.autoTrustLocalNetwork,
+        endpoints: this.getRankedEndpoints(),
+        capabilities: this.getCapabilities(),
+        publicKeyHex: this.noiseKeypair?.publicKeyHex ?? null,
+        publicKeyFingerprint: this.noiseKeypair?.fingerprint ?? null,
+      };
+      this.sendJson(res, 200, infoV2);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/connect/status') {
+      const trusted =
+        isLocalOrTailscaleIp(req.socket.remoteAddress) ||
+        Boolean(this.authenticateWsRequest(req));
+      if (!trusted) {
+        this.sendJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      this.sendJson(res, 200, this.getStatus());
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/connect/v2/pair/start') {
+      const body = await this.readJsonBody<PairV2StartRequest>(req);
+      if (!body || !body.deviceId || !body.deviceName || body.deviceId === this.config.deviceId) {
+        this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
+        return;
+      }
+      const now = Date.now();
+      for (const [sid, sess] of this.pendingPairV2Sessions.entries()) {
+        if (sess.expiresAtMs <= now) this.pendingPairV2Sessions.delete(sid);
+      }
+      const sessionId = crypto.randomUUID();
+      const expiresAtMs = now + 2 * 60_000;
+      this.pendingPairV2Sessions.set(sessionId, {
+        sessionId,
+        deviceId: body.deviceId,
+        deviceName: body.deviceName,
+        platform: body.platform === 'desktop' ? 'desktop' : 'android',
+        clientPublicKeyHex: body.clientPublicKeyHex,
+        expiresAtMs,
+      });
+      const resp: PairV2StartResponse = {
+        sessionId,
+        serverDeviceId: this.config.deviceId,
+        serverPublicKeyHex: this.noiseKeypair?.publicKeyHex ?? '',
+        serverFingerprint: this.noiseKeypair?.fingerprint ?? '',
+        expiresAtMs,
+      };
+      this.sendJson(res, 200, resp);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/connect/v2/pair/finish') {
+      const body = await this.readJsonBody<PairV2FinishRequest>(req);
+      if (!body || !body.sessionId) {
+        this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
+        return;
+      }
+      const session = this.pendingPairV2Sessions.get(body.sessionId);
+      if (!session || session.expiresAtMs <= Date.now()) {
+        this.pendingPairV2Sessions.delete(body.sessionId);
+        this.sendJson(res, 404, { error: 'PAIR_SESSION_EXPIRED' });
+        return;
+      }
+
+      const trusted =
+        this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
+      const pinValid = typeof body.pin === 'string' && body.pin.trim() === this.config.pairingPin;
+      if (!trusted && !pinValid) {
+        this.sendJson(res, 401, { error: 'INVALID_PIN' });
+        return;
+      }
+
+      this.pendingPairV2Sessions.delete(body.sessionId);
+      const effectivePin = pinValid ? body.pin.trim() : this.config.pairingPin;
+      const sessionKeyHex =
+        spake2RoundtripDeriveKeyNative(effectivePin, session.deviceId, this.config.deviceId) ??
+        crypto.createHash('sha256').update(`${effectivePin}:${session.deviceId}:${this.config.deviceId}`).digest('hex');
+
+      const authToken = this.registerPairedDevice(
+        session.deviceId,
+        session.deviceName,
+        session.platform,
+      );
+      const resp: PairV2FinishResponse = {
+        authToken,
+        sessionKeyHex,
+        serverDeviceId: this.config.deviceId,
+        serverDeviceName: this.config.deviceName,
+        serverPlatform: 'desktop',
+        serverFingerprint: this.noiseKeypair?.fingerprint ?? '',
+      };
+      this.sendJson(res, 200, resp);
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/connect/pair') {
       const body = await this.readJsonBody<PairRequest>(req);
       if (!body || !body.deviceId || !body.deviceName || body.deviceId === this.config.deviceId) {
@@ -440,32 +595,11 @@ export class ConnectServer {
         return;
       }
 
-      const authToken = crypto.randomBytes(32).toString('hex');
-      const existingIdx = this.config.pairedDevices.findIndex(
-        (d) => d.deviceId === body.deviceId
+      const authToken = this.registerPairedDevice(
+        body.deviceId,
+        body.deviceName,
+        body.platform === 'desktop' ? 'desktop' : 'android',
       );
-      const record: PairedDeviceRecord = {
-        deviceId: body.deviceId,
-        deviceName: body.deviceName,
-        platform: body.platform === 'desktop' ? 'desktop' : 'android',
-        authToken,
-        pairedAtMs: Date.now(),
-      };
-      if (existingIdx >= 0) {
-        record.lastSeenAtMs = this.config.pairedDevices[existingIdx].lastSeenAtMs;
-        this.config.pairedDevices[existingIdx] = record;
-        for (const { client } of this.connectedClients.values()) {
-          if (client.auth.deviceId === record.deviceId) {
-            this.handleWsDisconnect(client);
-            client.close(1000, 'Replaced by new pairing');
-          }
-        }
-      } else {
-        this.config.pairedDevices.push(record);
-      }
-      this.saveConfig();
-      this.broadcastDevicesUpdate();
-      this.emitStatus();
 
       const resp: PairResponse = {
         authToken,
@@ -513,7 +647,133 @@ export class ConnectServer {
       return;
     }
 
+    if ((method === 'GET' || method === 'HEAD') && pathname.startsWith('/api/connect/v2/cache/')) {
+      const encodedAtid = pathname.slice('/api/connect/v2/cache/'.length);
+      if (!encodedAtid) {
+        this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
+        return;
+      }
+      let atid: string;
+      try {
+        atid = decodeURIComponent(encodedAtid);
+      } catch {
+        this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
+        return;
+      }
+      this.serveCacheFile(req, res, atid, method === 'HEAD');
+      return;
+    }
+
     this.sendJson(res, 404, { error: 'NOT_FOUND' });
+  }
+
+  private registerPairedDevice(
+    deviceId: string,
+    deviceName: string,
+    platform: DevicePlatform,
+  ): string {
+    const authToken = crypto.randomBytes(32).toString('hex');
+    const existingIdx = this.config.pairedDevices.findIndex((d) => d.deviceId === deviceId);
+    const record: PairedDeviceRecord = {
+      deviceId,
+      deviceName,
+      platform,
+      authToken,
+      pairedAtMs: Date.now(),
+    };
+    if (existingIdx >= 0) {
+      record.lastSeenAtMs = this.config.pairedDevices[existingIdx].lastSeenAtMs;
+      this.config.pairedDevices[existingIdx] = record;
+      for (const { client } of this.connectedClients.values()) {
+        if (client.auth.deviceId === record.deviceId) {
+          this.handleWsDisconnect(client);
+          client.close(1000, 'Replaced by new pairing');
+        }
+      }
+    } else {
+      this.config.pairedDevices.push(record);
+    }
+    this.saveConfig();
+    this.broadcastDevicesUpdate();
+    this.emitStatus();
+    return authToken;
+  }
+
+  private resolveLocalCacheFile(atid: string): { filePath: string; mimeType?: string } | null {
+    const fromHook = this.hooks.resolveCacheFile?.(atid);
+    if (fromHook && fs.existsSync(fromHook.filePath)) {
+      return fromHook;
+    }
+    const key = crypto.createHash('sha256').update(atid).digest('hex');
+    for (const dirName of ['offline-audio', 'playback-cache']) {
+      const candidate = path.join(this.userDataDir, dirName, `${key}.mka`);
+      if (fs.existsSync(candidate)) {
+        return { filePath: candidate, mimeType: 'audio/x-matroska' };
+      }
+    }
+    return null;
+  }
+
+  private serveCacheFile(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    atid: string,
+    headOnly: boolean,
+  ) {
+    const resolved = this.resolveLocalCacheFile(atid);
+    if (!resolved) {
+      this.sendJson(res, 404, { error: 'CACHE_MISS' });
+      return;
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(resolved.filePath);
+    } catch {
+      this.sendJson(res, 404, { error: 'CACHE_MISS' });
+      return;
+    }
+    const total = stat.size;
+    const contentType = resolved.mimeType ?? 'application/octet-stream';
+    const rangeHeader = req.headers.range;
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', contentType);
+
+    if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+      const [startRaw, endRaw] = rangeHeader.slice(6).split('-');
+      const start = startRaw ? Number.parseInt(startRaw, 10) : 0;
+      const end = endRaw ? Number.parseInt(endRaw, 10) : total - 1;
+      if (
+        Number.isNaN(start) ||
+        Number.isNaN(end) ||
+        start < 0 ||
+        end < start ||
+        start >= total
+      ) {
+        res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+        res.end();
+        return;
+      }
+      const clampedEnd = Math.min(end, total - 1);
+      const chunkLen = clampedEnd - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${clampedEnd}/${total}`,
+        'Content-Length': String(chunkLen),
+      });
+      if (headOnly) {
+        res.end();
+        return;
+      }
+      fs.createReadStream(resolved.filePath, { start, end: clampedEnd }).pipe(res);
+      return;
+    }
+
+    res.writeHead(200, { 'Content-Length': String(total) });
+    if (headOnly) {
+      res.end();
+      return;
+    }
+    fs.createReadStream(resolved.filePath).pipe(res);
   }
 
   private closeStaleConnectionsForDevice(deviceId: string, exceptClientId?: string) {
@@ -588,7 +848,11 @@ export class ConnectServer {
         this.closeStaleConnectionsForDevice(deviceId, client.id);
 
         if (msg.state) {
-          if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
+          if (
+            msg.state.isPlaying &&
+            (msg.state.isActive || !this.desktopState.isPlaying) &&
+            this.activeDeviceId !== deviceId
+          ) {
             this.switchActiveDevice(deviceId, 'hello-active');
           }
           this.remoteStates.set(deviceId, {
@@ -617,15 +881,35 @@ export class ConnectServer {
           type: 'pong',
           clientSentAtMs: msg.clientSentAtMs,
           serverTimeMs: Date.now(),
+          clockOffsetMs: this.clockSync?.estimatedOffsetMs(),
         };
         client.sendJson(pong);
+        break;
+      }
+
+      case 'queue_op': {
+        if (!msg.opJson) return;
+        const applied = this.queueCrdt?.applyOpJson(msg.opJson) ?? false;
+        const materialized = applied ? this.queueCrdt?.materializeJson() : undefined;
+        const outbound: WsQueueOpMessage = {
+          type: 'queue_op',
+          deviceId: msg.deviceId || deviceId,
+          opJson: msg.opJson,
+          materializedQueueJson: materialized,
+        };
+        this.wsServer?.broadcastJson(outbound, client.id);
+        this.hooks.onQueueOp?.(outbound);
         break;
       }
 
       case 'state_update': {
         if (!msg.state) return;
 
-        if (msg.state.isPlaying && msg.state.isActive && this.activeDeviceId !== deviceId) {
+        if (
+          msg.state.isPlaying &&
+          (msg.state.isActive || !this.desktopState.isPlaying) &&
+          this.activeDeviceId !== deviceId
+        ) {
           this.switchActiveDevice(deviceId, 'local-play');
           this.broadcastDevicesUpdate();
         }
@@ -898,6 +1182,113 @@ export class ConnectServer {
     return this.getStatus();
   }
 
+  public getCapabilities(): ConnectCapabilities {
+    return {
+      crdtQueue: this.queueCrdt !== null,
+      noisePairing: this.noiseKeypair !== null,
+      clipSync: true,
+      scheduledHandoff: this.clockSync !== null,
+      cacheServe: true,
+    };
+  }
+
+  public async refreshTailscaleIps(): Promise<string[]> {
+    this.cachedTailscaleIps = await discoverTailscaleIps();
+    return this.cachedTailscaleIps;
+  }
+
+  public getRankedEndpoints(): ConnectEndpoint[] {
+    const port = this.config.port;
+    const raw: ConnectEndpoint[] = [
+      {
+        url: `http://127.0.0.1:${port}`,
+        host: '127.0.0.1',
+        port,
+        kind: 'usb_adb',
+        iface: 'lo',
+        priority: 0,
+        latencyMs: null,
+      },
+    ];
+    const seenHosts = new Set<string>(['127.0.0.1']);
+
+    for (const entry of getLocalAddresses()) {
+      if (seenHosts.has(entry.address)) continue;
+      seenHosts.add(entry.address);
+      raw.push({
+        url: `http://${entry.address}:${port}`,
+        host: entry.address,
+        port,
+        kind: entry.isTailscale ? 'tailscale' : 'lan',
+        iface: entry.iface,
+        priority: entry.isTailscale ? 2 : 1,
+        latencyMs: null,
+      });
+    }
+
+    for (const tsIp of this.cachedTailscaleIps) {
+      if (seenHosts.has(tsIp)) continue;
+      seenHosts.add(tsIp);
+      raw.push({
+        url: `http://${tsIp}:${port}`,
+        host: tsIp,
+        port,
+        kind: 'tailscale',
+        iface: 'tailscale0',
+        priority: 2,
+        latencyMs: null,
+      });
+    }
+
+    return rankConnectEndpointsNative(raw);
+  }
+
+  public recordClockPong(clientSentAtMs: number, serverTimeMs: number, clientRecvAtMs: number): number | null {
+    return this.clockSync ? this.clockSync.recordWsPong(clientSentAtMs, serverTimeMs, clientRecvAtMs) : null;
+  }
+
+  public getClockOffsetMs(): number {
+    return this.clockSync ? this.clockSync.estimatedOffsetMs() : 0;
+  }
+
+  public scheduleHandoff(nowLocalMs = Date.now(), minLeadMs = 150): Record<string, unknown> | null {
+    if (!this.clockSync) return null;
+    try {
+      return JSON.parse(this.clockSync.scheduleHandoffJson(nowLocalMs, minLeadMs)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  public getCrdtQueueJson(): string | null {
+    return this.queueCrdt ? this.queueCrdt.materializeJson() : null;
+  }
+
+  public applyLocalQueueOp(
+    op:
+      | { type: 'insert'; itemId: string; afterItemId?: string | null; trackJson: string }
+      | { type: 'move'; itemId: string; afterItemId?: string | null }
+      | { type: 'remove'; itemId: string },
+  ): string | null {
+    if (!this.queueCrdt) return null;
+    let opJson: string;
+    if (op.type === 'insert') {
+      opJson = this.queueCrdt.localInsert(op.itemId, op.afterItemId ?? null, op.trackJson);
+    } else if (op.type === 'move') {
+      opJson = this.queueCrdt.localMove(op.itemId, op.afterItemId ?? null);
+    } else {
+      opJson = this.queueCrdt.localRemove(op.itemId);
+    }
+    const msg: WsQueueOpMessage = {
+      type: 'queue_op',
+      deviceId: this.config.deviceId,
+      opJson,
+      materializedQueueJson: this.queueCrdt.materializeJson(),
+    };
+    this.wsServer?.broadcastJson(msg);
+    return opJson;
+  }
+
   public unpairDevice(deviceId: string) {
     this.remoteStates.delete(deviceId);
     this.config.pairedDevices = this.config.pairedDevices.filter((d) => d.deviceId !== deviceId);
@@ -1094,23 +1485,78 @@ export function getBroadcastAddresses(): string[] {
   return Array.from(targets);
 }
 
-export function getLocalAddresses(): Array<{
+const EXCLUDED_VIRTUAL_OR_VPN_IFACE_RE =
+  /^(docker|br-|veth|virbr|tun|tap|wg|utun|tailscale|windscribe|nordlynx|proton|zt|vmnet|vboxnet|cni|flannel|kube)/;
+const PHYSICAL_LAN_IFACE_RE = /^(wlan|wlp|eth|enp|eno|ens|em|en\d)/;
+
+function isRfc1918Ipv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+  const [a, b] = parts;
+  if (a === 192 && b === 168) return true;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+function isExcludedVirtualOrVpnIface(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    EXCLUDED_VIRTUAL_OR_VPN_IFACE_RE.test(lower) ||
+    lower.includes('tailscale') ||
+    lower.includes('windscribe')
+  );
+}
+
+function isPhysicalLanIface(name: string): boolean {
+  const lower = name.toLowerCase();
+  return PHYSICAL_LAN_IFACE_RE.test(lower) && !isExcludedVirtualOrVpnIface(lower);
+}
+
+function getAddressPriority(iface: string, ip: string): number {
+  const rfc1918 = isRfc1918Ipv4(ip);
+  const excluded = isExcludedVirtualOrVpnIface(iface);
+  const physical = isPhysicalLanIface(iface);
+
+  if (rfc1918 && physical) return 0; // Priority 1: physical Wi-Fi/Ethernet RFC1918 LAN
+  if (rfc1918 && !excluded) return 1; // Priority 2: other non-virtual RFC1918
+  if (rfc1918) return 2; // RFC1918 on virtual/VPN/container interface
+  if (isTailscaleIp(ip) || excluded) return 3; // Priority 3: CGNAT / Tailscale / VPN fallback
+  return 4;
+}
+
+export function getLocalAddresses(
+  ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces(),
+): Array<{
   iface: string;
   address: string;
   isTailscale: boolean;
 }> {
-  const result: Array<{ iface: string; address: string; isTailscale: boolean }> = [];
-  const ifaces = os.networkInterfaces();
+  const ranked: Array<{
+    iface: string;
+    address: string;
+    isTailscale: boolean;
+    priority: number;
+  }> = [];
+
   for (const [name, addrs] of Object.entries(ifaces)) {
     if (!addrs) continue;
     for (const addr of addrs) {
       if (addr.family !== 'IPv4' || addr.internal) continue;
       const isTailscale =
         isTailscaleIp(addr.address) || name.toLowerCase().includes('tailscale');
-      result.push({ iface: name, address: addr.address, isTailscale });
+      ranked.push({
+        iface: name,
+        address: addr.address,
+        isTailscale,
+        priority: getAddressPriority(name, addr.address),
+      });
     }
   }
-  return result.sort((a, b) => Number(b.isTailscale) - Number(a.isTailscale));
+
+  return ranked
+    .sort((a, b) => a.priority - b.priority)
+    .map(({ iface, address, isTailscale }) => ({ iface, address, isTailscale }));
 }
 
 function isTailscaleIp(ip: string): boolean {
@@ -1133,4 +1579,69 @@ export function isLocalOrTailscaleIp(rawAddress: string | undefined): boolean {
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (Tailscale CGNAT)
   return false;
+}
+
+export function discoverTailscaleIps(timeoutMs = 1500): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile('tailscale', ['status', '--json'], { timeout: timeoutMs }, (err, stdout) => {
+      if (err || !stdout) {
+        resolve([]);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout) as { Self?: { TailscaleIPs?: unknown } };
+        const ips = Array.isArray(parsed?.Self?.TailscaleIPs)
+          ? parsed.Self!.TailscaleIPs.filter(
+              (ip): ip is string => typeof ip === 'string' && /^\d+\.\d+\.\d+\.\d+$/.test(ip),
+            )
+          : [];
+        resolve(ips);
+      } catch {
+        resolve([]);
+      }
+    });
+  });
+}
+
+export function probePeerCacheTrack(
+  endpointUrl: string,
+  atid: string,
+  authToken: string,
+  timeoutMs = 2000,
+): Promise<{ available: boolean; url: string; contentLength?: number }> {
+  const base = endpointUrl.replace(/\/+$/, '');
+  const targetUrl = `${base}/api/connect/v2/cache/${encodeURIComponent(atid)}`;
+  return new Promise((resolve) => {
+    try {
+      const req = http.request(
+        targetUrl,
+        {
+          method: 'HEAD',
+          headers: { Authorization: `Bearer ${authToken}` },
+          timeout: timeoutMs,
+        },
+        (res) => {
+          res.resume();
+          const lenRaw = res.headers['content-length'];
+          const contentLength =
+            typeof lenRaw === 'string' ? Number.parseInt(lenRaw, 10) : undefined;
+          resolve({
+            available: res.statusCode === 200 || res.statusCode === 206,
+            url: targetUrl,
+            contentLength: Number.isFinite(contentLength) ? contentLength : undefined,
+          });
+        },
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ available: false, url: targetUrl });
+      });
+      req.on('error', () => {
+        resolve({ available: false, url: targetUrl });
+      });
+      req.end();
+    } catch {
+      resolve({ available: false, url: targetUrl });
+    }
+  });
 }

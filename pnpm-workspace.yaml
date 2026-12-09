@@ -1,0 +1,5 @@
+allowBuilds:
+  '@ffmpeg-installer/linux-x64': true
+  abstract-socket: true
+  electron: true
+  esbuild: true

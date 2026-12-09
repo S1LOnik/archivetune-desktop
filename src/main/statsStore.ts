@@ -8,6 +8,13 @@
 
 import fs from 'fs';
 import path from 'path';
+import {
+  aggregateUnifiedStatsNative,
+  normalizeHistoryTrackKeyNative,
+  openCacheStore,
+  type CacheStoreHandleLike,
+  type HistoryPlayEvent,
+} from './archivetuneCore';
 import type {
   ConnectStatsEvent,
   ConnectStatsSongMeta,
@@ -16,6 +23,7 @@ import type {
   StatsSummary,
   StatsSyncRequest,
   StatsSyncResponse,
+  TrackSource,
 } from '../shared/connectProtocol';
 
 export class StatsStore {
@@ -27,11 +35,17 @@ export class StatsStore {
   private lastSyncAtMs: number | null = null;
   private dirty = false;
   private saveTimer: NodeJS.Timeout | null = null;
+  private sqliteCache: CacheStoreHandleLike | null = null;
 
   constructor(userDataDir: string, deviceId: string) {
     this.filePath = path.join(userDataDir, 'connect_stats.json');
     this.deviceId = deviceId;
     this.load();
+    try {
+      this.sqliteCache = openCacheStore(path.join(userDataDir, 'connect_cache.sqlite'));
+    } catch {
+      this.sqliteCache = null;
+    }
   }
 
   public setDeviceId(deviceId: string) {
@@ -112,6 +126,7 @@ export class StatsStore {
     let updatedCount = 0;
     let skippedCount = 0;
     let maxPeerUpdatedAt = peerDeviceId ? this.peerCursors[peerDeviceId] ?? 0 : 0;
+    const mergedForSqlite: ConnectStatsEvent[] = [];
 
     for (const ev of incoming) {
       if (!ev || typeof ev.eventUuid !== 'string' || !ev.eventUuid || typeof ev.songId !== 'string') {
@@ -139,6 +154,7 @@ export class StatsStore {
           songMeta: cleanTrackMetadata(ev.songMeta),
         };
         this.eventsMap.set(ev.eventUuid, stored);
+        mergedForSqlite.push(stored);
         acceptedCount++;
       } else if (playTimeMs > existing.playTimeMs) {
         const watermark = this.nextWatermark();
@@ -147,6 +163,7 @@ export class StatsStore {
         if (ev.songMeta) {
           existing.songMeta = cleanTrackMetadata(ev.songMeta);
         }
+        mergedForSqlite.push(existing);
         updatedCount++;
       } else {
         skippedCount++;
@@ -161,7 +178,34 @@ export class StatsStore {
       this.scheduleSave();
     }
 
+    if (mergedForSqlite.length > 0) {
+      this.mergeSqliteStats(mergedForSqlite);
+    }
+
     return { acceptedCount, updatedCount, skippedCount };
+  }
+
+  public mergeSqliteStats(
+    events: ConnectStatsEvent[]
+  ): { inserted: number; updated: number; skipped: number } | null {
+    if (!this.sqliteCache || events.length === 0) return null;
+    try {
+      const raw = this.sqliteCache.mergeStatsJson(JSON.stringify(events));
+      return JSON.parse(raw) as { inserted: number; updated: number; skipped: number };
+    } catch {
+      return null;
+    }
+  }
+
+  public getSqliteCacheEventsSince(sinceMs: number, limit = 500): ConnectStatsEvent[] {
+    if (!this.sqliteCache) return [];
+    try {
+      const raw = this.sqliteCache.eventsSinceJson(sinceMs, limit);
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as ConnectStatsEvent[]) : [];
+    } catch {
+      return [];
+    }
   }
 
   public recordLocalEvent(input: {
@@ -377,6 +421,143 @@ export class StatsStore {
       topTracks,
       topArtists,
       recentEvents,
+    };
+  }
+
+  getUnifiedSummary(
+    deviceLookup?: Map<string, { deviceName: string; platform: DevicePlatform }>,
+    remoteItems: HistoryPlayEvent[] = [],
+  ): StatsSummary {
+    const allEvents = Array.from(this.eventsMap.values());
+    const localHistoryEvents: HistoryPlayEvent[] = [];
+    const trackLookupByCanonical = new Map<string, { songId: string; source: TrackSource }>();
+    const localMetaById = new Map<string, { source: TrackSource; sourceDeviceId: string }>();
+
+    for (const ev of allEvents) {
+      const cleanMeta = cleanTrackMetadata(ev.songMeta);
+      const dev = deviceLookup?.get(ev.sourceDeviceId);
+      const isDesktop =
+        ev.sourceDeviceId === this.deviceId || dev?.platform === 'desktop';
+      const deviceName =
+        dev?.deviceName ?? (ev.sourceDeviceId === this.deviceId ? 'This PC' : ev.sourceDeviceId);
+      const deviceKind = isDesktop ? 'desktop' : 'phone';
+
+      localMetaById.set(ev.songId, {
+        source: cleanMeta.source,
+        sourceDeviceId: ev.sourceDeviceId,
+      });
+
+      const canonicalKey = normalizeHistoryTrackKeyNative(cleanMeta.title, cleanMeta.artist);
+      if (!trackLookupByCanonical.has(canonicalKey)) {
+        trackLookupByCanonical.set(canonicalKey, {
+          songId: ev.songId,
+          source: cleanMeta.source,
+        });
+      }
+
+      localHistoryEvents.push({
+        id: ev.songId,
+        title: cleanMeta.title,
+        artist: cleanMeta.artist,
+        album: cleanMeta.album ?? null,
+        thumbnailUrl: cleanMeta.thumbnailUrl ?? null,
+        durationMs: ev.playTimeMs > 0 ? ev.playTimeMs : (cleanMeta.durationMs || 0),
+        playedAtMs: ev.timestampMs,
+        source: 'local',
+        deviceName,
+        deviceKind,
+        sourceId: ev.songId,
+      });
+    }
+
+    for (const item of remoteItems) {
+      const canonicalKey = normalizeHistoryTrackKeyNative(item.title, item.artist);
+      const existing = trackLookupByCanonical.get(canonicalKey);
+      if (!existing || (existing.source !== 'spotify' && item.source === 'spotify')) {
+        trackLookupByCanonical.set(canonicalKey, {
+          songId: item.id,
+          source: item.source === 'spotify' ? 'spotify' : 'youtube',
+        });
+      }
+    }
+
+    const unified = aggregateUnifiedStatsNative(
+      localHistoryEvents,
+      remoteItems,
+      0,
+      Number.MAX_SAFE_INTEGER,
+    );
+
+    return {
+      totalPlayTimeMs: unified.totalListeningMs,
+      totalEvents: unified.totalPlays,
+      desktopEvents: unified.desktopPlays,
+      androidEvents: unified.phonePlays,
+      remoteEvents: unified.remotePlays,
+      spotifyEvents: unified.spotifyPlays,
+      youtubeEvents: unified.youtubePlays,
+      lastSyncAtMs: this.lastSyncAtMs,
+      topTracks: unified.topTracks.map((t) => {
+        const lookup = trackLookupByCanonical.get(t.canonicalKey);
+        const preferredSource =
+          lookup?.source ??
+          (t.sources.includes('spotify')
+            ? 'spotify'
+            : t.sources.includes('youtube')
+              ? 'youtube'
+              : 'youtube');
+        return {
+          songId: lookup?.songId ?? t.canonicalKey,
+          title: t.title,
+          artist: t.artist,
+          album: t.album ?? null,
+          thumbnailUrl: t.thumbnailUrl ?? null,
+          source: preferredSource,
+          sources: t.sources,
+          playCount: t.playCount,
+          totalPlayTimeMs: t.totalListeningMs,
+        };
+      }),
+      topArtists: unified.topArtists.map((a) => ({
+        artist: a.artist,
+        playCount: a.playCount,
+        totalPlayTimeMs: a.totalListeningMs,
+      })),
+      recentEvents: unified.recentPlays.map((ev) => {
+        const localMeta = localMetaById.get(ev.id);
+        const trackSource =
+          ev.source === 'spotify'
+            ? 'spotify'
+            : ev.source === 'youtube'
+              ? 'youtube'
+              : (localMeta?.source ?? 'youtube');
+        return {
+          eventUuid: `${ev.source}:${ev.sourceId}:${ev.playedAtMs}`,
+          songId: ev.id,
+          timestampMs: ev.playedAtMs,
+          updatedAtMs: ev.playedAtMs,
+          playTimeMs: ev.durationMs,
+          sourceDeviceId: localMeta?.sourceDeviceId ?? ev.source,
+          songMeta: {
+            title: ev.title,
+            artist: ev.artist,
+            album: ev.album ?? null,
+            thumbnailUrl: ev.thumbnailUrl ?? null,
+            durationMs: ev.durationMs,
+            source: trackSource,
+          },
+          deviceName:
+            ev.deviceName ??
+            (ev.source === 'spotify'
+              ? 'Spotify'
+              : ev.source === 'youtube'
+                ? 'YouTube'
+                : 'This PC'),
+          platform: ev.deviceKind === 'desktop' ? 'desktop' : 'android',
+          historySource: ev.source,
+          deviceKind: ev.deviceKind,
+        };
+      }),
     };
   }
 }

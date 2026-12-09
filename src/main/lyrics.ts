@@ -18,6 +18,7 @@ import { DESKTOP_REPOSITORY_URL } from '../shared/desktopUpdater';
 import { getDb } from './db';
 import { getValidSpotifyTokenOrNull } from './spotify';
 import { spotifyTrackId } from './spotifyNative';
+import { romanizeTextNative } from './archivetuneCore';
 
 export interface LyricWord {
   text: string;
@@ -675,6 +676,10 @@ const CYRILLIC_MAP: Record<string, string> = {
 };
 
 function romanizeLineIfNonLatin(text: string): string | undefined {
+  const native = romanizeTextNative(text);
+  if (native !== null) {
+    return native !== text ? native : undefined;
+  }
   // Japanese Kana
   if (/[\u3040-\u309f\u30a0-\u30ff]/.test(text)) {
     let out = '';

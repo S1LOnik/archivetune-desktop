@@ -22,6 +22,7 @@ import {
 } from './automix';
 import { getDb, updateSettings } from './db';
 import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
+import { ytmusicInvalidateStreamCache } from './ytmusic';
 import { setupOfflineIPC } from './offline';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
 import { setupNativeSpotifyIPC } from './spotifyNative';
@@ -200,19 +201,42 @@ class DualDeckMpvPlayer {
     this.recoveryRevision = revision;
     this.notifyRecovery(revision, trackId, { loading: true });
     try {
-      this.failedSources.add(meta.source || 'youtube');
-      const replacement = await resolveUniversalStream({
+      const resolveOpts = {
         id: meta.id, title: meta.title, artist: meta.artist, album: meta.album,
         duration: meta.duration, source: meta.originalSource || meta.source || 'youtube',
         spotifyUri: meta.spotifyUri,
-      }, undefined, [...this.failedSources]);
-      if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-      if (!replacement.streamUrl) throw new Error('Доступные источники не смогли восстановить трек');
-      const result = await this.playAttempt(replacement.streamUrl, {
-        ...meta, source: replacement.actualSource, headers: replacement.headers, spotifyId: replacement.spotifyId,
-      });
-      if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-      if (!result.ok) throw new Error(result.error);
+      };
+      let replacement: Awaited<ReturnType<typeof resolveUniversalStream>> | null = null;
+      let result: { ok: boolean; error?: string } | null = null;
+
+      if (meta.source === 'youtube' && !this.failedSources.has('youtube')) {
+        ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''));
+        const freshYt = await resolveUniversalStream(resolveOpts, 'youtube', [...this.failedSources]);
+        if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
+        if (freshYt.streamUrl) {
+          const retryResult = await this.playAttempt(freshYt.streamUrl, {
+            ...meta, source: freshYt.actualSource, headers: freshYt.headers, spotifyId: freshYt.spotifyId,
+          });
+          if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
+          if (retryResult.ok) {
+            replacement = freshYt;
+            result = retryResult;
+          }
+        }
+      }
+
+      if (!replacement || !result?.ok) {
+        this.failedSources.add(meta.source || 'youtube');
+        replacement = await resolveUniversalStream(resolveOpts, undefined, [...this.failedSources]);
+        if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
+        if (!replacement.streamUrl) throw new Error('Доступные источники не смогли восстановить трек');
+        result = await this.playAttempt(replacement.streamUrl, {
+          ...meta, source: replacement.actualSource, headers: replacement.headers, spotifyId: replacement.spotifyId,
+        });
+        if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
+        if (!result.ok) throw new Error(result.error);
+      }
+
       if (position > 1) await this.seek(position);
       this.notifyRecovery(revision, trackId, { loading: false, source: replacement.actualSource,
         badge: `${replacement.actualSource.toUpperCase()} • ${replacement.qualityLabel}`, lossless: replacement.lossless, spotifyId: replacement.spotifyId });
@@ -373,13 +397,15 @@ class DualDeckMpvPlayer {
     });
   }
 
-  private sendDeckCommand(deck: DeckInstance, cmd: unknown[]): Promise<any> {
+  private async sendDeckCommand(deck: DeckInstance, cmd: unknown[]): Promise<any> {
+    if (!deck.proc || deck.proc.killed) return null;
+
+    if (!deck.persistentSocket || deck.persistentSocket.destroyed) {
+      await this.connectPersistentSocket(deck);
+    }
+
     return new Promise((resolve) => {
       if (!deck.proc || deck.proc.killed) return resolve(null);
-
-      if (!deck.persistentSocket || deck.persistentSocket.destroyed) {
-        this.connectPersistentSocket(deck);
-      }
 
       const sock = deck.persistentSocket;
       if (!sock || sock.destroyed) return resolve(null);
@@ -527,7 +553,7 @@ class DualDeckMpvPlayer {
 
     // Fast socket connection loop (retry every 10ms instead of 50ms polling + 80ms sleep)
     const startTime = Date.now();
-    while (deck.proc === proc && Date.now() - startTime < 2000) {
+    while (deck.proc === proc && Date.now() - startTime < 4000) {
       if (process.platform === 'win32' || fs.existsSync(deck.ipcPath)) {
         const ok = await this.connectPersistentSocket(deck);
         if (ok) break;

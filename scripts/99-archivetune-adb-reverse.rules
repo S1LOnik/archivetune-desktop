@@ -1,0 +1,22 @@
+# ArchiveTune Desktop — Automatic USB-ADB Reverse Tunnel for Connect v2
+#
+# Forwards tcp:27481 on attached Android devices to tcp:27481 on Desktop
+# so ArchiveTune Mobile can connect over USB at http://127.0.0.1:27481.
+#
+# Installation:
+#   sudo install -m 0755 scripts/archivetune-adb-reverse.sh /usr/local/bin/archivetune-adb-reverse.sh
+#   sudo install -m 0644 scripts/99-archivetune-adb-reverse.rules /etc/udev/rules.d/99-archivetune-adb-reverse.rules
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=usb
+
+# Match common Android USB device vendor IDs when a USB device is added.
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="18d1", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04e8", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="22b8", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2717", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2a70", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="12d1", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0fce", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2ae5", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2d95", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="22d9", RUN+="/bin/sh -c '/usr/local/bin/archivetune-adb-reverse.sh &'"

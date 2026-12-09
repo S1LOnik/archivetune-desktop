@@ -22,6 +22,7 @@ import { MprisService } from './mpris';
 import { TrayService } from './tray';
 import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
+import { getMergedRemoteHistory } from './remoteHistory';
 import type { ConnectStatsSongMeta, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
   cleanupWaybar,
@@ -363,8 +364,12 @@ app.whenReady().then(async () => {
         error: 'NOT_READY',
       }
   );
-  ipcMain.handle('connect:syncStatsHint', () => {
+  ipcMain.handle('connect:syncStatsHint', async () => {
     connectServer?.sendStatsSyncHint();
+    await getMergedRemoteHistory(true).catch(() => []);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('connect:statsUpdated');
+    }
     return { ok: true };
   });
 
@@ -387,9 +392,11 @@ app.whenReady().then(async () => {
       return res;
     }
   );
-  ipcMain.handle('stats:getSummary', () =>
-    statsStore?.getSummary(connectServer?.getDeviceLookup()) ?? null
-  );
+  ipcMain.handle('stats:getSummary', async () => {
+    if (!statsStore) return null;
+    const remoteItems = await getMergedRemoteHistory().catch(() => []);
+    return statsStore.getUnifiedSummary(connectServer?.getDeviceLookup(), remoteItems);
+  });
 
   // Desktop integration IPC
   ipcMain.handle('desktop:setCloseToTray', (_e, enabled: boolean) => {

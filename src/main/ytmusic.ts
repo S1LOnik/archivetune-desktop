@@ -67,6 +67,10 @@ const INNERTUBE_CONTEXT = {
 };
 
 const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+export function ytmusicInvalidateStreamCache(videoId: string): void {
+  if (videoId) streamUrlCache.delete(videoId);
+}
 const categoryCache = new Map<string, { tracks: YTMusicTrack[]; fetchedAt: number }>();
 const searchSongsCache = new Map<string, { results: YTMusicTrack[]; expiresAt: number }>();
 const CATEGORY_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -292,6 +296,10 @@ async function ytmusicSearchFiltered(query: string, limit: number, filter: 'song
 
 export async function ytmusicSearchSongs(query: string, limit = 20, signal?: AbortSignal): Promise<YTMusicTrack[]> {
   return ytmusicSearchFiltered(query, limit, 'songs', signal);
+}
+
+export async function ytmusicSearchVideos(query: string, limit = 20, signal?: AbortSignal): Promise<YTMusicTrack[]> {
+  return ytmusicSearchFiltered(query, limit, 'videos', signal);
 }
 
 export async function ytmusicSearchAll(query: string): Promise<YTMusicSearchAllResult> {

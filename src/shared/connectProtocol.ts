@@ -104,6 +104,7 @@ export interface WsPongMessage {
   type: 'pong';
   clientSentAtMs: number;
   serverTimeMs: number;
+  clockOffsetMs?: number;
 }
 
 export interface WsStateUpdateMessage {
@@ -168,6 +169,20 @@ export interface WsStatsSyncHintMessage {
   type: 'stats_sync_hint';
 }
 
+export interface WsQueueOpMessage {
+  type: 'queue_op';
+  deviceId: string;
+  opJson: string;
+  materializedQueueJson?: string;
+}
+
+export interface WsQueueStateMessage {
+  type: 'queue_state';
+  deviceId: string;
+  queueJson: string;
+  clockOffsetMs?: number;
+}
+
 export type WsErrorCode =
   | 'DEVICE_OFFLINE'
   | 'LOCAL_TRACK_UNSUPPORTED'
@@ -193,6 +208,8 @@ export type WsWireMessage =
   | WsPauseForHandoffMessage
   | WsAssumePlaybackMessage
   | WsStatsSyncHintMessage
+  | WsQueueOpMessage
+  | WsQueueStateMessage
   | WsErrorMessage;
 
 export interface ConnectStatsSongMeta {
@@ -273,6 +290,9 @@ export interface StatsSummary {
   totalEvents: number;
   desktopEvents: number;
   androidEvents: number;
+  remoteEvents?: number;
+  spotifyEvents?: number;
+  youtubeEvents?: number;
   lastSyncAtMs: number | null;
   topTracks: Array<{
     songId: string;
@@ -281,6 +301,7 @@ export interface StatsSummary {
     album?: string | null;
     thumbnailUrl?: string | null;
     source: TrackSource;
+    sources?: Array<'local' | 'youtube' | 'spotify'>;
     playCount: number;
     totalPlayTimeMs: number;
   }>;
@@ -293,6 +314,72 @@ export interface StatsSummary {
     ConnectStatsEvent & {
       deviceName?: string;
       platform?: DevicePlatform;
+      historySource?: 'local' | 'youtube' | 'spotify';
+      deviceKind?: 'desktop' | 'phone' | 'remote';
     }
   >;
+}
+
+export type ConnectEndpointKind = 'usb_adb' | 'lan' | 'tailscale' | 'relay';
+
+export interface ConnectEndpoint {
+  url: string;
+  host: string;
+  port: number;
+  kind: ConnectEndpointKind;
+  iface?: string | null;
+  priority: number;
+  latencyMs?: number | null;
+}
+
+export interface ConnectCapabilities {
+  crdtQueue: boolean;
+  noisePairing: boolean;
+  clipSync: boolean;
+  scheduledHandoff: boolean;
+  cacheServe: boolean;
+}
+
+export interface ConnectInfoV2Response {
+  deviceId: string;
+  deviceName: string;
+  platform: DevicePlatform;
+  protocolVersion: 2;
+  appVersion: string;
+  requiresPin: boolean;
+  autoTrustLocalNetwork: boolean;
+  endpoints: ConnectEndpoint[];
+  capabilities: ConnectCapabilities;
+  publicKeyHex?: string | null;
+  publicKeyFingerprint?: string | null;
+}
+
+export interface PairV2StartRequest {
+  deviceId: string;
+  deviceName: string;
+  platform: DevicePlatform;
+  clientPublicKeyHex?: string;
+}
+
+export interface PairV2StartResponse {
+  sessionId: string;
+  serverDeviceId: string;
+  serverPublicKeyHex: string;
+  serverFingerprint: string;
+  expiresAtMs: number;
+}
+
+export interface PairV2FinishRequest {
+  sessionId: string;
+  pin: string;
+  proofHex?: string;
+}
+
+export interface PairV2FinishResponse {
+  authToken: string;
+  sessionKeyHex: string;
+  serverDeviceId: string;
+  serverDeviceName: string;
+  serverPlatform: DevicePlatform;
+  serverFingerprint: string;
 }
