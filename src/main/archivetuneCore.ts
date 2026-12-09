@@ -130,6 +130,9 @@ function resolveAddonCandidates(): string[] {
 }
 
 export function loadAtNapi(): AtNapiAddon | null {
+  if (process.env.ARCHIVETUNE_DISABLE_NATIVE_CORE === '1') {
+    return null;
+  }
   if (cachedAddon !== undefined) {
     return cachedAddon;
   }
@@ -262,14 +265,207 @@ export function spake2RoundtripDeriveKeyNative(
   return addon ? addon.spake2RoundtripDeriveKey(pin, initiatorId, responderId) : null;
 }
 
-export function createQueueCrdt(peerId: string): QueueCrdtHandleLike | null {
-  const addon = loadAtNapi();
-  return addon ? new addon.QueueCrdtHandle(peerId) : null;
+interface FallbackCrdtOpId {
+  lamport: number;
+  peerId: string;
 }
 
-export function createClockSync(): ClockSyncHandleLike | null {
+interface FallbackCrdtItem {
+  itemId: string;
+  track: unknown;
+  updatedLamport: number;
+  updatedPeerId: string;
+}
+
+type FallbackCrdtOp =
+  | { op: 'insert'; opId: FallbackCrdtOpId; itemId: string; afterItemId: string | null; track: unknown }
+  | { op: 'move'; opId: FallbackCrdtOpId; itemId: string; afterItemId: string | null }
+  | { op: 'remove'; opId: FallbackCrdtOpId; itemId: string };
+
+class FallbackQueueCrdtHandle implements QueueCrdtHandleLike {
+  private readonly peerId: string;
+  private lamport = 0;
+  private items: FallbackCrdtItem[] = [];
+  private seenOps = new Set<string>();
+  private tombstones = new Set<string>();
+
+  constructor(peerId: string) {
+    this.peerId = peerId;
+  }
+
+  private nextOpId(): FallbackCrdtOpId {
+    this.lamport += 1;
+    return { lamport: this.lamport, peerId: this.peerId };
+  }
+
+  private placeItem(item: FallbackCrdtItem, afterItemId: string | null | undefined): void {
+    this.items = this.items.filter((entry) => entry.itemId !== item.itemId);
+    if (!afterItemId) {
+      this.items.unshift(item);
+      return;
+    }
+    const idx = this.items.findIndex((entry) => entry.itemId === afterItemId);
+    if (idx === -1) {
+      this.items.push(item);
+    } else {
+      this.items.splice(idx + 1, 0, item);
+    }
+  }
+
+  public localInsert(itemId: string, afterItemId: string | null | undefined, trackJson: string): string {
+    const track = JSON.parse(trackJson) as unknown;
+    const op: FallbackCrdtOp = {
+      op: 'insert',
+      opId: this.nextOpId(),
+      itemId,
+      afterItemId: afterItemId ?? null,
+      track,
+    };
+    const opJson = JSON.stringify(op);
+    this.applyOpJson(opJson);
+    return opJson;
+  }
+
+  public localMove(itemId: string, afterItemId: string | null | undefined): string {
+    const op: FallbackCrdtOp = {
+      op: 'move',
+      opId: this.nextOpId(),
+      itemId,
+      afterItemId: afterItemId ?? null,
+    };
+    const opJson = JSON.stringify(op);
+    this.applyOpJson(opJson);
+    return opJson;
+  }
+
+  public localRemove(itemId: string): string {
+    const op: FallbackCrdtOp = {
+      op: 'remove',
+      opId: this.nextOpId(),
+      itemId,
+    };
+    const opJson = JSON.stringify(op);
+    this.applyOpJson(opJson);
+    return opJson;
+  }
+
+  public applyOpJson(opJson: string): boolean {
+    let parsed: FallbackCrdtOp;
+    try {
+      parsed = JSON.parse(opJson) as FallbackCrdtOp;
+    } catch {
+      return false;
+    }
+    if (!parsed || typeof parsed !== 'object' || !parsed.opId || typeof parsed.itemId !== 'string') {
+      return false;
+    }
+    const lamport = Number(parsed.opId.lamport);
+    const opPeerId = String(parsed.opId.peerId ?? '');
+    if (!Number.isFinite(lamport) || !opPeerId) {
+      return false;
+    }
+    const opKey = `${lamport}:${opPeerId}`;
+    if (this.seenOps.has(opKey)) {
+      return false;
+    }
+    this.seenOps.add(opKey);
+    if (lamport > this.lamport) {
+      this.lamport = lamport;
+    }
+
+    if (parsed.op === 'insert') {
+      this.tombstones.delete(parsed.itemId);
+      const item: FallbackCrdtItem = {
+        itemId: parsed.itemId,
+        track: parsed.track,
+        updatedLamport: lamport,
+        updatedPeerId: opPeerId,
+      };
+      this.placeItem(item, parsed.afterItemId);
+      return true;
+    }
+
+    if (parsed.op === 'move') {
+      if (this.tombstones.has(parsed.itemId)) return true;
+      const existing = this.items.find((entry) => entry.itemId === parsed.itemId);
+      if (!existing) return true;
+      if (
+        lamport > existing.updatedLamport ||
+        (lamport === existing.updatedLamport && opPeerId >= existing.updatedPeerId)
+      ) {
+        existing.updatedLamport = lamport;
+        existing.updatedPeerId = opPeerId;
+        this.placeItem(existing, parsed.afterItemId);
+      }
+      return true;
+    }
+
+    if (parsed.op === 'remove') {
+      this.tombstones.add(parsed.itemId);
+      this.items = this.items.filter((entry) => entry.itemId !== parsed.itemId);
+      return true;
+    }
+
+    return false;
+  }
+
+  public materializeJson(): string {
+    return JSON.stringify(this.items.map(({ itemId, track }) => ({ itemId, track })));
+  }
+}
+
+class FallbackClockSyncHandle implements ClockSyncHandleLike {
+  private offsetMs = 0;
+  private hasSample = false;
+
+  public recordWsPong(clientSentAtMs: number, serverTimeMs: number, clientRecvAtMs: number): number {
+    if (
+      !Number.isFinite(clientSentAtMs) ||
+      !Number.isFinite(serverTimeMs) ||
+      !Number.isFinite(clientRecvAtMs)
+    ) {
+      return this.estimatedOffsetMs();
+    }
+    const rttMs = Math.max(0, clientRecvAtMs - clientSentAtMs);
+    const sampleOffsetMs = serverTimeMs - (clientSentAtMs + rttMs / 2);
+    if (!Number.isFinite(sampleOffsetMs)) {
+      return this.estimatedOffsetMs();
+    }
+    if (!this.hasSample) {
+      this.offsetMs = sampleOffsetMs;
+      this.hasSample = true;
+    } else {
+      this.offsetMs = this.offsetMs * 0.7 + sampleOffsetMs * 0.3;
+    }
+    return Math.round(this.offsetMs);
+  }
+
+  public estimatedOffsetMs(): number {
+    return Number.isFinite(this.offsetMs) ? Math.round(this.offsetMs) : 0;
+  }
+
+  public scheduleHandoffJson(nowLocalMs: number, minLeadMs: number): string {
+    const baseNow = Number.isFinite(nowLocalMs) ? nowLocalMs : Date.now();
+    const leadMs = Math.max(0, Number.isFinite(minLeadMs) ? minLeadMs : 0);
+    const targetSenderLocalTimeMs = baseNow + leadMs;
+    const targetServerTimeMs = targetSenderLocalTimeMs + this.estimatedOffsetMs();
+    return JSON.stringify({
+      leadMs,
+      targetServerTimeMs,
+      targetSenderLocalTimeMs,
+      toleranceMs: 20,
+    });
+  }
+}
+
+export function createQueueCrdt(peerId: string): QueueCrdtHandleLike {
   const addon = loadAtNapi();
-  return addon ? new addon.ClockSyncHandle() : null;
+  return addon ? new addon.QueueCrdtHandle(peerId) : new FallbackQueueCrdtHandle(peerId);
+}
+
+export function createClockSync(): ClockSyncHandleLike {
+  const addon = loadAtNapi();
+  return addon ? new addon.ClockSyncHandle() : new FallbackClockSyncHandle();
 }
 
 export function openCacheStore(dbPath?: string): CacheStoreHandleLike | null {

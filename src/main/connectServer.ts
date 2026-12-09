@@ -878,11 +878,13 @@ export class ConnectServer {
       }
 
       case 'ping': {
+        const rawOffset = this.clockSync?.estimatedOffsetMs() ?? 0;
+        const clockOffsetMs = Number.isFinite(rawOffset) ? rawOffset : 0;
         const pong: WsPongMessage = {
           type: 'pong',
           clientSentAtMs: msg.clientSentAtMs,
           serverTimeMs: Date.now(),
-          clockOffsetMs: this.clockSync?.estimatedOffsetMs(),
+          clockOffsetMs,
         };
         client.sendJson(pong);
         break;
@@ -1249,7 +1251,8 @@ export class ConnectServer {
   }
 
   public getClockOffsetMs(): number {
-    return this.clockSync ? this.clockSync.estimatedOffsetMs() : 0;
+    const rawOffset = this.clockSync ? this.clockSync.estimatedOffsetMs() : 0;
+    return Number.isFinite(rawOffset) ? rawOffset : 0;
   }
 
   public scheduleHandoff(nowLocalMs = Date.now(), minLeadMs = 150): Record<string, unknown> | null {
