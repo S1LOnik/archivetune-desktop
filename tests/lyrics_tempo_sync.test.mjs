@@ -363,7 +363,7 @@ test('Level 2 native Rust and TS fallback vocal-envelope alignment accuracy & sp
 });
 
 test('SQLite/JSON per-track alignment persistence & safe repo default', async () => {
-  assert.equal(DEFAULT_SETTINGS.lyricsAudioAlignEnabled, false);
+  assert.equal(DEFAULT_SETTINGS.lyricsAudioAlignEnabled, true);
 
   const tempDir = await mkdtemp(path.join(tmpdir(), 'at-lyrics-db-'));
   const prevDir = process.env.ARCHIVETUNE_DATA_DIR;
@@ -372,7 +372,7 @@ test('SQLite/JSON per-track alignment persistence & safe repo default', async ()
 
   try {
     const db = getDb();
-    assert.equal(db.settings.lyricsAudioAlignEnabled, false);
+    assert.equal(db.settings.lyricsAudioAlignEnabled, true);
 
     const saved = saveLyricsAlignment({
       trackId: 'yt:sped-track-1',

@@ -252,7 +252,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsRomanize: true,
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
-  lyricsAudioAlignEnabled: false,
+  lyricsAudioAlignEnabled: true,
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
@@ -1404,7 +1404,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       lyricsRomanize: s.lyricsRomanize ?? true,
       lyricsTranslate: s.lyricsTranslate ?? false,
       lyricsTranslateLang: s.lyricsTranslateLang ?? 'en',
-      lyricsAudioAlignEnabled: s.lyricsAudioAlignEnabled ?? false,
+      lyricsAudioAlignEnabled: s.lyricsAudioAlignEnabled ?? true,
       sponsorBlockEnabled: s.sponsorBlockEnabled ?? true,
       sponsorBlockCategories: s.sponsorBlockCategories ?? [
         'sponsor',

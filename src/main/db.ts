@@ -329,7 +329,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsRomanize: true,
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
-  lyricsAudioAlignEnabled: false,
+  lyricsAudioAlignEnabled: true,
 
   downloadFormat: 'flac',
   downloadPath: '',
