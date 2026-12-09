@@ -6,7 +6,7 @@ import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
 import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
 import { setupYTMusicIPC } from './ytmusic';
-import { setupProvidersIPC } from './providers';
+import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
 import { setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
@@ -22,6 +22,7 @@ import { MprisService } from './mpris';
 import { TrayService } from './tray';
 import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
+import { ConnectPrefetcher } from './connectPrefetch';
 import { getMergedRemoteHistory } from './remoteHistory';
 import type { ConnectStatsSongMeta, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
@@ -63,6 +64,7 @@ let isQuitting = false;
 let closeToTray = true;
 let mprisService: MprisService | null = null;
 let trayService: TrayService | null = null;
+let connectPrefetcher: ConnectPrefetcher | null = null;
 let statsStore: StatsStore | null = null;
 let connectServer: ConnectServer | null = null;
 const isDev = process.env.NODE_ENV === 'development';
@@ -328,6 +330,13 @@ app.whenReady().then(async () => {
     onAssumePlayback: (msg) => {
       sendRemoteCommand('assumePlayback', msg);
     },
+    onRemotePlaybackState: (remoteStates, desktopState) => {
+      connectPrefetcher?.onPlaybackSnapshot(remoteStates, desktopState);
+    },
+  });
+  connectPrefetcher = new ConnectPrefetcher({
+    resolveStream: (track, signal) =>
+      resolveUniversalStream(track, undefined, [], { priority: 'prebuffer', signal }),
   });
   connectServer.start().catch((err) => {
     console.error('[ConnectServer] Failed to start:', err);
@@ -461,6 +470,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();
   mprisService?.stop();
@@ -474,6 +484,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();
   mprisService?.stop();

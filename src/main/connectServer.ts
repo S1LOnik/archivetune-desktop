@@ -79,6 +79,7 @@ export interface ConnectServerHooks {
   onStatsUpdated?: () => void;
   onQueueOp?: (msg: WsQueueOpMessage) => void;
   resolveCacheFile?: (atid: string) => { filePath: string; mimeType?: string } | null;
+  onRemotePlaybackState?: (remoteStates: Map<string, PlaybackState>, desktopState: PlaybackState) => void;
 }
 
 interface PendingPairV2Session {
@@ -1410,6 +1411,7 @@ export class ConnectServer {
 
   private emitStatus() {
     this.hooks.onStatusChange?.(this.getStatus());
+    this.hooks.onRemotePlaybackState?.(this.remoteStates, this.desktopState);
   }
 
   private sendJson(res: http.ServerResponse, status: number, body: unknown) {

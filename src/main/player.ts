@@ -23,6 +23,7 @@ import {
 import { getDb, updateSettings } from './db';
 import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
 import { ytmusicInvalidateStreamCache } from './ytmusic';
+import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
 import { setupNativeSpotifyIPC } from './spotifyNative';
@@ -691,6 +692,7 @@ class DualDeckMpvPlayer {
       this.startProgressPolling();
       return { ok: true };
     } catch (err: any) {
+      getWarmedStreamCache().delete({ id: meta.id, source: meta.source });
       if (revision === this.playbackRevision) {
         const failedDeck = this.getActiveDeck();
         failedDeck.paused = true;

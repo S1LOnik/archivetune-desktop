@@ -16,6 +16,7 @@ import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGe
 import { getSoundCloudClientId, getStoredSoundCloudToken } from './soundcloudAuth';
 import { spotifySearchCandidates, getSpotifyAudioCredentials } from './spotify';
 import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected } from './spotifyNative';
+import { getWarmedStreamCache } from './warmedStreamCache';
 
 export interface MultiTrackCandidate {
   id: string;
@@ -853,6 +854,11 @@ export async function resolveUniversalStream(
   const cacheKey = JSON.stringify([chain, preferred, track.source, track.id, track.title, track.artist,
     track.album, track.duration, spotifyId, settings.tidalQuality, settings.deezerQuality]);
   if (!forceSource && excludedSources.length === 0) {
+    const warmed = getWarmedStreamCache().get(track);
+    if (warmed && warmed.result.streamUrl) {
+      releaseOwned();
+      return warmed.result as SmartStreamResolution;
+    }
     const cached = universalResolutionCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       releaseOwned();
