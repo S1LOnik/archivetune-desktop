@@ -1387,3 +1387,52 @@ export async function spotifyGetPersonalizedHome(forceRefresh = false): Promise<
     return cached?.tracks || [];
   }
 }
+
+export interface SpotifyRecentlyPlayedItem {
+  id: string;
+  sourceId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  thumbnailUrl: string | null;
+  durationMs: number;
+  playedAtMs: number;
+}
+
+export async function fetchSpotifyRecentlyPlayed(
+  limit = 50,
+): Promise<SpotifyRecentlyPlayedItem[]> {
+  const token = await getValidSpotifyTokenOrNull();
+  if (!token) return [];
+  const safeLimit = Math.max(1, Math.min(50, limit));
+  try {
+    const data = await spotifyApi(`/me/player/recently-played?limit=${safeLimit}`);
+    const items: any[] = Array.isArray(data?.items) ? data.items : [];
+    const results: SpotifyRecentlyPlayedItem[] = [];
+    for (const entry of items) {
+      const track = entry?.track;
+      if (!track || !track.id || !track.name) continue;
+      const playedAtMs = Date.parse(entry.played_at || '') || 0;
+      if (playedAtMs <= 0) continue;
+      const artist =
+        (track.artists || [])
+          .map((a: any) => a?.name)
+          .filter(Boolean)
+          .join(', ') || 'Unknown Artist';
+      results.push({
+        id: `spotify:${track.id}`,
+        sourceId: String(track.id),
+        title: String(track.name),
+        artist,
+        album: track.album?.name ? String(track.album.name) : null,
+        thumbnailUrl: track.album?.images?.[0]?.url ? String(track.album.images[0].url) : null,
+        durationMs: Number(track.duration_ms || 0),
+        playedAtMs,
+      });
+    }
+    return results;
+  } catch (err) {
+    console.warn('[Spotify] Failed to fetch recently played:', err);
+    return [];
+  }
+}

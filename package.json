@@ -1,6 +1,6 @@
 {
   "name": "archivetune-desktop",
-  "version": "16.6.12",
+  "version": "16.6.14",
   "description": "ArchiveTune Desktop — Dual-Deck Smart DJ Automix, Universal Lossless Matrix, Word-by-Word Lyrics & Motion Canvas",
   "private": true,
   "author": {
@@ -76,7 +76,9 @@
       "description": "ArchiveTune for Linux — the cutest music player with YouTube Music streaming, local library, synced lyrics, crossfade, and Last.fm scrobbling."
     },
     "mac": {
-      "target": ["dmg"],
+      "target": [
+        "dmg"
+      ],
       "category": "public.app-category.music",
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "icon": "assets/icon.png",
@@ -106,7 +108,9 @@
       "assets/**",
       "!assets/spotify-native/**"
     ],
-    "extraFiles": ["LICENSE"],
+    "extraFiles": [
+      "LICENSE"
+    ],
     "extraResources": [
       {
         "from": "assets/spotify-native",

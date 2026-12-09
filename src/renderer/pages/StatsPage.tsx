@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   BarChart3,
   Clock,
@@ -11,9 +12,65 @@ import {
   Flame,
   Trophy,
   Trash2,
+  Play,
+  Pause,
+  Loader2,
+  Search,
+  Globe,
 } from 'lucide-react';
 import { useConnectStore } from '../store/connectStore';
+import { usePlayerStore, useSearchStore, AudioSourceId, Track } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+
+const VALID_AUDIO_SOURCES = new Set<AudioSourceId>([
+  'tidal',
+  'qobuz',
+  'deezer',
+  'jiosaavn',
+  'apple',
+  'youtube',
+  'soundcloud',
+  'spotify',
+]);
+
+function inferTrackSource(id: string, rawSource?: string | null): AudioSourceId {
+  if (rawSource && rawSource !== 'local' && VALID_AUDIO_SOURCES.has(rawSource as AudioSourceId)) {
+    return rawSource as AudioSourceId;
+  }
+  const lower = id.toLowerCase();
+  if (lower.startsWith('spotify:') || lower.startsWith('https://open.spotify.com/')) return 'spotify';
+  if (lower.startsWith('soundcloud:')) return 'soundcloud';
+  if (lower.startsWith('tidal:')) return 'tidal';
+  if (lower.startsWith('qobuz:')) return 'qobuz';
+  if (lower.startsWith('deezer:')) return 'deezer';
+  if (lower.startsWith('jiosaavn:')) return 'jiosaavn';
+  if (lower.startsWith('apple:')) return 'apple';
+  return 'youtube';
+}
+
+function buildStatsTrack(params: {
+  id: string;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  thumbnail?: string | null;
+  durationSec?: number;
+  source?: string | null;
+}): Track {
+  const id = params.id || `${params.title || 'unknown'}::${params.artist || 'unknown'}`;
+  const source = inferTrackSource(id, params.source);
+  const isSpotify = source === 'spotify' || id.startsWith('spotify:') || id.startsWith('https://open.spotify.com/');
+  return {
+    id,
+    title: params.title?.trim() || 'Unknown Title',
+    artist: params.artist?.trim() || 'Unknown Artist',
+    album: params.album ?? undefined,
+    thumbnail: params.thumbnail ?? undefined,
+    duration: params.durationSec && params.durationSec > 0 ? Math.round(params.durationSec) : 0,
+    source,
+    ...(isSpotify ? { spotifyUri: id } : {}),
+  };
+}
 
 function formatDurationMs(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -38,12 +95,47 @@ function formatDateTime(ms: number): string {
 }
 
 export default function StatsPage() {
-  const { playTrack } = usePlayer();
+  const navigate = useNavigate();
+  const { playTrack, retryCurrentTrack, pause, resume } = usePlayer();
+  const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const isLoading = usePlayerStore((s) => s.loading);
+  const hasPlaybackError = usePlayerStore((s) => Boolean(s.playbackError));
+  const setSearchQuery = useSearchStore((s) => s.setQuery);
   const statsSummary = useConnectStore((s) => s.statsSummary);
   const fetchStatsSummary = useConnectStore((s) => s.fetchStatsSummary);
   const [syncing, setSyncing] = useState(false);
   const [statsTab, setStatsTab] = useState<'unified' | 'local'>('unified');
   const [localStats, setLocalStats] = useState<any | null>(null);
+
+  const handleTrackActivate = (track: Track) => {
+    if (isLoading && currentTrackId === track.id) return;
+    if (currentTrackId === track.id) {
+      if (hasPlaybackError) {
+        void retryCurrentTrack();
+      } else if (isPlaying) {
+        void pause();
+      } else {
+        void resume();
+      }
+      return;
+    }
+    void playTrack(track);
+  };
+
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, action: () => void) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      action();
+    }
+  };
+
+  const handleArtistSearch = (artistName: string) => {
+    if (!artistName.trim()) return;
+    setSearchQuery(artistName);
+    navigate('/search');
+  };
 
   const loadLocalStats = async () => {
     const s = await window.electronAPI?.db?.getStats?.();
@@ -155,7 +247,7 @@ export default function StatsPage() {
       {statsTab === 'unified' ? (
         <>
           {/* Overview Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Clock size={14} className="text-primary" />
@@ -189,6 +281,17 @@ export default function StatsPage() {
               </div>
               <div className="text-2xl font-bold text-on-surface">{summary.androidEvents}</div>
             </div>
+
+            <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
+              <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
+                <Globe size={14} className="text-[#FF4E45]" />
+                Remote (Spotify + YT)
+              </div>
+              <div className="text-2xl font-bold text-on-surface">{summary.remoteEvents ?? 0}</div>
+              <div className="text-[11px] text-on-surface-variant mt-0.5">
+                Spotify {summary.spotifyEvents ?? 0} · YT {summary.youtubeEvents ?? 0}
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -204,37 +307,98 @@ export default function StatsPage() {
                 </p>
               ) : (
                 <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                  {summary.topTracks.slice(0, 20).map((t, idx) => (
-                    <div
-                      key={t.songId}
-                      className="flex items-center gap-3 p-2 rounded-xl bg-surface-container-high/50"
-                    >
-                      <span className="w-5 text-xs font-semibold text-on-surface-variant text-center tabular-nums">
-                        {idx + 1}
-                      </span>
-                      <div className="w-9 h-9 rounded-lg bg-surface-container-highest overflow-hidden shrink-0">
-                        {t.thumbnailUrl ? (
-                          <img src={t.thumbnailUrl} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-xs text-primary">
-                            ♪
+                  {summary.topTracks.slice(0, 20).map((t, idx) => {
+                    const track = buildStatsTrack({
+                      id: t.songId,
+                      title: t.title,
+                      artist: t.artist,
+                      album: t.album,
+                      thumbnail: t.thumbnailUrl,
+                      source: t.source,
+                    });
+                    const isActive = currentTrackId === track.id;
+                    const isTrackPlaying = isActive && isPlaying;
+                    const isTrackLoading = isActive && isLoading;
+                    return (
+                      <div
+                        key={t.songId}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Play ${track.title} by ${track.artist}`}
+                        onClick={() => handleTrackActivate(track)}
+                        onKeyDown={(e) => handleRowKeyDown(e, () => handleTrackActivate(track))}
+                        className={`group flex items-center gap-3 p-2 rounded-xl border cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+                          isActive
+                            ? 'bg-primary/15 border-primary/30'
+                            : 'bg-surface-container-high/50 border-transparent hover:bg-surface-container-highest/80'
+                        }`}
+                      >
+                        <span
+                          className={`w-5 text-xs font-semibold text-center tabular-nums ${
+                            isActive ? 'text-primary' : 'text-on-surface-variant'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="relative w-9 h-9 rounded-lg bg-surface-container-highest overflow-hidden shrink-0">
+                          {t.thumbnailUrl ? (
+                            <img src={t.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-xs text-primary">
+                              ♪
+                            </div>
+                          )}
+                          <div
+                            className={`absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity ${
+                              isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+                            }`}
+                          >
+                            {isTrackLoading ? (
+                              <Loader2 size={15} className="animate-spin text-primary" />
+                            ) : isTrackPlaying ? (
+                              <Pause size={15} className="fill-current" />
+                            ) : (
+                              <Play size={15} className="fill-current ml-0.5" />
+                            )}
                           </div>
-                        )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-sm font-medium truncate ${
+                              isActive ? 'text-primary' : 'text-on-surface'
+                            }`}
+                          >
+                            {t.title}
+                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-xs text-on-surface-variant truncate">{t.artist}</p>
+                            {(t.sources || []).map((src) => (
+                              <span
+                                key={src}
+                                className={`px-1.5 py-0.2 rounded text-[10px] font-semibold shrink-0 ${
+                                  src === 'spotify'
+                                    ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                                    : src === 'youtube'
+                                      ? 'bg-[#FF4E45]/15 text-[#FF4E45]'
+                                      : 'bg-primary/15 text-primary'
+                                }`}
+                              >
+                                {src === 'spotify' ? 'Spotify' : src === 'youtube' ? 'YouTube' : 'Local'}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-xs font-semibold text-on-surface tabular-nums">
+                            {t.playCount}x
+                          </p>
+                          <p className="text-[11px] text-on-surface-variant tabular-nums">
+                            {formatDurationMs(t.totalPlayTimeMs)}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-on-surface truncate">{t.title}</p>
-                        <p className="text-xs text-on-surface-variant truncate">{t.artist}</p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="text-xs font-semibold text-on-surface tabular-nums">
-                          {t.playCount}x
-                        </p>
-                        <p className="text-[11px] text-on-surface-variant tabular-nums">
-                          {formatDurationMs(t.totalPlayTimeMs)}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -254,21 +418,34 @@ export default function StatsPage() {
                   {summary.topArtists.slice(0, 20).map((a, idx) => (
                     <div
                       key={a.artist}
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-surface-container-high/50"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Search artist ${a.artist}`}
+                      onClick={() => handleArtistSearch(a.artist)}
+                      onKeyDown={(e) => handleRowKeyDown(e, () => handleArtistSearch(a.artist))}
+                      className="group flex items-center justify-between gap-3 p-2.5 rounded-xl bg-surface-container-high/50 hover:bg-surface-container-highest/80 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span className="w-5 text-xs font-semibold text-on-surface-variant text-center tabular-nums">
                           {idx + 1}
                         </span>
-                        <span className="text-sm font-medium text-on-surface truncate">{a.artist}</span>
+                        <span className="text-sm font-medium text-on-surface truncate group-hover:text-primary transition-colors">
+                          {a.artist}
+                        </span>
                       </div>
-                      <div className="text-right shrink-0">
-                        <span className="text-xs font-semibold text-on-surface tabular-nums mr-2">
-                          {a.playCount}x
-                        </span>
-                        <span className="text-xs text-on-surface-variant tabular-nums">
-                          {formatDurationMs(a.totalPlayTimeMs)}
-                        </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Search
+                          size={13}
+                          className="text-on-surface-variant opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+                        />
+                        <div className="text-right">
+                          <span className="text-xs font-semibold text-on-surface tabular-nums mr-2">
+                            {a.playCount}x
+                          </span>
+                          <span className="text-xs text-on-surface-variant tabular-nums">
+                            {formatDurationMs(a.totalPlayTimeMs)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -286,26 +463,98 @@ export default function StatsPage() {
               <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
                 {summary.recentEvents.map((ev) => {
                   const isDesktop = ev.platform !== 'android';
+                  const track = buildStatsTrack({
+                    id: ev.songId,
+                    title: ev.songMeta.title,
+                    artist: ev.songMeta.artist,
+                    album: ev.songMeta.album,
+                    thumbnail: ev.songMeta.thumbnailUrl,
+                    durationSec: (ev.songMeta.durationMs || 0) / 1000,
+                    source: ev.songMeta.source,
+                  });
+                  const isActive = currentTrackId === track.id;
+                  const isTrackPlaying = isActive && isPlaying;
+                  const isTrackLoading = isActive && isLoading;
                   return (
                     <div
                       key={ev.eventUuid}
-                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-surface-container-high/40 text-sm"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Play ${track.title} by ${track.artist}`}
+                      onClick={() => handleTrackActivate(track)}
+                      onKeyDown={(e) => handleRowKeyDown(e, () => handleTrackActivate(track))}
+                      className={`group flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-sm cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+                        isActive
+                          ? 'bg-primary/15 border-primary/30'
+                          : 'bg-surface-container-high/40 border-transparent hover:bg-surface-container-highest/80'
+                      }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-on-surface truncate">{ev.songMeta.title}</p>
-                        <p className="text-xs text-on-surface-variant truncate">{ev.songMeta.artist}</p>
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="relative w-8 h-8 rounded-lg bg-surface-container-highest overflow-hidden shrink-0">
+                          {ev.songMeta.thumbnailUrl ? (
+                            <img src={ev.songMeta.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-xs text-primary">
+                              ♪
+                            </div>
+                          )}
+                          <div
+                            className={`absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity ${
+                              isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+                            }`}
+                          >
+                            {isTrackLoading ? (
+                              <Loader2 size={14} className="animate-spin text-primary" />
+                            ) : isTrackPlaying ? (
+                              <Pause size={14} className="fill-current" />
+                            ) : (
+                              <Play size={14} className="fill-current ml-0.5" />
+                            )}
+                          </div>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`font-medium truncate ${
+                              isActive ? 'text-primary' : 'text-on-surface'
+                            }`}
+                          >
+                            {ev.songMeta.title}
+                          </p>
+                          <p className="text-xs text-on-surface-variant truncate">{ev.songMeta.artist}</p>
+                        </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0 text-xs text-on-surface-variant">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                            isDesktop
-                              ? 'bg-primary/15 text-primary'
-                              : 'bg-[#1DB954]/15 text-[#1DB954]'
-                          }`}
-                        >
-                          {isDesktop ? <Monitor size={11} /> : <Smartphone size={11} />}
-                          {ev.deviceName || (isDesktop ? 'Desktop' : 'Android')}
-                        </span>
+                        {(() => {
+                          const hs = ev.historySource;
+                          const badgeClass =
+                            hs === 'spotify'
+                              ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                              : hs === 'youtube'
+                                ? 'bg-[#FF4E45]/15 text-[#FF4E45]'
+                                : isDesktop
+                                  ? 'bg-primary/15 text-primary'
+                                  : 'bg-[#1DB954]/15 text-[#1DB954]';
+                          const badgeLabel =
+                            hs === 'spotify'
+                              ? 'Spotify'
+                              : hs === 'youtube'
+                                ? 'YouTube'
+                                : ev.deviceName || (isDesktop ? 'PC' : 'Phone');
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${badgeClass}`}
+                            >
+                              {hs === 'spotify' || hs === 'youtube' ? (
+                                <Globe size={11} />
+                              ) : isDesktop ? (
+                                <Monitor size={11} />
+                              ) : (
+                                <Smartphone size={11} />
+                              )}
+                              {badgeLabel}
+                            </span>
+                          );
+                        })()}
                         <span className="tabular-nums">{formatDurationMs(ev.playTimeMs)}</span>
                         <span className="tabular-nums hidden sm:inline">
                           {formatDateTime(ev.timestampMs)}

@@ -12,10 +12,11 @@ import http from 'http';
 import crypto from 'crypto';
 import { AudioSourceId, getDb } from './db';
 import { TitleMatch } from './automix';
-import { ytmusicSearchSongs, ytmusicGetStreamUrl, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
 import { getSoundCloudClientId, getStoredSoundCloudToken } from './soundcloudAuth';
 import { spotifySearchCandidates, getSpotifyAudioCredentials } from './spotify';
 import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected } from './spotifyNative';
+import { getWarmedStreamCache } from './warmedStreamCache';
 
 export interface MultiTrackCandidate {
   id: string;
@@ -662,21 +663,23 @@ async function resolveBySourceId(
       const url = await ytmusicGetStreamUrl(exactVideoId, signal);
       if (url) return { url, qualityLabel: 'YouTube Music Opus', lossless: false };
     }
-    if (signal?.aborted) return null;
-    const ytm = await ytmusicSearchSongs(query, 5, signal);
-    if (signal?.aborted) return null;
-    const cands: MultiTrackCandidate[] = ytm.filter(y => y.id !== exactVideoId).map((y) => ({
-      id: y.id,
-      title: y.title,
-      artist: y.artist,
-      duration: y.duration,
-      source: 'youtube',
-      qualityLabel: 'YouTube Music Opus',
-    }));
-    const match = pickBest(cands);
-    if (match && !signal?.aborted) {
-      const url = await ytmusicGetStreamUrl(match.id, signal);
-      if (url) return { url, qualityLabel: 'YouTube Music Opus', lossless: false };
+    for (const searchFn of [ytmusicSearchSongs, ytmusicSearchVideos]) {
+      if (signal?.aborted) return null;
+      const ytm = await searchFn(query, 5, signal);
+      if (signal?.aborted) return null;
+      const cands: MultiTrackCandidate[] = ytm.filter(y => y.id !== exactVideoId).map((y) => ({
+        id: y.id,
+        title: y.title,
+        artist: y.artist,
+        duration: y.duration,
+        source: 'youtube',
+        qualityLabel: 'YouTube Music Opus',
+      }));
+      const match = pickBest(cands);
+      if (match && !signal?.aborted) {
+        const url = await ytmusicGetStreamUrl(match.id, signal);
+        if (url) return { url, qualityLabel: 'YouTube Music Opus', lossless: false };
+      }
     }
   } else if (source === 'spotify' && settings.nativeSpotifyEnabled) {
     const nativeId = linkedSpotifyId(track);
@@ -851,6 +854,11 @@ export async function resolveUniversalStream(
   const cacheKey = JSON.stringify([chain, preferred, track.source, track.id, track.title, track.artist,
     track.album, track.duration, spotifyId, settings.tidalQuality, settings.deezerQuality]);
   if (!forceSource && excludedSources.length === 0) {
+    const warmed = getWarmedStreamCache().get(track);
+    if (warmed && warmed.result.streamUrl) {
+      releaseOwned();
+      return warmed.result as SmartStreamResolution;
+    }
     const cached = universalResolutionCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       releaseOwned();

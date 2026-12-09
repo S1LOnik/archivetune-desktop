@@ -4,6 +4,8 @@ import ReactMarkdown from 'react-markdown';
 import { DESKTOP_ISSUES_URL, DESKTOP_RELEASES_URL, DESKTOP_REPOSITORY_URL } from '../../shared/desktopUpdater';
 import { useDesktopUpdate } from '../lib/useDesktopUpdate';
 
+const MOBILE_REPOSITORY_URL = 'https://github.com/S1LOnik/ArchiveTune-Extended';
+
 export default function DesktopUpdates() {
   const state = useDesktopUpdate();
   const updater = window.electronAPI?.updater;
@@ -100,7 +102,18 @@ export default function DesktopUpdates() {
             {label} <ExternalLink size={12} />
           </button>
         ))}
-        <p className="text-xs text-on-surface-variant">Вдохновлено мобильным ArchiveTune, Feishin, Pear Desktop и Nuclear</p>
+        <p className="text-xs text-on-surface-variant">
+          Вдохновлено мобильным{' '}
+          <a href={MOBILE_REPOSITORY_URL} target="_blank" rel="noreferrer" className="font-bold text-primary underline"
+            onClick={event => {
+              if (!window.electronAPI) return;
+              event.preventDefault();
+              window.electronAPI.openExternal(MOBILE_REPOSITORY_URL);
+            }}>
+            ArchiveTune
+          </a>
+          , Feishin, Pear Desktop и Nuclear
+        </p>
       </footer>
     </section>
   );

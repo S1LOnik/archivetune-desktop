@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Monitor,
   Smartphone,
@@ -31,8 +32,16 @@ export default function ConnectDevicePopover({
   const [transferringId, setTransferringId] = useState<string | null>(null);
   const [transferError, setTransferError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
+  const [selectedIpIndex, setSelectedIpIndex] = useState(0);
   const [copiedUri, setCopiedUri] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [popoverPos, setPopoverPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  }>({ top: 0, left: 0, width: 320, maxHeight: 520 });
   const navigate = useNavigate();
   const setShowNowPlaying = useUIStore((s) => s.setShowNowPlaying);
 
@@ -45,7 +54,10 @@ export default function ConnectDevicePopover({
   const isRemoteActive = Boolean(activeDeviceId && localDeviceId && activeDeviceId !== localDeviceId);
   const activeRemoteState = isRemoteActive && activeDeviceId ? status?.states?.[activeDeviceId] : undefined;
 
-  const primaryIp = status?.addresses?.[0]?.address ?? '127.0.0.1';
+  const addresses = status?.addresses ?? [];
+  const safeIpIndex = selectedIpIndex < addresses.length ? selectedIpIndex : 0;
+  const selectedAddr = addresses[safeIpIndex];
+  const primaryIp = selectedAddr?.address ?? '127.0.0.1';
   const pairingUri = status
     ? `archivetune-connect://pair?host=${encodeURIComponent(primaryIp)}&port=${status.port}&pin=${status.pairingPin}&deviceId=${encodeURIComponent(status.deviceId)}&name=${encodeURIComponent(status.deviceName)}`
     : '';
@@ -58,15 +70,84 @@ export default function ConnectDevicePopover({
     }).catch(() => {});
   };
 
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+
+    const padding = 12;
+    const gap = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(320, Math.max(220, vw - padding * 2));
+    const maxHeight = Math.max(200, vh - padding * 2);
+
+    const triggerRect = trigger.getBoundingClientRect();
+    const measuredHeight = popoverRef.current?.offsetHeight ?? 320;
+    const effectiveHeight = Math.min(measuredHeight, maxHeight);
+
+    const spaceAbove = triggerRect.top - padding - gap;
+    const spaceBelow = vh - triggerRect.bottom - padding - gap;
+
+    let top: number;
+    if (placement === 'top') {
+      if (spaceAbove >= effectiveHeight || spaceAbove >= spaceBelow) {
+        top = triggerRect.top - gap - effectiveHeight;
+      } else {
+        top = triggerRect.bottom + gap;
+      }
+    } else {
+      if (spaceBelow >= effectiveHeight || spaceBelow >= spaceAbove) {
+        top = triggerRect.bottom + gap;
+      } else {
+        top = triggerRect.top - gap - effectiveHeight;
+      }
+    }
+
+    top = Math.max(padding, Math.min(top, vh - effectiveHeight - padding));
+    const left = Math.max(
+      padding,
+      Math.min(triggerRect.right - width, vw - width - padding),
+    );
+
+    setPopoverPos({ top, left, width, maxHeight });
+  }, [placement]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const rafId = requestAnimationFrame(updatePosition);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, showQr, devices.length, transferError, updatePosition]);
+
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [open]);
 
   const handleTransfer = async (targetDeviceId: string) => {
@@ -89,37 +170,19 @@ export default function ConnectDevicePopover({
 
   const TriggerIcon = isRemoteActive ? Smartphone : MonitorSpeaker;
 
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        onClick={() => {
-          setTransferError(null);
-          setOpen((v) => !v);
-        }}
-        className={`relative p-2 rounded-lg transition-colors ${
-          isRemoteActive
-            ? 'text-[#1DB954] bg-[#1DB954]/15 hover:bg-[#1DB954]/25'
-            : remoteOnline
-            ? 'text-primary hover:bg-surface-container-high'
-            : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
-        }`}
-        title="ArchiveTune Connect"
-      >
-        <TriggerIcon size={compact ? 16 : 18} />
-        {remoteOnline && (
-          <span
-            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#1DB954] ring-2 ring-surface-container"
-            title="Device online"
-          />
-        )}
-      </button>
-
-      {open && (
-        <div
-          className={`absolute right-0 z-50 w-80 rounded-2xl bg-surface-container-high border border-outline-variant/40 shadow-2xl p-3 space-y-2.5 ${
-            placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'
-          }`}
-        >
+  const popoverContent = open ? (
+    <div
+      ref={popoverRef}
+      style={{
+        position: 'fixed',
+        top: `${popoverPos.top}px`,
+        left: `${popoverPos.left}px`,
+        width: `${popoverPos.width}px`,
+        maxHeight: `${popoverPos.maxHeight}px`,
+        zIndex: 9999,
+      }}
+      className="z-[9999] overflow-y-auto rounded-2xl bg-surface-container-high border border-outline-variant/40 shadow-2xl p-3 space-y-2.5"
+    >
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
               <Wifi size={15} className="text-[#1DB954]" />
@@ -257,6 +320,21 @@ export default function ConnectDevicePopover({
             {showQr && pairingUri && status && (
               <div className="p-2.5 rounded-xl bg-surface-container border border-outline-variant/20 flex flex-col items-center gap-2">
                 <QrCodeSvg value={pairingUri} size={132} />
+                <div className="flex items-center justify-between w-full text-[11px] gap-2">
+                  <span className="text-on-surface-variant font-mono truncate">
+                    {selectedAddr ? `${selectedAddr.iface}: ` : ''}
+                    {primaryIp}:{status.port}
+                  </span>
+                  {addresses.length > 1 && (
+                    <button
+                      onClick={() => setSelectedIpIndex((i) => (i + 1) % addresses.length)}
+                      className="text-primary hover:underline font-medium shrink-0"
+                      title="Переключить сетевой интерфейс"
+                    >
+                      Сменить IP
+                    </button>
+                  )}
+                </div>
                 <div className="flex items-center justify-between w-full text-[11px]">
                   <span className="text-on-surface-variant font-mono">
                     PIN: <strong className="text-on-surface">{status.pairingPin}</strong>
@@ -296,7 +374,35 @@ export default function ConnectDevicePopover({
             )}
           </div>
         </div>
-      )}
+  ) : null;
+
+  return (
+    <div className="relative">
+      <button
+        ref={triggerRef}
+        onClick={() => {
+          setTransferError(null);
+          setOpen((v) => !v);
+        }}
+        className={`relative p-2 rounded-lg transition-colors ${
+          isRemoteActive
+            ? 'text-[#1DB954] bg-[#1DB954]/15 hover:bg-[#1DB954]/25'
+            : remoteOnline
+            ? 'text-primary hover:bg-surface-container-high'
+            : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
+        }`}
+        title="ArchiveTune Connect"
+      >
+        <TriggerIcon size={compact ? 16 : 18} />
+        {remoteOnline && (
+          <span
+            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#1DB954] ring-2 ring-surface-container"
+            title="Device online"
+          />
+        )}
+      </button>
+
+      {popoverContent && createPortal(popoverContent, document.body)}
     </div>
   );
 }

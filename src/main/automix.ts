@@ -17,6 +17,7 @@ import os from 'os';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { runAudioDsp } from './audioDspClient';
+import { normalizeTrackTitleNative, scoreTrackMatchNative } from './archivetuneCore';
 
 function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer> | null> {
   if (signal?.aborted) return Promise.resolve(null);
@@ -616,6 +617,8 @@ export const TrackMatching = {
       .trim();
   },
   normalizeTitle(value: string): string {
+    const native = normalizeTrackTitleNative(value);
+    if (native !== null) return native;
     return this.normalize(value)
       .replace(/\b(feat|ft|featuring)\b.*$/i, '')
       .replace(/\b(explicit|clean|remaster|remastered|version|audio|official|video|lyric|lyrics|hd|4k)\b/gi, ' ')
@@ -649,6 +652,31 @@ export const TrackMatching = {
     candidateDurationMs?: number
   ): number {
     if (!wantedTitle || !candidateTitle) return -9999;
+    const primaryArtist = wantedArtists[0] ?? '';
+    const nativeScore = scoreTrackMatchNative(
+      wantedTitle,
+      primaryArtist,
+      candidateTitle,
+      candidateArtist,
+      wantedDurationMs,
+      candidateDurationMs,
+    );
+    if (nativeScore !== null) {
+      if (wantedArtists.length <= 1) return nativeScore;
+      let bestScore = nativeScore;
+      for (let i = 1; i < wantedArtists.length; i++) {
+        const s = scoreTrackMatchNative(
+          wantedTitle,
+          wantedArtists[i],
+          candidateTitle,
+          candidateArtist,
+          wantedDurationMs,
+          candidateDurationMs,
+        );
+        if (s !== null && s > bestScore) bestScore = s;
+      }
+      return bestScore;
+    }
     if (this.hasVersionMismatch(wantedTitle, candidateTitle)) return -9999;
     const titleOverlap = this.tokenOverlap(this.significantTokens(wantedTitle), this.significantTokens(candidateTitle));
     if (titleOverlap < 0.5) return -9999;

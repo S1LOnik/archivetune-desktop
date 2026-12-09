@@ -11,6 +11,7 @@ const {
   ConnectServer,
   ipv4ToBroadcast,
   getBroadcastAddresses,
+  getLocalAddresses,
 } = require('../dist/main/connectServer.js');
 const { StatsStore } = require('../dist/main/statsStore.js');
 
@@ -503,4 +504,43 @@ test('ConnectServer rolls back activeDeviceId when target handoff device goes of
   assert.equal(server.getStatus().activeDeviceId, desktopId);
   assert.equal(server.getStatus().states[desktopId].isActive, true);
   assert.equal(server.getStatus().devices.some((d) => d.deviceId === 'phone-drop' && d.isOnline), false);
+});
+
+test('getLocalAddresses prioritizes physical LAN RFC1918 over VPN/CGNAT and virtual interfaces', () => {
+  const mkAddr = (address) => ({
+    address,
+    netmask: '255.255.255.0',
+    family: 'IPv4',
+    mac: '00:00:00:00:00:00',
+    internal: false,
+    cidr: `${address}/24`,
+  });
+
+  const ranked = getLocalAddresses({
+    lo: [{ ...mkAddr('127.0.0.1'), internal: true }],
+    utun420: [mkAddr('100.126.154.26')],
+    docker0: [mkAddr('172.17.0.1')],
+    tailscale0: [mkAddr('100.80.1.2')],
+    wlan0: [mkAddr('192.168.178.22')],
+  });
+
+  assert.equal(ranked[0].iface, 'wlan0');
+  assert.equal(ranked[0].address, '192.168.178.22');
+  assert.equal(ranked[0].isTailscale, false);
+
+  // Virtual bridge RFC1918 comes before CGNAT/VPN fallback
+  assert.equal(ranked[1].iface, 'docker0');
+  // CGNAT/VPN addresses are kept as fallback at the end
+  assert.deepEqual(
+    ranked.slice(2).map((a) => a.address),
+    ['100.126.154.26', '100.80.1.2'],
+  );
+
+  // When only VPN/CGNAT exists, it is still returned as fallback
+  const vpnOnly = getLocalAddresses({
+    utun420: [mkAddr('100.126.154.26')],
+  });
+  assert.equal(vpnOnly.length, 1);
+  assert.equal(vpnOnly[0].address, '100.126.154.26');
+  assert.equal(vpnOnly[0].isTailscale, true);
 });

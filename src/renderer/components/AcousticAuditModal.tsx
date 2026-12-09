@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Activity, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { useUIStore } from '../store';
 import type { AcousticAuditResult } from '../types/electron';
+import { formatAcousticAuditViewModel } from '../../shared/acousticAudit';
 
 export default function AcousticAuditModal() {
   const { auditTarget, setAuditTarget } = useUIStore();
@@ -10,19 +11,34 @@ export default function AcousticAuditModal() {
 
   useEffect(() => {
     if (!auditTarget) return;
+    let cancelled = false;
     setLoading(true);
     setResult(null);
-    window.electronAPI?.player
-      ?.auditQuality?.(auditTarget.urlOrPath)
-      .then((res) => setResult(res))
-      .catch(() => setResult(null))
-      .finally(() => setLoading(false));
+    const auditFn = window.electronAPI?.player?.auditQuality;
+    if (!auditFn) {
+      setLoading(false);
+      return;
+    }
+    auditFn(auditTarget.urlOrPath)
+      .then((res) => {
+        if (!cancelled) setResult(res ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [auditTarget]);
 
   if (!auditTarget) return null;
 
-  const isLosslessOk = result?.verdict === 'VERIFIED_LOSSLESS';
-  const isFake = result?.verdict === 'SUSPECTED_TRANSCODE';
+  const view = formatAcousticAuditViewModel(result);
+  const isLosslessOk = view?.tone === 'lossless';
+  const isFake = view?.tone === 'warning';
 
   return (
     <div
@@ -40,12 +56,13 @@ export default function AcousticAuditModal() {
               Acoustic Quality Auditor (FFT 4096)
             </h2>
             <p className="text-xs text-on-surface-variant mt-0.5 truncate max-w-sm">
-              {auditTarget.track.title} — {auditTarget.track.artist}
+              {auditTarget.track?.title || 'Неизвестный трек'} — {auditTarget.track?.artist || 'Неизвестный исполнитель'}
             </p>
           </div>
           <button
             onClick={() => setAuditTarget(null)}
             className="p-1.5 rounded-xl hover:bg-surface-container-high text-on-surface-variant"
+            aria-label="Закрыть"
           >
             <X size={16} />
           </button>
@@ -55,7 +72,7 @@ export default function AcousticAuditModal() {
           <div className="py-10 text-center text-sm text-on-surface-variant">
             Декодирование PCM сегмента и расчёт спектрального cutoff...
           </div>
-        ) : !result ? (
+        ) : !view ? (
           <div className="py-8 text-center text-sm text-on-surface-variant">
             Не удалось выполнить FFT-анализ активного потока.
           </div>
@@ -79,35 +96,34 @@ export default function AcousticAuditModal() {
                 />
               )}
               <div>
-                <div className="text-sm font-bold">{result.verdict.replace(/_/g, ' ')}</div>
-                <div className="text-xs opacity-90 mt-0.5">{result.summary}</div>
+                <div className="text-sm font-bold">{view.verdictLabel}</div>
+                <div className="text-xs opacity-90 mt-0.5">{view.summary}</div>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="p-3 rounded-2xl bg-surface-container-high">
-                <div className="text-on-surface-variant">Кодек / Контейнер</div>
+                <div className="text-on-surface-variant">{view.codecOrStreamTitle}</div>
                 <div className="text-sm font-bold text-on-surface mt-0.5">
-                  {result.codec.toUpperCase()} {result.declaredLossless ? '(Lossless)' : '(Lossy)'}
+                  {view.codecOrStreamValue}
                 </div>
               </div>
               <div className="p-3 rounded-2xl bg-surface-container-high">
-                <div className="text-on-surface-variant">Sample Rate / Depth</div>
+                <div className="text-on-surface-variant">Sample Rate / Nyquist</div>
                 <div className="text-sm font-bold text-on-surface mt-0.5">
-                  {result.sampleRate ? `${(result.sampleRate / 1000).toFixed(1)} kHz` : '—'} •{' '}
-                  {result.bitDepth || 16}-bit
+                  {view.sampleRateValue}
                 </div>
               </div>
               <div className="p-3 rounded-2xl bg-surface-container-high">
                 <div className="text-on-surface-variant">Спектральный Cutoff</div>
                 <div className="text-sm font-bold text-on-surface mt-0.5">
-                  {(result.cutoffHz / 1000).toFixed(2)} kHz
+                  {view.cutoffValue}
                 </div>
               </div>
               <div className="p-3 rounded-2xl bg-surface-container-high">
-                <div className="text-on-surface-variant">Битрейт / Roll-Off</div>
+                <div className="text-on-surface-variant">{view.rollOffTitle}</div>
                 <div className="text-sm font-bold text-on-surface mt-0.5">
-                  {result.bitrateKbps || '—'} kbps • {(result.rollOffHz / 1000).toFixed(1)} kHz
+                  {view.rollOffValue}
                 </div>
               </div>
             </div>

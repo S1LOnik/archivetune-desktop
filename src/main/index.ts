@@ -6,7 +6,7 @@ import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
 import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
 import { setupYTMusicIPC } from './ytmusic';
-import { setupProvidersIPC } from './providers';
+import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
 import { setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
@@ -22,6 +22,8 @@ import { MprisService } from './mpris';
 import { TrayService } from './tray';
 import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
+import { ConnectPrefetcher } from './connectPrefetch';
+import { getMergedRemoteHistory } from './remoteHistory';
 import type { ConnectStatsSongMeta, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
   cleanupWaybar,
@@ -62,6 +64,7 @@ let isQuitting = false;
 let closeToTray = true;
 let mprisService: MprisService | null = null;
 let trayService: TrayService | null = null;
+let connectPrefetcher: ConnectPrefetcher | null = null;
 let statsStore: StatsStore | null = null;
 let connectServer: ConnectServer | null = null;
 const isDev = process.env.NODE_ENV === 'development';
@@ -327,6 +330,13 @@ app.whenReady().then(async () => {
     onAssumePlayback: (msg) => {
       sendRemoteCommand('assumePlayback', msg);
     },
+    onRemotePlaybackState: (remoteStates, desktopState) => {
+      connectPrefetcher?.onPlaybackSnapshot(remoteStates, desktopState);
+    },
+  });
+  connectPrefetcher = new ConnectPrefetcher({
+    resolveStream: (track, signal) =>
+      resolveUniversalStream(track, undefined, [], { priority: 'prebuffer', signal }),
   });
   connectServer.start().catch((err) => {
     console.error('[ConnectServer] Failed to start:', err);
@@ -363,8 +373,12 @@ app.whenReady().then(async () => {
         error: 'NOT_READY',
       }
   );
-  ipcMain.handle('connect:syncStatsHint', () => {
+  ipcMain.handle('connect:syncStatsHint', async () => {
     connectServer?.sendStatsSyncHint();
+    await getMergedRemoteHistory(true).catch(() => []);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('connect:statsUpdated');
+    }
     return { ok: true };
   });
 
@@ -387,9 +401,11 @@ app.whenReady().then(async () => {
       return res;
     }
   );
-  ipcMain.handle('stats:getSummary', () =>
-    statsStore?.getSummary(connectServer?.getDeviceLookup()) ?? null
-  );
+  ipcMain.handle('stats:getSummary', async () => {
+    if (!statsStore) return null;
+    const remoteItems = await getMergedRemoteHistory().catch(() => []);
+    return statsStore.getUnifiedSummary(connectServer?.getDeviceLookup(), remoteItems);
+  });
 
   // Desktop integration IPC
   ipcMain.handle('desktop:setCloseToTray', (_e, enabled: boolean) => {
@@ -454,6 +470,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();
   mprisService?.stop();
@@ -467,6 +484,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();
   mprisService?.stop();

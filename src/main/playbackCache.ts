@@ -2,6 +2,7 @@ import { app, ipcMain } from 'electron';
 import path from 'path';
 import { OfflineLibrary } from './offline';
 import { getDb, updateSettings, PersistedTrack } from './db';
+import { getWarmedStreamCache, type TrackKeyInput, type WarmedStreamEntry, type WarmedStreamResult } from './warmedStreamCache';
 
 export class PlaybackCache {
   private controller?: AbortController;
@@ -54,8 +55,18 @@ export class PlaybackCache {
   }
   async clear(): Promise<void> {
     this.cancel();
+    getWarmedStreamCache().clear();
     // An aborted save removes its own temporary file; committed entries are independent.
     for (const entry of this.library.list()) this.library.remove(entry.track.id);
+  }
+  getWarmedStream(track: TrackKeyInput): WarmedStreamEntry | null {
+    return getWarmedStreamCache().get(track);
+  }
+  setWarmedStream(track: TrackKeyInput, result: WarmedStreamResult, ttlMs?: number): WarmedStreamEntry {
+    return getWarmedStreamCache().set(track, result, ttlMs);
+  }
+  invalidateWarmedStream(track: TrackKeyInput): boolean {
+    return getWarmedStreamCache().delete(track);
   }
   enforceLimit(): void { this.trim(); }
 }
