@@ -1,9 +1,11 @@
-import type { AcousticAuditResult } from '../../shared/acousticAudit';
+import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
+import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 import type { UpdateState } from '../../shared/desktopUpdater';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
   ConnectTrack,
+  LivePlaybackPatch,
   PlaybackState,
   RemoteAction,
   StatsSummary,
@@ -207,6 +209,7 @@ export interface AppSettings {
   stereoWidener: number;
   crossfade: number;
   smartDjAutomix: boolean;
+  smartDjBackgroundAnalysis: boolean;
   automixMode: AutomixMode;
   gaplessAlbum: boolean;
   silenceSkip: boolean;
@@ -350,9 +353,16 @@ declare global {
       };
       offline: {
         find: (id: string) => Promise<{ filePath: string; track?: Track } | null>;
-        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number }>>;
+        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; acousticVerdict?: AcousticAuditVerdict }>>;
         save: (track: Track) => Promise<{ ok: boolean; error?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
+        auditStatus: () => Promise<DownloadAuditStatus>;
+        startAudit: () => Promise<DownloadAuditStatus>;
+        cancelAudit: () => Promise<DownloadAuditStatus>;
+      };
+      smartDjBackground: {
+        status: () => Promise<SmartDjBackgroundStatus>;
+        setEnabled: (enabled: boolean) => Promise<SmartDjBackgroundStatus>;
       };
       player: {
         play: (url: string, meta: object) => Promise<{ ok: boolean; error?: string }>;
@@ -538,6 +548,7 @@ declare global {
         updateLocalState: (
           state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>
         ) => void;
+        updateLiveSync: (patch: LivePlaybackPatch) => void;
         sendCommand: (
           targetDeviceId: string,
           action: RemoteAction,

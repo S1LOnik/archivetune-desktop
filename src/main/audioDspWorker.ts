@@ -9,17 +9,17 @@ if (!port) throw new Error('Audio DSP requires a worker thread');
 port.on('message', ({ id, job }: AudioDspRequest) => {
   try {
     if (job.kind === 'audit-file') {
-      port.postMessage({ id, result: auditNativeAudioFile(job.filePath) } satisfies AudioDspResponse);
+      port.postMessage({ id, result: auditNativeAudioFile(job.filePath, job.verdictOnly) } satisfies AudioDspResponse);
       return;
     }
     const { samples, sampleRate } = job;
     const result = job.kind === 'audit'
-      ? {
-          ...runAcousticAuditFft(samples, sampleRate),
-          spectrogram: nativePcmSpectrogram(samples, sampleRate, job.startSec)
-            ?? computeSpectrogram(samples, sampleRate, job.startSec),
-        }
+      ? runAcousticAuditFft(samples, sampleRate)
       : analyzeAutoMixFeatures(samples, sampleRate, job.fftSize);
+    if (job.kind === 'audit' && !job.verdictOnly && 'verdict' in result) {
+      result.spectrogram = nativePcmSpectrogram(samples, sampleRate, job.startSec)
+        ?? computeSpectrogram(samples, sampleRate, job.startSec);
+    }
     port.postMessage({ id, result } satisfies AudioDspResponse);
   } catch (error) {
     port.postMessage({ id, error: String(error) } satisfies AudioDspResponse);

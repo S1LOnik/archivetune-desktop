@@ -5,10 +5,11 @@ import { version } from '../../package.json';
 import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
 import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
+import { stopLocalAudioAnalysis } from './localAudioAnalysis';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
-import { notifyLyricsTrackReady, prefetchLyricsArchive, setupLyricsIPC } from './lyrics';
+import { applyLiveLyricsSync, notifyLyricsTrackReady, prefetchLyricsArchive, readLiveLyricsSync, setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
 import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC, getValidSpotifyTokenOrNull } from './spotify';
@@ -24,7 +25,7 @@ import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
 import { ConnectPrefetcher } from './connectPrefetch';
 import { getMergedRemoteHistory } from './remoteHistory';
-import type { ConnectStatsSongMeta, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
+import type { ConnectStatsSongMeta, LivePlaybackPatch, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
   cleanupWaybar,
   getWaybarJsonPath,
@@ -255,7 +256,17 @@ app.whenReady().then(async () => {
   setupYTMusicIPC();
   setupProvidersIPC();
   setupLibraryIPC();
-  setupLyricsIPC();
+  let liveTrackId: string | undefined;
+  let globalLyricsOffset: number | undefined;
+  setupLyricsIPC(payload => {
+    if (payload.trackId !== liveTrackId || !connectServer?.isDesktopActive()) return;
+    connectServer?.updateDesktopLiveSync({
+      lyrics: {
+        trackId: payload.trackId, offsetMs: payload.offsetMs + getDb().settings.lyricsOffset,
+        tempoRatio: payload.tempoRatio, tempoMode: payload.alignmentSource,
+      },
+    });
+  });
   setupCanvasIPC(getValidSpotifyTokenOrNull);
   setupScrobbleIPC();
   setupSpotifyIPC();
@@ -334,6 +345,10 @@ app.whenReady().then(async () => {
     onAssumePlayback: (msg) => {
       sendRemoteCommand('assumePlayback', msg);
     },
+    onLiveSync: ({ patch, revision }) => {
+      if (patch.lyrics) applyLiveLyricsSync(patch.lyrics);
+      sendRemoteCommand('connectLiveSync', { patch, revision });
+    },
     onRemotePlaybackState: (remoteStates, desktopState) => {
       connectPrefetcher?.onPlaybackSnapshot(remoteStates, desktopState);
     },
@@ -357,8 +372,16 @@ app.whenReady().then(async () => {
     'connect:updateLocalState',
     (_e, state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) => {
       connectServer?.updateDesktopState(state);
+      const id = connectServer?.isDesktopActive() ? state.currentTrack?.id : undefined;
+      const offset = getDb().settings.lyricsOffset;
+      if (id && (id !== liveTrackId || offset !== globalLyricsOffset)) {
+        connectServer?.updateDesktopLiveSync({ lyrics: readLiveLyricsSync(id) });
+      }
+      liveTrackId = id;
+      globalLyricsOffset = offset;
     }
   );
+  ipcMain.on('connect:updateLiveSync', (_e, patch: LivePlaybackPatch) => connectServer?.updateDesktopLiveSync(patch));
   ipcMain.handle(
     'connect:sendCommand',
     (_e, targetDeviceId: string, action: RemoteAction, value?: unknown, track?: ConnectTrack | null) =>
@@ -471,6 +494,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  stopLocalAudioAnalysis();
   connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();

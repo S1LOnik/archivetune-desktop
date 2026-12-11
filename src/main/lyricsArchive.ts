@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeLyricsText } from '../shared/lyricsSearch';
 import { normalizeLyricsGithubRepo } from '../shared/lyricsArchiveConfig';
+import { parsePipelineLyrics, pipelineMetadataKeys, pipelineTrackPath, type PipelineLyricsRecord } from './pipelineLyrics';
 
 interface LyricsTrack {
   id?: string;
@@ -18,6 +19,7 @@ export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUr
   sp?: string;
   syncedLyrics?: string;
   plainLyrics?: string;
+  pipeline?: PipelineLyricsRecord;
 }
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -29,12 +31,12 @@ function youtubeId(value?: string): string | undefined {
 }
 
 function spotifyId(value?: string): string | undefined {
-  const id = value?.replace(/^spotify:(?:track:)?|^https:\/\/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\//, '').split(/[?#]/, 1)[0];
+  const id = value?.replace(/^(?:sp:|spotify:(?:track:)?)|^https:\/\/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\//, '').split(/[?#]/, 1)[0];
   return id && /^[A-Za-z0-9]{22}$/.test(id) ? id : undefined;
 }
 
 function isrcId(value?: string): string | undefined {
-  const id = value?.replace(/[\s-]/g, '').toUpperCase();
+  const id = value?.replace(/^isrc:/i, '').replace(/[\s-]/g, '').toUpperCase();
   return id && /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(id) ? id : undefined;
 }
 
@@ -54,7 +56,11 @@ export function lyricsArchiveKeys(track: LyricsTrack): string[] {
 }
 
 function lyricsRecordKeys(record: LyricsArchiveRecord): string[] {
-  return recordKeys(record.yt, record.sp, record.isrc, record.title, record.artist);
+  return [...new Set([
+    ...recordKeys(record.yt, record.sp, record.isrc, record.title, record.artist),
+    ...(record.pipeline?.track.keys ?? []),
+    ...pipelineMetadataKeys(record.title, record.artist, record.pipeline?.track.duration_ms ?? Math.round(record.duration * 1000)),
+  ])];
 }
 
 export function lyricsArchiveShard(key: string): string {
@@ -83,6 +89,7 @@ function bestMatch(records: readonly LyricsArchiveRecord[], key: string, duratio
 function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const item = value as Record<string, unknown>;
+  if ('schema_version' in item) return fromPipeline(parsePipelineLyrics(value));
   if (typeof item.title !== 'string' || typeof item.artist !== 'string' || !item.title.trim() ||
       typeof item.duration !== 'number' || !Number.isFinite(item.duration) || item.duration < 0) return undefined;
   const yt = typeof item.yt === 'string' ? youtubeId(item.yt) : undefined;
@@ -93,9 +100,21 @@ function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
   if ((!syncedLyrics && !plainLyrics) || (!yt && !sp && !isrc && !item.artist.trim())) return undefined;
   if (item.title.length > 1024 || item.artist.length > 1024 ||
       (syncedLyrics?.length ?? 0) + (plainLyrics?.length ?? 0) > 256 * 1024) return undefined;
-  const record = { yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics };
+  const record = { yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics,
+    pipeline: parsePipelineLyrics(item.pipeline) };
   if (!yt && !sp && !isrc && (record.duration <= 0 || !lyricsRecordKeys(record).length)) return undefined;
   return record;
+}
+
+function fromPipeline(pipeline?: PipelineLyricsRecord): LyricsArchiveRecord | undefined {
+  if (!pipeline) return undefined;
+  const { title, artist, duration_ms, keys } = pipeline.track;
+  return {
+    yt: keys.find(key => key.startsWith('yt:'))?.slice(3),
+    sp: keys.find(key => key.startsWith('sp:'))?.slice(3),
+    isrc: keys.find(key => key.startsWith('isrc:'))?.slice(5),
+    title, artist, duration: duration_ms / 1000, syncedLyrics: pipeline.lrc, pipeline,
+  };
 }
 
 export function parseLyricsArchive(content: string, format: 'json' | 'jsonl'): LyricsArchiveRecord[] {
@@ -111,9 +130,21 @@ export function parseLyricsArchive(content: string, format: 'json' | 'jsonl'): L
   });
 }
 
-function encodeRecords(records: readonly LyricsArchiveRecord[], format: 'json' | 'jsonl'): string {
+function encodeRecords(records: readonly LyricsArchiveRecord[], format: 'json' | 'jsonl', canonical = false): string {
   if (format === 'json') return JSON.stringify(records) + '\n';
-  return records.map(record => JSON.stringify(record) + '\n').join('');
+  return records.map(record => {
+    if (!canonical) return JSON.stringify(record) + '\n';
+    const pipeline = record.pipeline ?? parsePipelineLyrics({
+      schema_version: 1,
+      track: {
+        title: record.title, artist: record.artist, duration_ms: Math.round(record.duration * 1000),
+        keys: lyricsRecordKeys(record).filter(key => /^(?:yt|sp|isrc):/.test(key)).sort(),
+      },
+      lrc: record.syncedLyrics,
+    });
+    if (!pipeline) throw new Error(`“${record.title}” has no pipeline-compatible timed lyrics. Use JSON export to preserve it.`);
+    return JSON.stringify(pipeline) + '\n';
+  }).join('');
 }
 
 function identity(record: LyricsArchiveRecord): string {
@@ -131,9 +162,10 @@ async function fetchShard(url: string): Promise<unknown> {
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) return JSON.parse(Buffer.concat(data, size).toString('utf8'));
+      if (done) return Buffer.concat(data, size);
       size += value.byteLength;
-      if (size > MAX_SHARD_BYTES) {
+      const limit = url.endsWith('/index.json') ? 32 * 1024 * 1024 : MAX_SHARD_BYTES;
+      if (size > limit) {
         await reader.cancel();
         return null;
       }
@@ -142,6 +174,17 @@ async function fetchShard(url: string): Promise<unknown> {
   } finally {
     reader.releaseLock();
   }
+}
+
+function json(value: unknown): unknown {
+  return Buffer.isBuffer(value) ? JSON.parse(value.toString('utf8')) : value;
+}
+
+function decodeIndex(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object') return null;
+  const { schema_version, keys } = value as Record<string, unknown>;
+  return schema_version === 1 && keys && typeof keys === 'object' && !Array.isArray(keys)
+    ? keys as Record<string, unknown> : null;
 }
 
 type Shard = Map<string, LyricsArchiveRecord[]>;
@@ -162,6 +205,7 @@ export class LyricsArchive {
   private records = new Map<string, LyricsArchiveRecord>();
   private byKey: Shard = new Map();
   private shards = new Map<string, { expiresAt: number; contents: Promise<Shard | null> }>();
+  private canonical = new Map<string, { expiresAt: number; contents: Promise<unknown> }>();
 
   constructor(private file: string, private request = fetchShard, private now = Date.now) {
     try {
@@ -208,17 +252,75 @@ export class LyricsArchive {
   }
 
   exportFile(file: string, format: 'json' | 'jsonl'): number {
-    fs.writeFileSync(file, encodeRecords([...this.records.values()], format));
+    fs.writeFileSync(file, encodeRecords([...this.records.values()], format, true));
     return this.records.size;
   }
 
   lookupLocal(track: LyricsTrack, exactOnly = false): LyricsArchiveRecord | undefined {
-    for (const key of lyricsArchiveKeys(track)) {
-      if (exactOnly && key.startsWith('meta:')) continue;
+    for (const key of this.lookupKeys(track)) {
+      if (exactOnly && !/^(?:yt|sp|isrc):/.test(key)) continue;
       const record = bestMatch(this.byKey.get(key) ?? [], key, track.duration);
       if (record) return record;
     }
     return undefined;
+  }
+
+  private lookupKeys(track: LyricsTrack): string[] {
+    const keys = lyricsArchiveKeys(track);
+    const exact = keys.filter(key => !key.startsWith('meta:'));
+    return [...exact, ...pipelineMetadataKeys(track.title, track.artist, Math.round(track.duration * 1000)),
+      ...keys.filter(key => key.startsWith('meta:'))];
+  }
+
+  private canonicalFile(url: string): Promise<unknown> {
+    const cached = this.canonical.get(url);
+    if (cached && cached.expiresAt > this.now()) return cached.contents;
+    const entry = {
+      expiresAt: Infinity,
+      contents: Promise.resolve().then(() => this.request(url)).then(raw => {
+        const value = json(raw);
+        if (url.endsWith('/index.json')) return decodeIndex(value);
+        const expected = url.slice(-69, -5);
+        if (Buffer.isBuffer(raw) && createHash('sha256').update(raw).digest('hex') !== expected) return null;
+        return fromPipeline(parsePipelineLyrics(value)) ?? null;
+      }).catch(() => null),
+    };
+    void entry.contents.then(value => { entry.expiresAt = this.now() + (value ? 30 * 60_000 : 60_000); });
+    if (this.canonical.size >= 96) {
+      const oldest = this.canonical.keys().next().value;
+      if (oldest) this.canonical.delete(oldest);
+    }
+    this.canonical.set(url, entry);
+    return entry.contents;
+  }
+
+  private async lookupCanonical(repo: string, keys: string[]): Promise<LyricsArchiveRecord | undefined> {
+    if (!keys.length) return;
+    const bases = ['lyrics-db', 'HEAD'].map(ref => `https://raw.githubusercontent.com/${repo}/${ref}`);
+    const indexes = bases.map(base => this.canonicalFile(`${base}/index.json`));
+    const candidates = indexes.map(async (pending, index) => {
+      const entries = await pending as Record<string, unknown> | null;
+      if (!entries) return [];
+      return Promise.all(keys.map(async key => {
+        const file = Object.hasOwn(entries, key) && entries[key];
+        if (!pipelineTrackPath(file)) return;
+        const record = await this.canonicalFile(`${bases[index]}/${file}`) as LyricsArchiveRecord | null;
+        return record && lyricsRecordKeys(record).includes(key) ? record : undefined;
+      }));
+    });
+    const matches = await Promise.all(candidates);
+    for (const index of keys.keys()) {
+      for (const records of matches) {
+        if (records[index]) return records[index];
+      }
+    }
+  }
+
+  private remember(record: LyricsArchiveRecord): LyricsArchiveRecord {
+    try {
+      this.commit(new Map(this.records).set(identity(record), record));
+    } catch { /* The fetched lyrics remain usable if the local disk is unavailable. */ }
+    return record;
   }
 
   private getShard(repo: string, shard: string): Promise<Shard | null> {
@@ -233,7 +335,7 @@ export class LyricsArchive {
           `https://github.com/${repo}/releases/latest/download/index-${shard}.json`,
         ]) {
           try {
-            const result = decodeShard(await this.request(url));
+            const result = decodeShard(json(await this.request(url)));
             if (result) return result;
           } catch { /* Treat unavailable shards as misses. */ }
         }
@@ -254,6 +356,10 @@ export class LyricsArchive {
     const repo = githubRepo && normalizeLyricsGithubRepo(githubRepo);
     if (local || !repo) return local ?? this.lookupLocal(track);
     const localMetadata = this.lookupLocal(track);
+    const canonical = await this.lookupCanonical(repo, this.lookupKeys(track));
+    const imported = this.lookupLocal(track, true);
+    if (imported) return imported;
+    if (canonical) return this.remember(canonical);
     const keys = lyricsArchiveKeys(track).filter(key => !key.startsWith('meta:') || (!localMetadata && track.duration > 0));
     const shards = await Promise.all(keys.map(key => this.getShard(repo, lyricsArchiveShard(key))));
     // An import or parallel lookup may have filled the local database while GitHub was responding.
@@ -262,10 +368,7 @@ export class LyricsArchive {
       if (filled) return filled;
       const record = bestMatch(shards[index]?.get(key) ?? [], key, track.duration);
       if (!record) continue;
-      try {
-        this.commit(new Map(this.records).set(identity(record), record));
-      } catch { /* The fetched lyrics remain usable if the local disk is unavailable. */ }
-      return record;
+      return this.remember(record);
     }
     return this.lookupLocal(track);
   }

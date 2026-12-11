@@ -27,6 +27,7 @@ import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
 import { saveResolvedAudio } from './downloadRouting';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
+import { setupLocalAudioAnalysisIPC, smartDjPreAnalyzer } from './localAudioAnalysis';
 import { setupNativeSpotifyIPC } from './spotifyNative';
 import { getSpotifyAudioCredentials } from './spotify';
 
@@ -203,6 +204,7 @@ class DualDeckMpvPlayer {
     }
     this.recoveryRevision = revision;
     this.notifyRecovery(revision, trackId, { loading: true });
+    const resumeAnalysis = smartDjPreAnalyzer.pause();
     try {
       const resolveOpts = {
         id: meta.id, title: meta.title, artist: meta.artist, album: meta.album,
@@ -252,10 +254,12 @@ class DualDeckMpvPlayer {
       return { ok: false, error: error.message };
     } finally {
       if (this.recoveryRevision === revision) this.recoveryRevision = null;
+      resumeAnalysis();
     }
   }
   private nextPrepared: NextQueueTrackData | null = null;
   private isAutomixing = false;
+  private resumeAnalysisAfterAutomix?: () => void;
   private automixInterval: NodeJS.Timeout | null = null;
   private currentPlan: AutoMixPlan | null = null;
 
@@ -591,6 +595,12 @@ class DualDeckMpvPlayer {
   }
 
   public async play(url: string, meta: TrackPlayMeta): Promise<{ ok: boolean; error?: string }> {
+    const resumeAnalysis = smartDjPreAnalyzer.pause();
+    try { return await this.playNewTrack(url, meta); }
+    finally { resumeAnalysis(); }
+  }
+
+  private async playNewTrack(url: string, meta: TrackPlayMeta): Promise<{ ok: boolean; error?: string }> {
     const revision = ++this.playbackRevision;
     ++this.prebufferRevision;
     this.cancelAnalysis(true);
@@ -677,6 +687,7 @@ class DualDeckMpvPlayer {
           if (revision !== this.playbackRevision || this.getActiveDeck().paused) return;
           const controller = new AbortController();
           this.analysisController = controller;
+          const resumeAnalysis = smartDjPreAnalyzer.pause();
           analyzeAudioForAutomix(meta.id, url, meta.duration || 180, controller.signal)
             .then((res) => {
               if (revision === this.playbackRevision && this.activeMeta?.id === meta.id && res) {
@@ -687,6 +698,7 @@ class DualDeckMpvPlayer {
             .catch(() => {})
             .finally(() => {
               if (this.analysisController === controller) this.analysisController = null;
+              resumeAnalysis();
             });
         }, 3000);
       }
@@ -706,6 +718,13 @@ class DualDeckMpvPlayer {
   }
 
   public async prebufferNext(nextData: NextQueueTrackData | null): Promise<{ ok: boolean }> {
+    if (!nextData || !getDb().settings.prebufferNextTrack) return this.prepareNext(nextData);
+    const resumeAnalysis = smartDjPreAnalyzer.pause();
+    try { return await this.prepareNext(nextData); }
+    finally { resumeAnalysis(); }
+  }
+
+  private async prepareNext(nextData: NextQueueTrackData | null): Promise<{ ok: boolean }> {
     const revision = ++this.prebufferRevision;
     this.prebufferAnalysisController?.abort();
     this.prebufferAnalysisController = null;
@@ -742,6 +761,7 @@ class DualDeckMpvPlayer {
     if (this.smartDjEnabled) {
       const controller = new AbortController();
       this.prebufferAnalysisController = controller;
+      const resumeAnalysis = smartDjPreAnalyzer.pause();
       analyzeAudioForAutomix(nextData.meta.id, nextData.url, nextData.meta.duration || 180, controller.signal)
         .then((res) => {
           if (revision === this.prebufferRevision && this.nextPrepared?.meta.id === nextData.meta.id && res) {
@@ -752,6 +772,7 @@ class DualDeckMpvPlayer {
         .catch(() => {})
         .finally(() => {
           if (this.prebufferAnalysisController === controller) this.prebufferAnalysisController = null;
+          resumeAnalysis();
         });
     }
     return { ok: true };
@@ -903,6 +924,7 @@ class DualDeckMpvPlayer {
 
     const revision = this.playbackRevision;
     this.isAutomixing = true;
+    this.resumeAnalysisAfterAutomix = smartDjPreAnalyzer.pause();
     const outDeck = this.getActiveDeck();
     const inDeck = this.getStandbyDeck();
     const outMeta = this.activeMeta;
@@ -1024,6 +1046,8 @@ class DualDeckMpvPlayer {
       this.automixInterval = null;
     }
     this.isAutomixing = false;
+    this.resumeAnalysisAfterAutomix?.();
+    this.resumeAnalysisAfterAutomix = undefined;
   }
 
   public async pause(): Promise<void> {
@@ -1249,6 +1273,7 @@ export const playerInstance = new DualDeckMpvPlayer();
 let playerHooks: PlayerHooks = {};
 
 export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): void {
+  setupLocalAudioAnalysisIPC(() => playerInstance.getStatus().isPlaying);
   playerHooks = hooks;
   setupOfflineIPC((track, excluded) => resolveUniversalStream(track, undefined, excluded, { priority: 'download' }));
   setupPlaybackCacheIPC();

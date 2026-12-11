@@ -126,6 +126,7 @@ export interface AppSettings {
   stereoWidener: number; // 0 to 1.0
   crossfade: number; // 0 to 20 seconds
   smartDjAutomix: boolean;
+  smartDjBackgroundAnalysis: boolean;
   automixMode: AutomixMode;
   gaplessAlbum: boolean;
   silenceSkip: boolean;
@@ -290,6 +291,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   stereoWidener: 0,
   crossfade: 6,
   smartDjAutomix: true,
+  smartDjBackgroundAnalysis: false,
   automixMode: 'auto',
   gaplessAlbum: true,
   silenceSkip: false,

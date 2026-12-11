@@ -17,9 +17,11 @@ import {
 import type {
   ConnectStatsSongMeta,
   ConnectTrack,
+  LivePlaybackPatch,
   PlaybackState,
   RepeatMode,
   WsAssumePlaybackMessage,
+  WsLiveSyncUpdateMessage,
 } from '../../shared/connectProtocol';
 import type { Track, AudioSourceId } from '../types/electron';
 
@@ -677,6 +679,8 @@ export function usePlayerEvents() {
   const preResolvedIdRef = useRef<string | null>(null);
   const lastTrackIdRef = useRef<string | null>(null);
   const playSessionRef = useRef<ActivePlaySession | null>(null);
+  const applyingLiveSync = useRef(false);
+  const lastLiveRevision = useRef(0);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
 
@@ -686,6 +690,7 @@ export function usePlayerEvents() {
   const volume = usePlayerStore((s) => s.volume);
   const repeat = usePlayerStore((s) => s.repeat);
   const shuffle = usePlayerStore((s) => s.shuffle);
+  const lyricsOffset = usePlayerStore((s) => s.lyricsOffset);
 
   const finalizePlaySession = useCallback(() => {
     const session = playSessionRef.current;
@@ -760,7 +765,22 @@ export function usePlayerEvents() {
       api.connect.updateLocalState(buildLocalSnapshot());
     }, 80);
     return () => clearTimeout(timer);
-  }, [currentTrack?.id, isPlaying, queue, queueIndex, volume, repeat, shuffle]);
+  }, [currentTrack?.id, isPlaying, queue, queueIndex, volume, repeat, shuffle, lyricsOffset]);
+
+  useEffect(() => {
+    const connect = window.electronAPI?.connect;
+    if (!connect) return;
+    return usePlayerStore.subscribe((state, previous) => {
+      if (applyingLiveSync.current) return;
+      const patch: LivePlaybackPatch = {};
+      if (state.queue !== previous.queue || state.queueIndex !== previous.queueIndex) {
+        const snapshot = buildLocalSnapshot();
+        patch.queue = { tracks: snapshot.queue, currentIndex: snapshot.currentIndex };
+      }
+      if (state.volume !== previous.volume) patch.volume = state.volume;
+      if (patch.queue || patch.volume !== undefined) connect.updateLiveSync(patch);
+    });
+  }, []);
 
   // Periodic 5s Connect state sync ticker while playing
   useEffect(() => {
@@ -1036,6 +1056,30 @@ export function usePlayerEvents() {
     const unsubRemote = api.player.onRemoteCommand((cmd) => {
       const st = usePlayerStore.getState();
       switch (cmd.type) {
+        case 'connectLiveSync': {
+          const { patch, revision } = cmd.value as Pick<WsLiveSyncUpdateMessage, 'patch' | 'revision'>;
+          if (revision <= lastLiveRevision.current) break;
+          lastLiveRevision.current = revision;
+          applyingLiveSync.current = true;
+          try {
+            if (patch.queue) {
+              const known = new Map(st.queue.map(track => [track.id, track]));
+              const queue = patch.queue.tracks.map(track => known.get(track.id) ?? fromConnectTrack(track));
+              const suggested = patch.queue.currentIndex;
+              const currentId = st.currentTrack?.id;
+              const queueIndex = currentId && queue[suggested]?.id !== currentId
+                ? queue.findIndex(track => track.id === currentId) : suggested;
+              usePlayerStore.setState({ queue, originalQueue: queue, queueIndex });
+            }
+            if (patch.volume !== undefined) {
+              st.setVolume(patch.volume);
+              void api.player.setVolume(patch.volume);
+            }
+          } finally {
+            applyingLiveSync.current = false;
+          }
+          break;
+        }
         case 'play':
           resume();
           break;

@@ -44,6 +44,7 @@ import { getValidSpotifyTokenOrNull } from './spotify';
 import { spotifyTrackId } from './spotifyNative';
 import { romanizeTextNative, type alignLyricsToAudioNative } from './archivetuneCore';
 import { isWaybarLyricsActive, onWaybarLyricsDemand } from './waybar';
+import type { LiveLyricsSync } from '../shared/connectProtocol';
 
 export interface LyricWord {
   text: string;
@@ -102,6 +103,16 @@ export function prefetchLyricsArchive(track: PersistedTrack): Promise<LyricsArch
 
 function archiveLyrics(record: LyricsArchiveRecord): LyricsResult {
   const parsed = record.syncedLyrics ? parseLRC(record.syncedLyrics) : { lines: [], hasWordSync: false };
+  if (record.pipeline?.words?.length && parsed.lines.length) {
+    let index = 0;
+    for (const word of record.pipeline.words) {
+      while (index + 1 < parsed.lines.length && parsed.lines[index + 1].time * 1000 <= word.start_ms) index++;
+      const line = parsed.lines[index];
+      (line.words ??= []).push({ text: word.text, startTime: word.start_ms / 1000, endTime: word.end_ms / 1000 });
+      line.endTime = Math.max(line.endTime ?? 0, word.end_ms / 1000);
+    }
+    parsed.hasWordSync = true;
+  }
   return {
     synced: parsed.lines,
     plain: record.plainLyrics ?? parsed.lines.map(line => line.text).join('\n'),
@@ -226,7 +237,7 @@ function parseTimeTagToSeconds(tag: string): number {
 export function parseLRC(lrc: string): { lines: LyricLine[]; hasWordSync: boolean } {
   const lines: LyricLine[] = [];
   let hasWordSync = false;
-  const lineRe = /^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/;
+  const lineRe = /^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/;
   const wordTagRe = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
 
   for (const rawLine of lrc.split('\n')) {
@@ -921,13 +932,18 @@ function buildAlignedLyricsResult(
     alignmentSource = persisted.alignmentSource;
     alignmentConfidence = persisted.confidence;
   } else if (trackId && base.synced.length > 0 && level1.alignmentSource === 'level1') {
-    saveLyricsAlignment({
+    const saved = saveLyricsAlignment({
       trackId,
       tempoRatio: level1.tempoRatio,
       offsetMs: level1.offsetMs,
       alignmentSource: 'level1',
       confidence: level1.confidence,
       updatedAt: Date.now(),
+    });
+    onLocalAlignment?.({
+      trackId, tempoRatio: saved.tempoRatio, offsetMs: saved.offsetMs,
+      alignmentSource: saved.alignmentSource, alignmentConfidence: saved.confidence,
+      isTempoVariant: level1.isTempoVariant, synced: [],
     });
   }
 
@@ -957,12 +973,41 @@ function buildAlignedLyricsResult(
   };
 }
 
-function broadcastAlignmentUpdate(payload: LyricsAlignmentUpdatePayload): void {
+let onLocalAlignment: ((payload: LyricsAlignmentUpdatePayload) => void) | undefined;
+
+function broadcastAlignmentUpdate(payload: LyricsAlignmentUpdatePayload, publish = true): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send('lyrics:alignmentUpdated', payload);
     }
   }
+  if (publish) onLocalAlignment?.(payload);
+}
+
+export function readLiveLyricsSync(trackId: string): LiveLyricsSync {
+  const saved = getLyricsAlignment(trackId);
+  return {
+    trackId, offsetMs: (saved?.offsetMs ?? 0) + getDb().settings.lyricsOffset,
+    tempoRatio: saved?.tempoRatio ?? 1, tempoMode: saved?.alignmentSource ?? 'none',
+  };
+}
+
+export function applyLiveLyricsSync(lyrics: LiveLyricsSync): void {
+  cancelLevel2(lyrics.trackId);
+  const saved = saveLyricsAlignment({
+    trackId: lyrics.trackId,
+    tempoRatio: lyrics.tempoRatio,
+    offsetMs: lyrics.offsetMs - getDb().settings.lyricsOffset,
+    alignmentSource: lyrics.tempoMode,
+    updatedAt: Date.now(),
+  });
+  const ctx = baseLyricsByTrackId.get(lyrics.trackId);
+  if (!ctx) return;
+  broadcastAlignmentUpdate({
+    trackId: lyrics.trackId, tempoRatio: saved.tempoRatio, offsetMs: saved.offsetMs,
+    alignmentSource: saved.alignmentSource, isTempoVariant: saved.tempoRatio !== 1 || saved.offsetMs !== 0,
+    synced: scaleLyricsLines(ctx.baseResult.synced, saved.tempoRatio, saved.offsetMs),
+  }, false);
 }
 
 async function runLevel2AlignmentForContext(
@@ -1088,7 +1133,8 @@ function updateSurfaceDemand(): void {
   }
 }
 
-export function setupLyricsIPC(): void {
+export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayload) => void): void {
+  onLocalAlignment = onAlignment;
   if (!waybarDemandUnsub) {
     waybarDemandUnsub = onWaybarLyricsDemand(active => {
       updateSurfaceDemand();

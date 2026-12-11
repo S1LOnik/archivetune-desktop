@@ -104,7 +104,57 @@ function fftRadix2(re: Float32Array, im: Float32Array): void {
   }
 }
 
-export type AutoMixFeatures = Omit<AutoMixAnalysis, 'trackId' | 'durationMs' | 'trailingSilenceMs' | 'isUsable'>;
+const keyProfiles = [
+  { weights: [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+    wheel: [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1], mode: 'B' },
+  { weights: [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+    wheel: [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10], mode: 'A' },
+];
+
+function estimateCamelotKey(samples: Float32Array, sampleRate: number): string | null {
+  const size = 8192;
+  const { re, im, hann, transform } = createFft(size);
+  const chroma = new Float64Array(12);
+  const hop = Math.max(size, Math.floor(sampleRate / 2));
+  const binHz = sampleRate / size;
+  const low = Math.ceil(70 / binHz);
+  const high = Math.floor(2000 / binHz);
+  for (let offset = 0; offset + size <= samples.length; offset += hop) {
+    for (let i = 0; i < size; i++) re[i] = samples[offset + i] * hann[i];
+    transform();
+    const power = (bin: number) => re[bin] ** 2 + im[bin] ** 2;
+    for (let bin = low; bin <= high; bin++) {
+      const peak = power(bin);
+      const left = power(bin - 1);
+      const right = power(bin + 1);
+      if (peak <= 0.001 || peak <= left || peak <= right) continue;
+      const center = bin + (left - right) / (2 * (left - 2 * peak + right));
+      const midi = Math.round(69 + 12 * Math.log2(center * binHz / 440));
+      chroma[(midi + 120) % 12] += Math.sqrt(peak);
+    }
+  }
+  const mean = chroma.reduce((sum, value) => sum + value, 0) / 12;
+  const norm = Math.hypot(...chroma.map(value => value - mean));
+  if (norm < 0.001) return null;
+  let best = 0.45;
+  let key = null;
+  for (const { weights, wheel, mode } of keyProfiles) {
+    const average = weights.reduce((sum, weight) => sum + weight, 0) / 12;
+    const centered = weights.map(weight => weight - average);
+    const denominator = norm * Math.hypot(...centered);
+    for (let root = 0; root < 12; root++) {
+      const score = centered.reduce((sum, value, pitch) => sum + value * (chroma[(pitch + root) % 12] - mean), 0) / denominator;
+      if (score > best) {
+        best = score;
+        key = `${wheel[root]}${mode}`;
+      }
+    }
+  }
+  return key;
+}
+
+export type AutoMixFeatures = Pick<AutoMixAnalysis,
+  'bpm' | 'beatConfidence' | 'beatIntervalMs' | 'firstDownbeatMs' | 'onsetMs' | 'energyCurve' | 'vocalCurve' | 'camelotKey'>;
 
 export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: number, fftSize: number): AutoMixFeatures {
   const hop = fftSize / 2;
@@ -166,6 +216,7 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
   }
   const vocalCurve = Array.from(totalMagnitudes, (total, bucket) =>
     total > 1e-6 ? vocalMagnitudes[bucket] / total : 0);
+  const camelotKey = estimateCamelotKey(samples, analysisRate);
 
   // Autocorrelation on Spectral Flux to estimate BPM cleanly in [70..175]
   const fps = analysisRate / hop;
@@ -197,7 +248,7 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
   }
 
   if (!onsetFound || !(bestCorr > 0)) {
-    return { bpm: 0, beatConfidence: 0, beatIntervalMs: 0, firstDownbeatMs: 0, onsetMs, energyCurve, vocalCurve };
+    return { bpm: 0, beatConfidence: 0, beatIntervalMs: 0, firstDownbeatMs: 0, onsetMs, energyCurve, vocalCurve, camelotKey };
   }
   const bpm = Math.round(((60 * fps) / bestLag) * 10) / 10;
   const meanPosCorr = avgCorr / countLags;
@@ -212,7 +263,7 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
   }
   const firstDownbeatMs = Math.round((peakIdx / fps) * 1000);
 
-  return { bpm, beatConfidence, beatIntervalMs, firstDownbeatMs, onsetMs, energyCurve, vocalCurve };
+  return { bpm, beatConfidence, beatIntervalMs, firstDownbeatMs, onsetMs, energyCurve, vocalCurve, camelotKey };
 }
 
 export function computeSpectrogram(

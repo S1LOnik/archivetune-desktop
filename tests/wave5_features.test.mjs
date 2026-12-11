@@ -1,20 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const require = createRequire(import.meta.url);
 const root = await mkdtemp(path.join(process.cwd(), '.wave5-test-'));
 const handlers = new Map();
+const windows = [];
 const originalLoad = Module._load;
 Module._load = function (name, ...args) {
   if (name === 'electron') return {
     app: { getPath: () => root, isPackaged: false },
-    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    BrowserWindow: { getAllWindows: () => [] },
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler), on: () => {} },
+    BrowserWindow: { getAllWindows: () => windows },
   };
   return originalLoad.call(this, name, ...args);
 };
@@ -23,10 +26,15 @@ const { sortLikedByAddedAt } = require('../dist/shared/libraryHelpers.js');
 const { cleanLyricsTitle, lyricsSearchQueries } = require('../dist/shared/lyricsSearch.js');
 const { computeLevel1TempoSync } = require('../dist/shared/lyricsTempoSync.js');
 const { canSwapRecording, recordingVersionTokens } = require('../dist/shared/recordingVersion.js');
-const { getDb, upsertLikedSongsBatch, __resetDbCacheForTests } = require('../dist/main/db.js');
-const { fetchLRCLib, shouldRunLevel2Alignment } = require('../dist/main/lyrics.js');
+const { getDb, getLyricsAlignment, upsertLikedSongsBatch, __resetDbCacheForTests } = require('../dist/main/db.js');
+const {
+  applyLiveLyricsSync, fetchLRCLib, readLiveLyricsSync, setupLyricsIPC, shouldRunLevel2Alignment,
+} = require('../dist/main/lyrics.js');
 const { LyricsArchive, lyricsArchiveKeys, lyricsArchiveShard, parseLyricsArchive } = require('../dist/main/lyricsArchive.js');
-const { setupOfflineIPC } = require('../dist/main/offline.js');
+const { OfflineLibrary, setupOfflineIPC } = require('../dist/main/offline.js');
+const { setupLocalAudioAnalysisIPC, stopLocalAudioAnalysis } = require('../dist/main/localAudioAnalysis.js');
+const { analyzeAudioForAutomix, hasLocalAutomixAnalysis, localAudioIdentity } = require('../dist/main/automix.js');
+const { matchesAcousticAuditFilter } = require('../dist/shared/acousticAudit.js');
 test.after(() => {
   __resetDbCacheForTests();
   return rm(root, { recursive: true, force: true });
@@ -146,6 +154,136 @@ const record = {
   duration: track.duration,
   syncedLyrics: '[00:20.00]First line',
 };
+const pipelineRecord = {
+  schema_version: 1,
+  track: {
+    title: 'Ｍｏｏｎｌｉｇｈｔ Shadow',
+    artist: 'Mike Oldfield',
+    duration_ms: 180_675,
+    keys: ['isrc:GBABC8412345', `sp:${spotifyId}`, 'yt:Alternate01', `yt:${track.id}`],
+  },
+  lrc: '[00:20.125]First line\n[00:22.72]Second line\n',
+  words: [{ start_ms: 20_125, end_ms: 20_500, text: 'First' }, { start_ms: 20_500, end_ms: 21_200, text: 'line' }],
+};
+
+test('remote lyrics timing updates stored and rendered alignment without republishing', async (t) => {
+  const settings = getDb().settings;
+  const originalSettings = { ...settings };
+  settings.lyricsOffset = 200;
+  settings.lyricsAudioAlignEnabled = false;
+  settings.lyricsGithubEnabled = false;
+  settings.lyricsTranslate = false;
+  settings.lyricsRomanize = false;
+  const send = t.mock.fn();
+  windows.push({ isDestroyed: () => false, webContents: { send } });
+  t.after(() => {
+    Object.assign(settings, originalSettings);
+    windows.pop();
+  });
+  const publish = t.mock.fn();
+  setupLyricsIPC(publish);
+  const file = path.join(root, 'live-lyrics.jsonl');
+  await writeFile(file, JSON.stringify(pipelineRecord) + '\n');
+  new LyricsArchive(path.join(root, 'lyrics-archive.jsonl')).importFile(file, 'jsonl');
+  const lyrics = await handlers.get('lyrics:get')(null, track.title, track.artist, track.duration, track.id);
+  assert.equal(lyrics.synced[0].words[0].text, 'First');
+  const remote = { trackId: track.id, offsetMs: 480, tempoRatio: 1.25, tempoMode: 'manual' };
+  applyLiveLyricsSync(remote);
+  assert.deepEqual(readLiveLyricsSync(track.id), remote);
+  assert.equal(getLyricsAlignment(track.id).offsetMs, 280);
+  const [event, aligned] = send.mock.calls.at(-1).arguments;
+  assert.equal(event, 'lyrics:alignmentUpdated');
+  assert.equal(aligned.alignmentSource, 'manual');
+  assert.equal(aligned.synced[0].time, 16.38);
+  assert.equal(publish.mock.calls.length, 0);
+  handlers.get('lyrics:updateAlignment')(null, track.id, { offsetMs: 400 });
+  assert.equal(readLiveLyricsSync(track.id).offsetMs, 600);
+  assert.equal(publish.mock.calls.length, 1);
+});
+
+const sha256 = input => createHash('sha256').update(input).digest('hex');
+const trackPath = bytes => {
+  const hash = sha256(bytes);
+  return `tracks/${hash.slice(0, 2)}/${hash}.json`;
+};
+
+test('GitHub canonical index resolves content-addressed tracks, exact aliases, and both metadata keys', async () => {
+  const bytes = Buffer.from(JSON.stringify(pipelineRecord));
+  const file = trackPath(bytes);
+  const base = `https://raw.githubusercontent.com/${repo}/lyrics-db`;
+  const signature = `norm:${sha256(['moonlight shadow', 'mike oldfield', '90'].join('\0'))}`;
+  const metadata = 'meta:moonlight shadow|mike oldfield|90';
+  const exactQueries = [
+    { id: `yt:${track.id}` }, { id: 'yt:Alternate01' }, { id: `sp:${spotifyId}` }, { isrc: 'isrc:GBABC8412345' },
+  ].map(alias => ({ title: '', artist: '', duration: 0, ...alias }));
+  const metadataQuery = { title: '  Moonlight  Shadow ', artist: 'MIKE OLDFIELD', duration: 181.999 };
+
+  for (const [label, keys, queries] of [
+    ['exact', pipelineRecord.track.keys, exactQueries],
+    ['signature', [signature], [metadataQuery]],
+    ['metadata', [metadata], [metadataQuery]],
+  ]) {
+    const calls = [];
+    const archive = new LyricsArchive(path.join(root, `canonical-${label}.jsonl`), async url => {
+      calls.push(url);
+      if (url === `${base}/index.json`) {
+        return Buffer.from(JSON.stringify({ schema_version: 1, keys: Object.fromEntries(keys.map(key => [key, file])) }));
+      }
+      if (url === `${base}/${file}`) return bytes;
+      return null;
+    });
+    const results = await Promise.all(queries.map(query => archive.lookup(query, repo)));
+    for (const result of results) assert.deepEqual(result.pipeline, pipelineRecord);
+    assert.equal(calls.filter(url => url === `${base}/index.json`).length, 1);
+    assert.equal(calls.filter(url => url === `${base}/${file}`).length, 1);
+    assert.ok(calls.every(url => !url.includes('/index/')));
+    const restarted = new LyricsArchive(path.join(root, `canonical-${label}.jsonl`));
+    assert.deepEqual(restarted.lookupLocal(exactQueries[1]).pipeline.words, pipelineRecord.words);
+    if (label === 'metadata') assert.equal(restarted.lookupLocal({ ...metadataQuery, duration: 183 }), undefined);
+  }
+});
+
+test('GitHub rejects a corrupt canonical payload and unsafe index paths, then tries legacy shards', async () => {
+  const file = trackPath(Buffer.from(JSON.stringify(pipelineRecord)));
+  const key = `yt:${track.id}`;
+  const calls = [];
+  const archive = new LyricsArchive(path.join(root, 'corrupt-canonical.jsonl'), async url => {
+    calls.push(url);
+    if (url.endsWith('/lyrics-db/index.json')) return { schema_version: 1, keys: { [key]: '../secret.json' } };
+    if (url.endsWith('/HEAD/index.json')) return { schema_version: 1, keys: { [key]: file } };
+    if (url.endsWith(file)) return Buffer.from(JSON.stringify({ ...pipelineRecord, lrc: '[00:20.000]Corrupted' }));
+    if (url.endsWith(`/index/${lyricsArchiveShard(key)}.json`)) return { [key]: record };
+    return null;
+  });
+  assert.equal((await archive.lookup(track, repo)).syncedLyrics, record.syncedLyrics);
+  assert.ok(calls.some(url => url.endsWith(file)));
+  assert.ok(calls.every(url => !url.includes('secret.json')));
+});
+
+test('pipeline v1 JSONL preserves timing and every alias across import, restart, and export', async () => {
+  const input = path.join(root, 'pipeline-input.jsonl');
+  const output = path.join(root, 'pipeline-output.jsonl');
+  const file = path.join(root, 'pipeline-store.jsonl');
+  const metadataOnly = {
+    schema_version: 1,
+    track: { title: 'Another song', artist: 'An artist', duration_ms: 123_123, keys: [] },
+    lrc: '[00:00.01]An opening line',
+  };
+  await writeFile(input, [pipelineRecord, metadataOnly].map(item => JSON.stringify(item)).join('\r\n') + '\r\n');
+  assert.equal(new LyricsArchive(file).importFile(input, 'jsonl'), 2);
+  const restored = new LyricsArchive(file);
+  assert.equal(restored.exportFile(output, 'jsonl'), 2);
+  const content = await readFile(output, 'utf8');
+  assert.deepEqual(content.trimEnd().split('\n').map(line => JSON.parse(line)), [pipelineRecord, metadataOnly]);
+  assert.ok(content.endsWith('\n'));
+  const importedAgain = new LyricsArchive(path.join(root, 'pipeline-reimport.jsonl'));
+  assert.equal(importedAgain.importFile(output, 'jsonl'), 2);
+  assert.deepEqual(importedAgain.lookupLocal({ id: 'Alternate01', title: '', artist: '', duration: 0 }).pipeline, pipelineRecord);
+  await writeFile(input, JSON.stringify({ ...pipelineRecord, words: [{ start_ms: 500, end_ms: 10, text: 'Bad word' }] }));
+  assert.throws(() => restored.importFile(input, 'jsonl'), /Invalid lyrics record 1/);
+  assert.equal(restored.exportFile(output, 'jsonl'), 2);
+  assert.equal(await readFile(output, 'utf8'), content);
+});
 
 test('GitHub lookup fetches hashed raw and release shards, deduplicates reads and persists all exact keys', async () => {
   const requests = [];
@@ -187,7 +325,7 @@ test('Archive metadata lookup folds title/artist, uses ±2 seconds, and handles 
   const missing = { ...query, artist: 'No artist match' };
   assert.equal(await db.lookup(missing, repo), undefined);
   assert.equal(await db.lookup(missing, repo), undefined);
-  assert.equal(misses.length, 2, 'negative cache avoids repeating the raw and release requests');
+  assert.equal(misses.length, 4, 'negative cache avoids repeating either canonical index or legacy shard request');
 });
 
 test('Local JSON and JSONL exports round trip and a malformed import leaves existing data intact', async () => {
@@ -240,4 +378,37 @@ test('Save Offline keeps native Vorbis and retries a failed bridge with the orig
   assert.equal(fallback.ok, true, fallback.error);
   assert.deepEqual(hits, ['/native', '/expired', '/original']);
   assert.deepEqual(routing, [[track.id, []], [alternateTrack.id, []], [alternateTrack.id, ['spotify']]]);
+});
+
+test('batch audit saves verdicts for downloads and restores the filter category on restart', async (t) => {
+  setupLocalAudioAnalysisIPC(() => false);
+  t.after(stopLocalAudioAnalysis);
+  assert.equal(handlers.get('smartDjBackground:status')().phase, 'off');
+  const initial = handlers.get('offline:startAudit')();
+  assert.equal(initial.phase, 'running');
+  assert.equal(initial.total, 2);
+  const status = handlers.get('offline:auditStatus');
+  for (let attempt = 0; attempt < 160 && status().phase === 'running'; attempt++) await delay(50);
+  assert.deepEqual(status(), { phase: 'completed', total: 2, scanned: 2, failed: 0 });
+  const persisted = new OfflineLibrary(path.join(root, 'offline-audio')).list();
+  assert.equal(persisted.length, initial.total);
+  assert.ok(persisted.every(entry => entry.acousticVerdict === 'HIGH_QUALITY_LOSSY'));
+  assert.deepEqual(persisted.filter(entry => matchesAcousticAuditFilter('Verified', entry.acousticVerdict)), []);
+  assert.equal(persisted.filter(entry => matchesAcousticAuditFilter('Lossy', entry.acousticVerdict)).length, 2);
+});
+
+test('Smart DJ analyzes a local file with unknown duration and stores BPM, Camelot key, and cues', async () => {
+  const file = path.join(root, 'smart-dj.wav');
+  const chord = '0.25*(sin(2*PI*261.626*t)+0.7*sin(2*PI*329.628*t)+0.65*sin(2*PI*391.995*t))';
+  const envelope = 'if(between(t,0.3,12),0.4+0.6*lt(mod(t-0.3,0.5),0.075),0)';
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', `aevalsrc='${chord}*${envelope}':s=22050:d=13`, file]);
+  const analysis = await analyzeAudioForAutomix('test-local-c-major', file, 0, new AbortController().signal, true);
+  assert.ok(analysis);
+  assert.ok(Math.abs(analysis.bpm - 120) < 4, `BPM was ${analysis.bpm}`);
+  assert.equal(analysis.camelotKey, '8B');
+  assert.ok(analysis.introCueMs >= 230 && analysis.introCueMs <= 400, `intro cue was ${analysis.introCueMs}`);
+  assert.ok(analysis.outroCueMs >= 11_900 && analysis.outroCueMs <= 12_050, `outro cue was ${analysis.outroCueMs}`);
+  assert.equal(analysis.durationMs, 13_000);
+  assert.equal(hasLocalAutomixAnalysis('test-local-c-major', localAudioIdentity(file)), true);
+  assert.equal(hasLocalAutomixAnalysis('test-local-c-major', 'file-replaced'), false);
 });

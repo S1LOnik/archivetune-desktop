@@ -7,6 +7,25 @@ export type AcousticAuditVerdict =
   | 'SUSPECTED_TRANSCODE'
   | 'UNKNOWN';
 
+export const acousticAuditFilters = ['All', 'Verified', 'Suspected', 'Lossy'] as const;
+export type AcousticAuditFilter = typeof acousticAuditFilters[number];
+
+export function acousticAuditCategory(verdict?: AcousticAuditVerdict): Exclude<AcousticAuditFilter, 'All'> | undefined {
+  switch (verdict) {
+    case 'TRUE_LOSSLESS':
+    case 'VERIFIED_LOSSLESS': return 'Verified';
+    case 'SUSPECTED_FAKE':
+    case 'UPSCALED_LOSSY':
+    case 'SUSPECTED_TRANSCODE': return 'Suspected';
+    case 'HIGH_QUALITY_LOSSY': return 'Lossy';
+    default: return undefined;
+  }
+}
+
+export function matchesAcousticAuditFilter(filter: AcousticAuditFilter, verdict?: AcousticAuditVerdict): boolean {
+  return filter === 'All' || acousticAuditCategory(verdict) === filter;
+}
+
 export interface AcousticSpectrogram {
   columns: number;
   rows: number;

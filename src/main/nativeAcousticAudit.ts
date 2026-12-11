@@ -17,7 +17,7 @@ function convertSpectrogram(spectrum: NativeSpectrogram, startSec: number, durat
   };
 }
 
-export function auditNativeAudioFile(filePath: string): AcousticAuditResult | null {
+export function auditNativeAudioFile(filePath: string, verdictOnly = false): AcousticAuditResult | null {
   const addon = loadAtNapi();
   if (!addon?.auditAudioFile) return null;
   try {
@@ -29,7 +29,7 @@ export function auditNativeAudioFile(filePath: string): AcousticAuditResult | nu
     else if (/^(OPUS|VORBIS|AAC|MP3|MPEG)$/i.test(report.codec ?? '')) declaredLossless = false;
     let spectrogram;
     try {
-      const native = addon.generateSpectrogram?.(filePath, COLUMNS, ROWS, 'Full');
+      const native = verdictOnly ? undefined : addon.generateSpectrogram?.(filePath, COLUMNS, ROWS, 'Full');
       if (native) spectrogram = convertSpectrogram(native, 0);
     } catch {
       // Some formats expose metadata but need FFmpeg to decode PCM.

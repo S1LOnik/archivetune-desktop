@@ -4,6 +4,7 @@ import CacheSettings from '../components/CacheSettings';
 import DesktopUpdates from '../components/DesktopUpdates';
 import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import LyricsArchiveSettings from '../components/LyricsArchiveSettings';
+import SmartDjBackgroundSetting from '../components/SmartDjBackgroundSetting';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -737,14 +738,14 @@ export default function SettingsPage() {
         </section>
       )}
 
-      {/* DAILY SURFACE 2: Audio Quality & Sources */}
+      {/* DAILY SURFACE 2: Playback & Audio */}
       {showGroup('daily_audio_sources') && (
         <section className="settings-section p-5 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="flex items-center gap-3">
               <Volume2 className="text-primary" size={22} />
               <div>
-                <h2 className="text-base font-bold text-on-surface">Audio & Sources</h2>
+                <h2 className="text-base font-bold text-on-surface">Playback &amp; Audio</h2>
                 <p className="text-xs text-on-surface-variant">
                   Output device, quality priority, Crossfade, and Smart DJ
                 </p>
@@ -841,6 +842,8 @@ export default function SettingsPage() {
                 {smartDjAutomix ? 'On' : 'Off'}
               </span>
             </button>
+
+            <SmartDjBackgroundSetting />
 
             <button
               onClick={() => setAutoUpgradeLossless(!autoUpgradeLossless)}

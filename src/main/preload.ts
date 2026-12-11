@@ -89,6 +89,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     find: (id: string) => ipcRenderer.invoke('offline:find', id),
     save: (track: unknown) => ipcRenderer.invoke('offline:save', track),
     remove: (id: string) => ipcRenderer.invoke('offline:remove', id),
+    auditStatus: () => ipcRenderer.invoke('offline:auditStatus'),
+    startAudit: () => ipcRenderer.invoke('offline:startAudit'),
+    cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
+  },
+  smartDjBackground: {
+    status: () => ipcRenderer.invoke('smartDjBackground:status'),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke('smartDjBackground:setEnabled', enabled),
   },
   player: {
     play: (url: string, meta: object) => ipcRenderer.invoke('player:play', url, meta),
@@ -318,6 +325,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     regeneratePin: () => ipcRenderer.invoke('connect:regeneratePin'),
     unpairDevice: (deviceId: string) => ipcRenderer.invoke('connect:unpairDevice', deviceId),
     updateLocalState: (state: object) => ipcRenderer.send('connect:updateLocalState', state),
+    updateLiveSync: (patch: object) => ipcRenderer.send('connect:updateLiveSync', patch),
     sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
       ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),
     transferPlayback: (targetDeviceId: string, playImmediately = true) =>

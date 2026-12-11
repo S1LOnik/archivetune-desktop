@@ -15,6 +15,7 @@ import crypto from 'crypto';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import { ZeroDepWsServer, WsClient } from './wsServer';
 import { StatsStore } from './statsStore';
+import { ConnectLiveSync } from './connectLiveSync';
 import {
   createClockSync,
   createQueueCrdt,
@@ -33,6 +34,7 @@ import type {
   ConnectInfoV2Response,
   ConnectServerStatus,
   DevicePlatform,
+  LivePlaybackPatch,
   PairedDeviceRecord,
   PairRequest,
   PairResponse,
@@ -46,6 +48,7 @@ import type {
   WsCommandMessage,
   WsDevicesUpdateMessage,
   WsErrorMessage,
+  WsLiveSyncUpdateMessage,
   WsPauseForHandoffMessage,
   WsPongMessage,
   WsQueueOpMessage,
@@ -79,6 +82,7 @@ export interface ConnectServerHooks {
   onAssumePlayback?: (msg: WsAssumePlaybackMessage) => void;
   onStatsUpdated?: () => void;
   onQueueOp?: (msg: WsQueueOpMessage) => void;
+  onLiveSync?: (msg: WsLiveSyncUpdateMessage) => void;
   resolveCacheFile?: (atid: string) => { filePath: string; mimeType?: string } | null;
   onRemotePlaybackState?: (remoteStates: Map<string, PlaybackState>, desktopState: PlaybackState) => void;
 }
@@ -115,6 +119,7 @@ export class ConnectServer {
 
   private activeDeviceId: string | null = null;
   private desktopState: PlaybackState;
+  private readonly liveSync = new ConnectLiveSync(update => this.deliverLiveSync(update));
   private reconnectTimers = new Map<string, NodeJS.Timeout>();
   private remoteStates = new Map<string, PlaybackState>();
   private connectedClients = new Map<
@@ -125,6 +130,7 @@ export class ConnectServer {
       deviceName: string;
       platform: DevicePlatform;
       lastSeenAtMs: number;
+      liveSequence?: number;
     }
   >();
 
@@ -293,6 +299,7 @@ export class ConnectServer {
   }
 
   public stop() {
+    this.liveSync.stop();
     this.stopDiscovery();
     if (this.connectedClients.size > 0) {
       const lastSeenAtMs = Date.now();
@@ -870,20 +877,28 @@ export class ConnectServer {
       case 'hello': {
         // Close any stale socket for the same deviceId
         this.closeStaleConnectionsForDevice(deviceId, client.id);
+        if (msg.capabilities?.liveSync === true) entry.liveSequence ??= 0;
 
         if (msg.state) {
+          const wasActive = this.activeDeviceId === deviceId;
           if (
             msg.state.isPlaying &&
             (msg.state.isActive || !this.desktopState.isPlaying) &&
-            this.activeDeviceId !== deviceId
+            !wasActive
           ) {
             this.switchActiveDevice(deviceId, 'hello-active');
           }
-          this.remoteStates.set(deviceId, {
+          const previous = this.remoteStates.get(deviceId);
+          const normalizedState: PlaybackState = {
             ...msg.state,
             ...identity,
             isActive: this.activeDeviceId === deviceId,
-          });
+          };
+          this.remoteStates.set(deviceId, normalizedState);
+          if (entry.liveSequence === undefined && normalizedState.isActive) {
+            this.updateLegacyLiveState(normalizedState, wasActive ? previous : undefined);
+            this.liveSync.flush();
+          }
         }
 
         const welcome: WsWelcomeMessage = {
@@ -893,6 +908,7 @@ export class ConnectServer {
           activeDeviceId: this.activeDeviceId,
           devices: this.getDevicesList(),
           states: this.getAllStatesRecord(),
+          liveSync: entry.liveSequence !== undefined ? this.liveSync.snapshot() : undefined,
         };
         client.sendJson(welcome);
         this.broadcastDevicesUpdate();
@@ -931,10 +947,12 @@ export class ConnectServer {
       case 'state_update': {
         if (!msg.state) return;
 
+        const previous = this.remoteStates.get(deviceId);
+        const wasActive = this.activeDeviceId === deviceId;
         if (
           msg.state.isPlaying &&
           (msg.state.isActive || !this.desktopState.isPlaying) &&
-          this.activeDeviceId !== deviceId
+          !wasActive
         ) {
           this.switchActiveDevice(deviceId, 'local-play');
           this.broadcastDevicesUpdate();
@@ -946,13 +964,24 @@ export class ConnectServer {
           isActive: this.activeDeviceId === deviceId,
         };
         this.remoteStates.set(deviceId, normalizedState);
+        if (entry.liveSequence === undefined && normalizedState.isActive) {
+          this.updateLegacyLiveState(normalizedState, wasActive ? previous : undefined);
+        }
 
         const broadcast: WsStateUpdateMessage = {
           type: 'state_update',
-          state: normalizedState,
+          state: this.projectLiveState(normalizedState),
         };
         this.wsServer?.broadcastJson(broadcast, client.id);
         this.emitStatus();
+        break;
+      }
+
+      case 'live_sync': {
+        if (entry.liveSequence === undefined || !Number.isSafeInteger(msg.sequence) ||
+            msg.sequence <= entry.liveSequence) return;
+        entry.liveSequence = msg.sequence;
+        this.liveSync.update(deviceId, msg.patch);
         break;
       }
 
@@ -967,6 +996,53 @@ export class ConnectServer {
         break;
       }
     }
+  }
+
+  public updateDesktopLiveSync(patch: LivePlaybackPatch): void {
+    this.liveSync.update(this.config.deviceId, patch);
+  }
+
+  public isDesktopActive(): boolean {
+    return this.activeDeviceId === this.config.deviceId;
+  }
+
+  private updateLegacyLiveState(state: PlaybackState, previous?: PlaybackState): void {
+    const patch: LivePlaybackPatch = {};
+    if (previous?.volume !== state.volume) patch.volume = state.volume;
+    if (previous?.currentIndex !== state.currentIndex ||
+        JSON.stringify(previous?.queue) !== JSON.stringify(state.queue)) {
+      patch.queue = { tracks: state.queue, currentIndex: state.currentIndex };
+    }
+    this.liveSync.update(state.deviceId, patch);
+  }
+
+  private deliverLiveSync(update: WsLiveSyncUpdateMessage): void {
+    const active = this.activeDeviceId && this.getStateForDevice(this.activeDeviceId);
+    const legacy: WsStateUpdateMessage | undefined = active && (update.patch.queue || update.patch.volume !== undefined)
+      ? { type: 'state_update', state: this.projectLiveState(active) } : undefined;
+    for (const entry of this.connectedClients.values()) {
+      if (entry.deviceId === update.originPeerId || !this.isClientConnected(entry)) continue;
+      if (entry.liveSequence !== undefined) {
+        entry.client.sendJson(update);
+      } else {
+        if (legacy) entry.client.sendJson(legacy);
+        if (entry.deviceId === this.activeDeviceId && update.patch.volume !== undefined) {
+          this.sendCommandFromDesktop(entry.deviceId, 'set_volume', update.patch.volume);
+        }
+      }
+    }
+    if (update.originPeerId !== this.config.deviceId) this.hooks.onLiveSync?.(update);
+  }
+
+  private projectLiveState(state: PlaybackState): PlaybackState {
+    if (!state.isActive) return state;
+    const { queue, volume } = this.liveSync.snapshot().patch;
+    return {
+      ...state,
+      queue: queue?.tracks ?? state.queue,
+      currentIndex: queue?.currentIndex ?? state.currentIndex,
+      volume: volume ?? state.volume,
+    };
   }
 
   private switchActiveDevice(newActiveDeviceId: string, transferIdPrefix = 'auto') {
@@ -1052,7 +1128,12 @@ export class ConnectServer {
       return fail('LOCAL_TRACK_UNSUPPORTED', 'Local files cannot be transferred across devices');
     }
 
-    const snapshot = { ...sourceState };
+    if (senderClient && auth?.deviceId === oldActive && req.snapshot?.currentTrack &&
+        this.connectedClients.get(senderClient.id)?.liveSequence === undefined) {
+      this.updateLegacyLiveState(sourceState, this.remoteStates.get(oldActive));
+    }
+    this.liveSync.flush();
+    const snapshot = this.projectLiveState({ ...sourceState, isActive: true });
     this.deliverPauseForHandoff(oldActive, {
       type: 'pause_for_handoff',
       transferId: req.transferId,
@@ -1085,6 +1166,9 @@ export class ConnectServer {
   }
 
   public updateDesktopState(partial: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) {
+    this.liveSync.seed(this.config.deviceId, {
+      queue: { tracks: partial.queue, currentIndex: partial.currentIndex }, volume: partial.volume,
+    });
     const wasPlaying = this.desktopState.isPlaying;
     const isNowActive =
       partial.isPlaying && !wasPlaying && this.activeDeviceId !== this.config.deviceId;
@@ -1104,7 +1188,7 @@ export class ConnectServer {
 
     const msg: WsStateUpdateMessage = {
       type: 'state_update',
-      state: this.desktopState,
+      state: this.projectLiveState(this.desktopState),
     };
     this.wsServer?.broadcastJson(msg);
     this.emitStatus();
@@ -1208,6 +1292,7 @@ export class ConnectServer {
       clipSync: true,
       scheduledHandoff: this.clockSync !== null,
       cacheServe: true,
+      liveSync: true,
     };
   }
 
@@ -1394,10 +1479,10 @@ export class ConnectServer {
 
   private getAllStatesRecord(): Record<string, PlaybackState> {
     const record: Record<string, PlaybackState> = {
-      [this.config.deviceId]: this.desktopState,
+      [this.config.deviceId]: this.projectLiveState(this.desktopState),
     };
     for (const [devId, st] of this.remoteStates.entries()) {
-      record[devId] = st;
+      record[devId] = this.projectLiveState(st);
     }
     return record;
   }

@@ -8,8 +8,16 @@ import { readArtwork } from './artwork';
 import { pathToFileURL } from 'url';
 import { saveResolvedAudio } from './downloadRouting';
 import type { SmartStreamResolution } from './providers';
+import type { AcousticAuditVerdict } from '../shared/acousticAudit';
 
-export interface OfflineEntry { track: PersistedTrack; filePath: string; bytes: number; savedAt: number; lastAccessed?: number }
+export interface OfflineEntry {
+  track: PersistedTrack;
+  filePath: string;
+  bytes: number;
+  savedAt: number;
+  lastAccessed?: number;
+  acousticVerdict?: AcousticAuditVerdict;
+}
 
 /** Only committed, complete files are visible. Explicit saves are never evicted automatically. */
 export class OfflineLibrary {
@@ -36,6 +44,17 @@ export class OfflineLibrary {
   }
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
+  }
+  recordAcousticVerdict(entry: OfflineEntry, verdict: AcousticAuditVerdict): boolean {
+    if (this.find(entry.track.id) !== entry) return false;
+    const previous = entry.acousticVerdict;
+    entry.acousticVerdict = verdict;
+    try { this.persist(); }
+    catch (error) {
+      entry.acousticVerdict = previous;
+      throw error;
+    }
+    return true;
   }
   async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal): Promise<OfflineEntry> {
     const existing = this.find(track.id);

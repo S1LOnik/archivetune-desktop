@@ -77,6 +77,14 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     keywords: ['smart dj', 'automix', 'crossfade', 'transition', 'mix', 'audio'],
   },
   {
+    id: 'smart_dj_background',
+    group: 'daily_audio_sources',
+    surface: 'daily',
+    title: 'Smart DJ Background Analysis',
+    description: 'Prepare BPM, musical key, and transition cues for saved and cached tracks',
+    keywords: ['smart dj', 'background', 'analysis', 'bpm', 'camelot', 'cue', 'cached', 'downloads'],
+  },
+  {
     id: 'connect_hub',
     group: 'daily_connect',
     surface: 'daily',
