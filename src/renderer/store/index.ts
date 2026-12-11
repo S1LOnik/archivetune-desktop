@@ -580,9 +580,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggleLike: (track) => {
     const currentLiked = get().likedSongs;
     const exists = currentLiked.some((t) => t.id === track.id);
+    const now = Date.now();
     const updated = exists
       ? currentLiked.filter((t) => t.id !== track.id)
-      : [{ ...track, likedAt: Date.now() }, ...currentLiked];
+      : [{ ...track, addedAt: now, likedAt: now }, ...currentLiked];
     set({ likedSongs: updated });
     window.electronAPI?.db?.toggleLike(track).then((res) => {
       if (res?.likedSongs) set({ likedSongs: res.likedSongs });

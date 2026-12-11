@@ -60,18 +60,29 @@ test('Liked merges real dates newest first and interleaves undated tracks in ser
   assert.deepEqual(songs.filter(song => song.source === 'spotify').map(song => song.id), ['s1', 's2', 's3', 's4']);
 });
 
-test('Liked refresh preserves known dates and leaves undated YouTube tracks undated', () => {
+test('Liked refresh preserves known dates and reconciles undated YouTube tracks monotonically', () => {
   getDb().likedSongs = [
     { ...track, addedAt: 300, likedAt: 300 },
     { ...track, source: 'spotify', id: 'spotify:older', likedAt: 250 },
   ];
   upsertLikedSongsBatch([track, { ...track, id: 'another' }]);
   upsertLikedSongsBatch([{ ...track, source: 'spotify', id: 'spotify:older' }]);
-  assert.deepEqual(sortLikedByAddedAt(getDb().likedSongs).map(({ id, addedAt, likedAt }) => ({ id, addedAt, likedAt })), [
-    { id: track.id, addedAt: 300, likedAt: undefined },
-    { id: 'spotify:older', addedAt: undefined, likedAt: 250 },
-    { id: 'another', addedAt: undefined, likedAt: undefined },
-  ]);
+  const sorted = sortLikedByAddedAt(getDb().likedSongs);
+  assert.deepEqual(
+    sorted.map(({ id, source, timestampEstimated }) => ({
+      id,
+      source,
+      timestampEstimated: Boolean(timestampEstimated),
+    })),
+    [
+      { id: track.id, source: 'youtube', timestampEstimated: false },
+      { id: 'spotify:older', source: 'spotify', timestampEstimated: false },
+      { id: 'another', source: 'youtube', timestampEstimated: true },
+    ],
+  );
+  assert.equal(sorted[0].addedAt, 300);
+  assert.equal(sorted[1].likedAt, 250);
+  assert.ok(sorted[2].addedAt > 0 && sorted[2].addedAt < sorted[0].addedAt);
 });
 
 test('Lyrics cleans stacked tags, dashes and uploader suffixes', () => {

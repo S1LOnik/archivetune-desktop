@@ -17,6 +17,11 @@ import os from 'os';
 import { execFileSync, spawn } from 'child_process';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../shared/lyricsArchiveConfig';
 import {
+  getLikedTimestamp,
+  reconcileLikedTimestamps,
+  sortLikedByAddedAt,
+} from '../shared/libraryHelpers';
+import {
   clampTempoRatio,
   type AlignmentSource,
   type LyricsAlignmentRecord,
@@ -57,6 +62,7 @@ export interface PersistedTrack {
   isrc?: string;
   addedAt?: number;
   likedAt?: number;
+  timestampEstimated?: boolean;
   codec?: string;
   bitrate?: number;
   sampleRate?: number;
@@ -531,7 +537,13 @@ export function getDb(): DatabaseSchema {
           ...(raw.queueState || {}),
         },
       };
-      return dbCache!;
+      const loaded = dbCache!;
+      const normalizedLiked = normalizeLikedTracks(loaded.likedSongs);
+      if (hasLikedChanges(loaded.likedSongs, normalizedLiked)) {
+        loaded.likedSongs = normalizedLiked;
+        scheduleSaveDb(250, true);
+      }
+      return loaded;
     }
   } catch (err) {
     console.warn('[DB] Failed to read state JSON, using defaults:', err);
@@ -569,9 +581,10 @@ function syncToSqlite(db: DatabaseSchema): void {
     `DELETE FROM liked_songs;`
   );
 
-  for (const t of db.likedSongs.slice(0, 1500)) {
+  for (const t of db.likedSongs.slice(0, 5000)) {
+    const likedAt = getLikedTimestamp(t);
     statements.push(
-      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${t.addedAt ?? t.likedAt ?? "NULL"});`
+      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${likedAt > 0 ? likedAt : "NULL"});`
     );
   }
 
@@ -649,37 +662,122 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   return db.settings;
 }
 
+function likedTrackKey(track: Pick<PersistedTrack, 'id' | 'source'>): string {
+  return `${track.source}:${track.id}`;
+}
+
+function collectReferenceTimestamps(tracks: readonly PersistedTrack[]): number[] {
+  const realRefs: number[] = [];
+  const allRefs: number[] = [];
+  for (const t of tracks) {
+    const ts = getLikedTimestamp(t);
+    if (ts > 0) {
+      allRefs.push(ts);
+      if (!t.timestampEstimated) {
+        realRefs.push(ts);
+      }
+    }
+  }
+  return realRefs.length > 0 ? realRefs : allRefs;
+}
+
+function groupBySource(tracks: readonly PersistedTrack[]): Map<string, PersistedTrack[]> {
+  const groups = new Map<string, PersistedTrack[]>();
+  for (const track of tracks) {
+    const src = track.source || 'unknown';
+    const list = groups.get(src);
+    if (list) list.push(track);
+    else groups.set(src, [track]);
+  }
+  return groups;
+}
+
+function normalizeLikedTracks(
+  tracks: readonly PersistedTrack[],
+  previousByKey?: ReadonlyMap<string, PersistedTrack>,
+  now = Date.now(),
+): PersistedTrack[] {
+  if (tracks.length === 0) return [];
+  const referenceTimestamps = collectReferenceTimestamps(tracks);
+  const reconciled: PersistedTrack[] = [];
+  for (const sourceTracks of groupBySource(tracks).values()) {
+    reconciled.push(
+      ...reconcileLikedTimestamps(sourceTracks, {
+        previousByKey,
+        referenceTimestamps,
+        now,
+      }),
+    );
+  }
+  return sortLikedByAddedAt(reconciled);
+}
+
+function hasLikedChanges(before: readonly PersistedTrack[], after: readonly PersistedTrack[]): boolean {
+  if (before.length !== after.length) return true;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i];
+    const b = after[i];
+    if (
+      a.id !== b.id ||
+      a.source !== b.source ||
+      a.addedAt !== b.addedAt ||
+      a.likedAt !== b.likedAt ||
+      Boolean(a.timestampEstimated) !== Boolean(b.timestampEstimated)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = false): PersistedTrack[] {
   const db = getDb();
-  const previous = new Map(db.likedSongs.map(track => [`${track.source}:${track.id}`, track]));
-  const incoming = tracks.map(track => {
-    const stored = previous.get(`${track.source}:${track.id}`);
-    return {
-      ...track,
-      addedAt: track.addedAt ?? stored?.addedAt,
-      likedAt: track.likedAt ?? (track.source === 'spotify' ? stored?.likedAt : undefined),
-    };
-  });
+  const now = Date.now();
+  const previous = new Map(db.likedSongs.map((track) => [likedTrackKey(track), track]));
+
   if (replaceAll) {
-    db.likedSongs = incoming;
+    db.likedSongs = normalizeLikedTracks(tracks, previous, now);
   } else {
-    // When incoming batch is from a single platform (e.g. all 'youtube' or all 'spotify'),
-    // replace existing tracks of that source with the authoritative ordered list from that platform,
-    // and keep other sources intact!
+    // Reconcile per-platform tracks chronologically (mirroring Android SyncUtils)
+    // and keep all platforms interleaved by date added.
     const sources = new Set(tracks.map((t) => t.source).filter(Boolean));
     if (sources.size === 1) {
       const src = Array.from(sources)[0];
       const otherTracks = db.likedSongs.filter((t) => t.source !== src);
-      db.likedSongs = [...incoming, ...otherTracks];
+      const otherRefs = collectReferenceTimestamps(otherTracks);
+      const reconciledIncoming = reconcileLikedTimestamps(tracks, {
+        previousByKey: previous,
+        referenceTimestamps: otherRefs,
+        now,
+      });
+
+      const combinedRefs = collectReferenceTimestamps([...reconciledIncoming, ...otherTracks]);
+      const updatedOther: PersistedTrack[] = [];
+      for (const otherGroup of groupBySource(otherTracks).values()) {
+        const hasEstimated = otherGroup.some((t) => t.timestampEstimated);
+        if (hasEstimated && combinedRefs.length > 0) {
+          updatedOther.push(
+            ...reconcileLikedTimestamps(otherGroup, {
+              previousByKey: previous,
+              referenceTimestamps: combinedRefs,
+              now,
+            }),
+          );
+        } else {
+          updatedOther.push(...otherGroup);
+        }
+      }
+      db.likedSongs = sortLikedByAddedAt([...reconciledIncoming, ...updatedOther]);
     } else {
-      const map = new Map<string, PersistedTrack>();
-      for (const t of incoming) {
-        map.set(t.id, t);
+      const merged = new Map<string, PersistedTrack>();
+      for (const t of tracks) {
+        merged.set(likedTrackKey(t), t);
       }
       for (const existing of db.likedSongs) {
-        if (!map.has(existing.id)) map.set(existing.id, existing);
+        const key = likedTrackKey(existing);
+        if (!merged.has(key)) merged.set(key, existing);
       }
-      db.likedSongs = Array.from(map.values());
+      db.likedSongs = normalizeLikedTracks(Array.from(merged.values()), previous, now);
     }
   }
   saveDbImmediate();
@@ -688,14 +786,17 @@ export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = fal
 
 export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSongs: PersistedTrack[] } {
   const db = getDb();
-  const idx = db.likedSongs.findIndex((t) => t.id === track.id);
-  if (idx >= 0) {
-    db.likedSongs.splice(idx, 1);
+  const idx = db.likedSongs.findIndex((t) => t.id === track.id && t.source === track.source);
+  const fallbackIdx = idx >= 0 ? idx : db.likedSongs.findIndex((t) => t.id === track.id);
+  if (fallbackIdx >= 0) {
+    db.likedSongs.splice(fallbackIdx, 1);
     saveDbImmediate();
     return { liked: false, likedSongs: db.likedSongs };
   }
   const now = Date.now();
-  db.likedSongs.unshift({ ...track, addedAt: now, likedAt: now });
+  const nextTrack: PersistedTrack = { ...track, addedAt: now, likedAt: now };
+  delete nextTrack.timestampEstimated;
+  db.likedSongs = sortLikedByAddedAt([nextTrack, ...db.likedSongs]);
   saveDbImmediate();
   return { liked: true, likedSongs: db.likedSongs };
 }

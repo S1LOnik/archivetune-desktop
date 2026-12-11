@@ -440,7 +440,15 @@ export function setupSoundCloudAuthIPC(): void {
     try {
       const json = JSON.parse(raw);
       return (json.collection || [])
-        .map((c: any) => mapScTrack(c.track))
+        .map((c: any) => {
+          const track = mapScTrack(c?.track);
+          if (!track) return null;
+          const parsedDate = typeof c?.created_at === 'string' ? Date.parse(c.created_at) : NaN;
+          if (Number.isFinite(parsedDate) && parsedDate > 0) {
+            return { ...track, addedAt: parsedDate, likedAt: parsedDate };
+          }
+          return track;
+        })
         .filter(Boolean);
     } catch {
       return [];
@@ -509,7 +517,15 @@ export function setupSoundCloudAuthIPC(): void {
     try {
       const json = JSON.parse(raw);
       return (json.collection || [])
-        .map((c: any) => mapScTrack(c.track))
+        .map((c: any) => {
+          const track = mapScTrack(c?.track);
+          if (!track) return null;
+          const parsedDate = typeof c?.created_at === 'string' ? Date.parse(c.created_at) : NaN;
+          if (Number.isFinite(parsedDate) && parsedDate > 0) {
+            return { ...track, addedAt: parsedDate, likedAt: parsedDate };
+          }
+          return track;
+        })
         .filter(Boolean);
     } catch {
       return [];
