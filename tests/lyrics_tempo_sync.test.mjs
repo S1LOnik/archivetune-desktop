@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -59,9 +59,15 @@ const {
 
 const { shouldRunLevel2Alignment } = require('../dist/main/lyrics.js');
 const {
+  cleanupWaybar,
+  getWaybarDir,
+  getWaybarStateSnapshot,
   isWaybarLyricsActive,
   markWaybarLyricsRequested,
-  setWaybarLyricsConsumerActive,
+  onWaybarLyricsDemand,
+  updateWaybarLyricsSnapshot,
+  updateWaybarPlayback,
+  updateWaybarTrack,
 } = require('../dist/main/waybar.js');
 
 function buildSampleLyrics(count = 20, stepSec = 9.0, lineLenSec = 4.2) {
@@ -271,13 +277,6 @@ test('Level 2 strict-lazy gate never runs when lyrics UI & Waybar are closed', (
     true
   );
 
-  // Waybar active state tracking
-  setWaybarLyricsConsumerActive(false);
-  assert.equal(isWaybarLyricsActive(), false);
-  markWaybarLyricsRequested(5000);
-  assert.equal(isWaybarLyricsActive(), true);
-  setWaybarLyricsConsumerActive(false);
-
   // Explicit user Re-align overrides gate
   assert.equal(
     shouldRunLevel2Alignment({
@@ -290,6 +289,48 @@ test('Level 2 strict-lazy gate never runs when lyrics UI & Waybar are closed', (
     }),
     true
   );
+});
+
+test('Waybar displays offset-adjusted lyrics only while a consumer is polling', async (t) => {
+  const runtimeDir = await mkdtemp(path.join(tmpdir(), 'at-waybar-runtime-'));
+  const previousRuntimeDir = process.env.XDG_RUNTIME_DIR;
+  process.env.XDG_RUNTIME_DIR = runtimeDir;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const demandChanges = [];
+  const unsubscribe = onWaybarLyricsDemand(active => demandChanges.push(active));
+
+  try {
+    updateWaybarTrack({ id: 'song', title: 'Title', artist: 'Artist', duration: 10 });
+    const lines = [{ time: 1, text: 'First line' }, { time: 3, text: 'Second line' }];
+    updateWaybarLyricsSnapshot(lines);
+    assert.deepEqual(getWaybarStateSnapshot().syncedLyrics, []);
+
+    markWaybarLyricsRequested(1000);
+    assert.equal(isWaybarLyricsActive(), true);
+    updateWaybarLyricsSnapshot(lines);
+    updateWaybarPlayback(true, 2.8, 10, 300);
+    assert.equal(getWaybarStateSnapshot().lyric, 'Second line');
+
+    t.mock.timers.tick(500);
+    markWaybarLyricsRequested(1000);
+    t.mock.timers.tick(500);
+    assert.deepEqual(demandChanges, [true]);
+    t.mock.timers.tick(500);
+    assert.deepEqual(demandChanges, [true, false]);
+
+    updateWaybarLyricsSnapshot(lines);
+    updateWaybarPlayback(true, 4, 10);
+    assert.equal(getWaybarStateSnapshot().lyric, '');
+    assert.deepEqual(getWaybarStateSnapshot().syncedLyrics, []);
+    const snapshot = JSON.parse(await readFile(path.join(getWaybarDir(), 'lyrics.json'), 'utf8'));
+    assert.deepEqual(snapshot.lines, []);
+  } finally {
+    unsubscribe();
+    cleanupWaybar();
+    if (previousRuntimeDir === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previousRuntimeDir;
+    await rm(runtimeDir, { recursive: true, force: true });
+  }
 });
 
 test('Level 2 native Rust and TS fallback vocal-envelope alignment accuracy & speed', () => {

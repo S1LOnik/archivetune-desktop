@@ -1,6 +1,6 @@
 /**
  * test-engine.mjs — Automated End-to-End Regression Test Suite
- * Connects directly to the running ArchiveTune Desktop via CDP (port 9224)
+ * Connects directly to the running ArchiveTune Desktop via CDP
  * and executes comprehensive verification of the audio pipeline, state machine,
  * and concurrency safeguards.
  */
@@ -47,8 +47,9 @@ async function waitFor(read) {
 }
 
 function getCdpPageUrl() {
+  const port = process.env.AT_SMOKE_CDP_PORT || '9224';
   return new Promise((resolve, reject) => {
-    http.get('http://127.0.0.1:9224/json', (res) => {
+    http.get(`http://127.0.0.1:${port}/json`, (res) => {
       let data = '';
       res.on('data', (c) => (data += c));
       res.on('end', () => {
