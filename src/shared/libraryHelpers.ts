@@ -33,11 +33,11 @@ export function getEffectiveTimestamp(track: LibrarySortableTrack): number {
  * Interleave lists from multiple sources in round-robin order so one source
  * never dominates the top of the library when timestamps are missing.
  */
-export function interleaveBySource<T extends { source: TrackSource }>(
+export function interleaveBySource<T extends { source: string }>(
   items: T[],
-  sourceOrder: TrackSource[] = ['spotify', 'youtube', 'local']
+  sourceOrder: readonly string[] = ['spotify', 'youtube', 'local']
 ): T[] {
-  const buckets = new Map<TrackSource, T[]>();
+  const buckets = new Map<string, T[]>();
   for (const src of sourceOrder) buckets.set(src, []);
   for (const item of items) {
     const bucket = buckets.get(item.source);
@@ -153,4 +153,17 @@ export function mergeAndSortLibraryTracks<T extends LibrarySortableTrack>(
     .sort((a, b) => getEffectiveTimestamp(b) - getEffectiveTimestamp(a));
   const withoutTs = interleaveBySource(list.filter((t) => getEffectiveTimestamp(t) === 0));
   return [...withTs, ...withoutTs];
+}
+/** Dated likes first. Preserve the service's order for undated likes and timestamp ties. */
+export function sortLikedByAddedAt<T extends { addedAt?: number; likedAt?: number; source: string }>(
+  tracks: readonly T[],
+): T[] {
+  const timestamp = (track: T) => {
+    // Older Spotify imports only stored the real provider timestamp as likedAt.
+    // Older YouTube imports assigned synthetic likedAt values during each refresh.
+    const time = track.addedAt ?? (track.source === 'spotify' ? track.likedAt : undefined);
+    return typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : 0;
+  };
+  const dated = tracks.filter(track => timestamp(track) > 0).sort((a, b) => timestamp(b) - timestamp(a));
+  return [...dated, ...interleaveBySource(tracks.filter(track => !timestamp(track)))];
 }

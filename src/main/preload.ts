@@ -284,8 +284,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Multi-Provider Lyrics & Motion Canvas
   lyrics: {
-    get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string) =>
-      ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId),
+    get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string, isrc?: string) =>
+      ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId, isrc),
+    importArchive: () => ipcRenderer.invoke('lyrics:importArchive'),
+    exportArchive: () => ipcRenderer.invoke('lyrics:exportArchive'),
     searchCandidates: (query: string) => ipcRenderer.invoke('lyrics:searchCandidates', query),
     setOverlayOpen: (open: boolean) => ipcRenderer.send('lyrics:setOverlayOpen', open),
     updateAlignment: (

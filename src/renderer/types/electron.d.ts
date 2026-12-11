@@ -239,6 +239,8 @@ export interface AppSettings {
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
   lyricsAudioAlignEnabled: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
   downloadFormat: 'mp3' | 'flac' | 'opus';
   downloadPath: string;
   playbackCacheMB: number;
@@ -494,7 +496,10 @@ declare global {
           duration: number,
           trackId?: string,
           spotifyId?: string,
+          isrc?: string,
         ) => Promise<LyricsFetchResult>;
+        importArchive: () => Promise<{ count?: number; canceled?: boolean; error?: string }>;
+        exportArchive: () => Promise<{ count?: number; canceled?: boolean; error?: string }>;
         searchCandidates: (query: string) => Promise<any[]>;
         setOverlayOpen: (open: boolean) => void;
         updateAlignment: (

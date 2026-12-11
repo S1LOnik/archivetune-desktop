@@ -161,7 +161,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'advanced',
     title: 'Lyrics, Karaoke & Motion Canvas',
     description: 'Word-by-Word karaoke, audio-guided lyrics alignment (Rust), transliteration, auto-translate, font size, timing offset, and AI video filter',
-    keywords: ['lyrics', 'karaoke', 'transliteration', 'romanize', 'translate', 'canvas', 'video', 'timing', 'offset', 'tempo', 'sped up', 'slowed', 'rust', 'alignment', 'ai', 'font'],
+    keywords: ['lyrics', 'karaoke', 'transliteration', 'romanize', 'translate', 'canvas', 'video', 'timing', 'offset', 'tempo', 'sped up', 'slowed', 'rust', 'alignment', 'ai', 'font', 'github', 'archive', 'database', 'import', 'export', 'jsonl'],
   },
   {
     id: 'adv_sponsorblock',

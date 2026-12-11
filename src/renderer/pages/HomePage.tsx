@@ -30,6 +30,7 @@ import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import type { HomeSectionId } from '../lib/homeSections';
 import { Track, useLibraryStore, useUIStore, usePlayerStore, useAccountsStore } from '../store';
+import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
 import { useConnectStore } from '../store/connectStore';
 import { ensureWasmLoaded } from '../lib/wasmVisualizer';
@@ -99,6 +100,7 @@ function DesktopWidgetGrid({ tracks, columns, rows, keyPrefix, onPlayTile }: Des
             type="button"
             key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
             onClick={() => onPlayTile(i)}
+            onContextMenu={(event) => openTrackContextMenu(event, track)}
             title={`${track.title} — ${track.artist}`}
             className="home-widget-tile group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
           >
@@ -785,6 +787,7 @@ export default function HomePage() {
                   key={`qp-${track.id}-${i}`}
                   aria-busy={isLoading || undefined}
                   onClick={() => void startRadio(track)}
+                  onContextMenu={(event) => openTrackContextMenu(event, track)}
                   className="quick-tile glass-card group text-left flex items-center gap-3 p-2.5 rounded-2xl cursor-pointer"
                 >
                   <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-surface-container-highest shrink-0 shadow">
@@ -857,6 +860,11 @@ export default function HomePage() {
                 <div
                   key={`${item.id}-${i}`}
                   onClick={() => void handleShelfItemClick(item, shelfSongs)}
+                  onContextMenu={(event) => {
+                    if (item.type !== 'song') return;
+                    const track = shelfSongs.find(song => song.id === item.id);
+                    if (track) openTrackContextMenu(event, track);
+                  }}
                   className="group w-40 shrink-0 p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
                 >
                   <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
@@ -919,7 +927,7 @@ export default function HomePage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {mixPages.slice(0, 8).map((mix) => {
               const isSp = mix.source === 'spotify';
-              const covers = mix.tracks.map((t) => t.thumbnail).filter(Boolean).slice(0, 4);
+              const covers = mix.tracks.filter(track => track.thumbnail).slice(0, 4);
               return (
                 <div
                   key={mix.id}
@@ -930,11 +938,11 @@ export default function HomePage() {
                     {/* 2x2 Cover Collage */}
                     <div className="w-16 h-16 rounded-xl overflow-hidden bg-surface-container-highest grid grid-cols-2 grid-rows-2 shrink-0 shadow-md">
                       {covers.length >= 4 ? (
-                        covers.map((c, idx) => (
-                          <img loading="lazy" decoding="async" key={idx} src={c} alt="" className="w-full h-full object-cover" />
+                        covers.map((track, idx) => (
+                          <img loading="lazy" decoding="async" key={idx} src={track.thumbnail} alt="" onContextMenu={(event) => openTrackContextMenu(event, track)} className="w-full h-full object-cover" />
                         ))
                       ) : covers[0] ? (
-                        <img loading="lazy" decoding="async" src={covers[0]} alt="" className="w-full h-full object-cover col-span-2 row-span-2" />
+                        <img loading="lazy" decoding="async" src={covers[0].thumbnail} alt="" onContextMenu={(event) => openTrackContextMenu(event, covers[0])} className="w-full h-full object-cover col-span-2 row-span-2" />
                       ) : (
                         <div className="col-span-2 row-span-2 flex items-center justify-center text-xl">💿</div>
                       )}
@@ -1069,6 +1077,7 @@ export default function HomePage() {
               <div
                 key={`sp-top-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(spotifyTracks, i)}
+                  onContextMenu={(event) => openTrackContextMenu(event, track)}
                 className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
@@ -1133,6 +1142,7 @@ export default function HomePage() {
               <div
                 key={`keep-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(keepListening, i)}
+                  onContextMenu={(event) => openTrackContextMenu(event, track)}
                 className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">

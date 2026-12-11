@@ -3,6 +3,9 @@ const assert = require('assert/strict');
 const Module = require('module');
 const path = require('path');
 const os = require('os');
+const https = require('https');
+const { EventEmitter } = require('events');
+const { Readable } = require('stream');
 const load = Module._load;
 Module._load = function (name, ...args) {
   if (name === 'electron') return {
@@ -70,6 +73,7 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
   const settings = getDb().settings;
   settings.nativeSpotifyEnabled = true;
   settings.preferredAudioSource = 'auto';
+  settings.autoUpgradeLossless = false;
   spotify.getSpotifyAudioCredentials = async () => ({ token: 'test' });
   const nativeIds = [];
   native.resolveNativeSpotify = async (id) => {
@@ -175,6 +179,74 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
     'An explicit per-track provider must override Spotify preference');
   assert.equal(forcedYoutube.spotifyId, undefined);
 
+  const download = { priority: 'download' };
+  const spedUp = { ...takeOnMe, title: 'Take on Me (Sped Up)', artist: 'a-ha', duration: 180, spotifyUri: track.id };
+  const versionId = 'spotify:3wa1dhDOa16EoHb9xJbQZ2';
+  const speedUp = { ...spedUp, id: versionId, title: 'Take on Me - Speed Up', duration: 182, source: 'spotify' };
+  for (const rejected of [
+    { ...speedUp, title: 'Take on Me', duration: 180 },
+    { ...speedUp, duration: 182.01 },
+    { ...speedUp, title: 'Take on Me - Speed Up and Reverb' },
+  ]) {
+    catalog = [rejected];
+    const previousCalls = nativeIds.length;
+    const result = await resolveUniversalStream(spedUp, undefined, [], download);
+    assert.equal(result.actualSource, 'youtube');
+    assert.equal(requested.at(-1), spedUp.id);
+    assert.equal(nativeIds.length, previousCalls, 'The legacy linked original must never open for a tempo variant');
+  }
+  catalog = [speedUp];
+  const verified = await resolveUniversalStream(spedUp, undefined, [], download);
+  assert.equal(verified.actualSource, 'spotify');
+  assert.equal(verified.spotifyId, '3wa1dhDOa16EoHb9xJbQZ2');
+  assert.equal(nativeIds.at(-1), versionId);
+  const lastNativeCall = nativeIds.length;
+  assert.equal((await resolveUniversalStream(spedUp, undefined, ['spotify'], download)).actualSource, 'youtube');
+  settings.nativeSpotifyEnabled = false;
+  assert.equal((await resolveUniversalStream(spedUp, undefined, [], download)).actualSource, 'youtube');
+  assert.equal(nativeIds.length, lastNativeCall);
+  settings.nativeSpotifyEnabled = true;
+
+  settings.preferredAudioSource = 'auto';
+  settings.autoUpgradeLossless = true;
+  settings.sourceOrder = ['qobuz', 'spotify', 'youtube'];
+  settings.enabledSources.qobuz = true;
+  settings.qobuzQuality = 'LOSSLESS';
+  const originalRequest = https.request;
+  const flacUrl = 'https://example.invalid/audio.flac';
+  const qobuzCalls = [];
+  https.request = (url, options, callback) => {
+    if (url.hostname !== 'dab.yeet.su') return originalRequest(url, options, callback);
+    qobuzCalls.push(url.pathname);
+    const req = new EventEmitter();
+    req.setTimeout = () => req;
+    req.end = () => {
+      const data = url.pathname.endsWith('/get-music')
+        ? { tracks: { items: [{ id: 123, title: track.title, duration: track.duration, performer: { name: track.artist } }] } }
+        : { url: flacUrl };
+      const response = Readable.from([Buffer.from(JSON.stringify(data))]);
+      response.statusCode = 200;
+      callback(response);
+    };
+    return req;
+  };
+  try {
+    const flac = await resolveUniversalStream(linked, undefined, [], download);
+    assert.equal(flac.actualSource, 'qobuz');
+    assert.equal(flac.streamUrl, flacUrl);
+    assert.equal(flac.lossless, true);
+    assert.equal(nativeIds.length, lastNativeCall, 'An exact lossless match wins before native Spotify');
+    assert.equal(qobuzCalls.length, 2);
+    settings.qobuzQuality = 'MP3_320';
+    const lossy = await resolveUniversalStream(linked, undefined, [], download);
+    assert.equal(lossy.actualSource, 'spotify');
+    assert.equal(qobuzCalls.length, 2, 'An MP3 provider is not a lossless upgrade');
+  } finally {
+    https.request = originalRequest;
+    settings.autoUpgradeLossless = false;
+    settings.preferredAudioSource = 'spotify';
+  }
+
   candidates = [candidate(167)];
   const fallbackReady = new Promise(resolve => { youtube.ytmusicSearchSongs = async () => {
     resolve();
@@ -193,5 +265,5 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
   finishNative(null);
   assert.equal((await failed).actualSource, 'youtube');
 
-  console.log('Source routing: wrong duration, unknown duration, different version and invalid artist rejected; matching Latin/Cyrillic recordings accepted');
+  console.log('Source routing: recording checks, FLAC/native/YouTube priority, and native download fallback passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

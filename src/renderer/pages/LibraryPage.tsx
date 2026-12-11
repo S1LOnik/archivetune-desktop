@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { formatCount, trackCount } from '../lib/interfaceText';
+import { sortLikedByAddedAt } from '../../shared/libraryHelpers';
 import React, { useCallback, useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -433,7 +434,7 @@ export default function LibraryPage() {
     if (activeTab === 'liked') {
       const bySource =
         likedSourceFilter === 'all'
-          ? likedSongs
+          ? sortLikedByAddedAt(likedSongs)
           : likedSongs.filter((t) => t.source === likedSourceFilter);
       return filterTracks(bySource);
     }

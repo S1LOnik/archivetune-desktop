@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Play,
@@ -14,6 +14,8 @@ import {
   FolderPlus,
   Tag,
   Heart,
+  Music2,
+  ChevronDown,
 } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
@@ -41,21 +43,48 @@ export default function TrackContextMenu() {
 
   const [showPlaylistSub, setShowPlaylistSub] = useState(false);
 
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!contextMenu || !menu) return;
+    const position = () => {
+      menu.style.left = `${Math.max(8, Math.min(contextMenu.x, window.innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(contextMenu.y, window.innerHeight - menu.offsetHeight - 8))}px`;
+    };
+    position();
+    menu.focus({ preventScroll: true });
+    const observer = new ResizeObserver(position);
+    observer.observe(menu);
+    window.addEventListener('resize', position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+    };
+  }, [contextMenu]);
+
   useEffect(() => {
     setShowPlaylistSub(false);
     if (!contextMenu) return;
     const close = () => setContextMenu(null);
     window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        close();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [contextMenu, setContextMenu]);
 
   if (!contextMenu) return null;
 
-  const { track, x, y } = contextMenu;
+  const { track } = contextMenu;
   const liked = isTrackLiked(track);
-
-  const clampedX = Math.min(x, window.innerWidth - 260);
-  const clampedY = Math.min(y, window.innerHeight - 390);
 
   const handleDownload = async () => {
     setContextMenu(null);
@@ -71,27 +100,67 @@ export default function TrackContextMenu() {
 
   return (
     <div
-      className="fixed z-[130] w-60 bg-surface-container-highest/95 backdrop-blur-xl   rounded-2xl shadow-2xl py-1.5 text-xs text-on-surface"
-      style={{ left: Math.max(8, clampedX), top: Math.max(8, clampedY) }}
-      onClick={(e) => e.stopPropagation()}
+      ref={menuRef}
+      tabIndex={-1}
+      role="group"
+      aria-label="Track actions"
+      className="fixed z-[130] w-[min(21rem,calc(100vw-16px))] max-h-[calc(100vh-16px)] overflow-y-auto rounded-2xl border border-outline-variant/30 bg-surface-container-high shadow-2xl p-2 text-xs text-on-surface outline-none"
+      onClick={(event) => event.stopPropagation()}
     >
-      <div className="px-3 py-1.5   mb-1">
-        <p className="font-bold truncate">{track.title}</p>
-        <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
+      <div className="flex items-center gap-3 p-2 pb-3">
+        {track.thumbnail ? (
+          <img src={track.thumbnail} alt="" className="size-12 shrink-0 rounded-lg object-cover" />
+        ) : (
+          <div className="grid size-12 shrink-0 place-items-center rounded-lg bg-surface-container-highest">
+            <Music2 size={20} />
+          </div>
+        )}
+        <div className="min-w-0">
+          <p className="truncate text-sm font-bold" title={track.title}>{track.title}</p>
+          <p className="truncate text-on-surface-variant" title={track.artist}>{track.artist}</p>
+        </div>
       </div>
-
-      {track.source !== 'local' && <MenuBtn
-        icon={<Download size={14} />}
-        label="Save Offline"
-        onClick={async () => {
-          setContextMenu(null);
-          pushToast(`Saving "${track.title}" to device…`, 'info');
-          try {
-            const result = await window.electronAPI.offline.save(track);
-            pushToast(result.ok ? 'Track saved to Offline Downloads' : result.error || 'Save failed', result.ok ? 'success' : 'error');
-          } catch { pushToast('Failed to save track offline', 'error'); }
-        }}
-      />}
+      <div className={`grid gap-1.5 px-1 pb-2 ${track.source === 'local' ? 'grid-cols-3' : 'grid-cols-4'}`}>
+        <ActionTile
+          icon={<ListStart size={19} />}
+          label="Play Next"
+          onClick={() => {
+            insertNextInQueue(track);
+            setContextMenu(null);
+            pushToast('Added next in queue', 'info');
+          }}
+        />
+        {track.source !== 'local' && <ActionTile
+          icon={<Download size={19} />}
+          label="Save Offline"
+          onClick={async () => {
+            setContextMenu(null);
+            pushToast(`Saving "${track.title}" to device…`, 'info');
+            try {
+              const result = await window.electronAPI.offline.save(track);
+              pushToast(result.ok ? 'Track saved to Offline Downloads' : result.error || 'Save failed', result.ok ? 'success' : 'error');
+            } catch { pushToast('Failed to save track offline', 'error'); }
+          }}
+        />}
+        <ActionTile
+          icon={<Heart size={19} fill={liked ? 'currentColor' : 'none'} className={liked ? 'text-pink-400' : ''} />}
+          label={liked ? 'Unlike' : 'Like'}
+          onClick={() => {
+            toggleLike(track);
+            setContextMenu(null);
+          }}
+        />
+        <ActionTile
+          icon={<ListPlus size={19} />}
+          label="Add to Queue"
+          onClick={() => {
+            addToQueue(track);
+            setContextMenu(null);
+            pushToast('Added to queue', 'info');
+          }}
+        />
+      </div>
+      <MenuDivider />
       <MenuBtn
         icon={<Play size={14} />}
         label="Play Now"
@@ -100,37 +169,11 @@ export default function TrackContextMenu() {
           void playTrack(track);
         }}
       />
-      <MenuBtn
-        icon={<ListStart size={14} />}
-        label="Play Next"
-        onClick={() => {
-          insertNextInQueue(track);
-          setContextMenu(null);
-          pushToast('Added next in queue', 'info');
-        }}
-      />
-      <MenuBtn
-        icon={<ListPlus size={14} />}
-        label="Add to Queue"
-        onClick={() => {
-          addToQueue(track);
-          setContextMenu(null);
-          pushToast('Added to queue', 'info');
-        }}
-      />
-      <MenuBtn
-        icon={<Heart size={14} fill={liked ? 'currentColor' : 'none'} className={liked ? 'text-pink-400' : ''} />}
-        label={liked ? 'Remove from Liked' : 'Add to Liked'}
-        onClick={() => {
-          toggleLike(track);
-          setContextMenu(null);
-        }}
-      />
-
       <div className="relative">
         <MenuBtn
           icon={<FolderPlus size={14} />}
-          label={`Add to Playlist (${playlists.length}) ▸`}
+          label="Add to Playlist"
+          expanded={showPlaylistSub}
           onClick={() => setShowPlaylistSub((s) => !s)}
         />
         {showPlaylistSub && (
@@ -156,11 +199,11 @@ export default function TrackContextMenu() {
         )}
       </div>
 
-      <div className="my-1  " />
+      <MenuDivider />
 
       <MenuBtn
         icon={<ArrowLeftRight size={14} className="text-primary" />}
-        label="Switch Source (Matrix)"
+        label="Switch Source"
         onClick={() => {
           setSourceSwitcherTrack(track);
           setContextMenu(null);
@@ -195,11 +238,11 @@ export default function TrackContextMenu() {
         />
       )}
 
-      <div className="my-1  " />
+      <MenuDivider />
 
       <MenuBtn
         icon={<Activity size={14} />}
-        label="Acoustic Audit (FFT)"
+        label="Acoustic Audit"
         onClick={() => {
           setAuditTarget({ track, urlOrPath: track.path });
           setContextMenu(null);
@@ -208,7 +251,7 @@ export default function TrackContextMenu() {
       {track.source === 'local' && track.path && (
         <MenuBtn
           icon={<Tag size={14} />}
-          label="Tag / Cover Editor"
+          label="Edit Tags and Cover"
           onClick={() => {
             setTagEditorTrack(track);
             setContextMenu(null);
@@ -220,7 +263,7 @@ export default function TrackContextMenu() {
       )}
       <MenuBtn
         icon={<Ban size={14} className="text-red-400" />}
-        label={`Hide artist "${track.artist}"`}
+        label="Hide Artist"
         onClick={() => {
           toggleBlockArtist(track.artist);
           setContextMenu(null);
@@ -235,18 +278,40 @@ function MenuBtn({
   icon,
   label,
   onClick,
+  expanded,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
+  expanded?: boolean;
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="w-full px-3 py-1.5 flex items-center gap-2.5 hover:bg-primary/15 text-left transition"
+      aria-expanded={expanded}
+      className="flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-surface-container-highest focus-visible:bg-primary/15"
     >
       <span className="text-on-surface-variant">{icon}</span>
-      <span className="truncate">{label}</span>
+      <span className="flex-1 truncate">{label}</span>
+      {expanded !== undefined && <ChevronDown size={14} className={expanded ? 'rotate-180' : undefined} />}
+    </button>
+  );
+}
+
+function MenuDivider() {
+  return <div className="mx-1 my-1 border-t border-outline-variant/30" />;
+}
+
+function ActionTile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-[3.75rem] min-w-0 flex-col items-center justify-center gap-1 rounded-xl bg-surface-container-highest px-1 py-1.5 text-center text-[11px] font-semibold leading-tight hover:bg-primary/20 focus-visible:bg-primary/20"
+    >
+      {icon}
+      <span>{label}</span>
     </button>
   );
 }

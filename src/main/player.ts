@@ -25,6 +25,7 @@ import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
 import { ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
+import { saveResolvedAudio } from './downloadRouting';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
 import { setupNativeSpotifyIPC } from './spotifyNative';
 import { getSpotifyAudioCredentials } from './spotify';
@@ -1249,7 +1250,7 @@ let playerHooks: PlayerHooks = {};
 
 export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): void {
   playerHooks = hooks;
-  setupOfflineIPC(track => resolveUniversalStream(track));
+  setupOfflineIPC((track, excluded) => resolveUniversalStream(track, undefined, excluded, { priority: 'download' }));
   setupPlaybackCacheIPC();
   setupNativeSpotifyIPC(getSpotifyAudioCredentials);
   if (win) playerInstance.setWindow(win);
@@ -1305,7 +1306,7 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   };
   ipcMain.handle('player:downloadTrack', async (_event, track: {
     id: string; title: string; artist: string; album?: string; duration?: number;
-    source?: string; path?: string; spotifyUri?: string; streamUrl?: string; headers?: Record<string, string>;
+    source?: string; path?: string; spotifyUri?: string;
     format?: 'mp3' | 'flac' | 'opus'; lrc?: string;
   }) => {
     const settings = getDb().settings;
@@ -1316,22 +1317,15 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
     const filePath = path.join(directory, `${name}.${format}`);
     let temporaryDir: string | undefined;
     try {
-      let url = track.streamUrl;
-      let headers = track.headers;
       const prefix = track.id.split(':', 1)[0];
       const knownSources = ['spotify', 'soundcloud', 'youtube', 'tidal', 'qobuz', 'deezer', 'jiosaavn'];
       const source = track.source || (track.path && !track.path.startsWith('http') ? 'local' : knownSources.includes(prefix) ? prefix : 'youtube');
-      if (!url) {
-        const resolved = await resolveUniversalStream({ ...track, source });
-        url = resolved.streamUrl || undefined;
-        headers = resolved.headers;
-      }
       await fs.promises.mkdir(directory, { recursive: true });
       temporaryDir = await fs.promises.mkdtemp(path.join(directory, '.archivetune-'));
       const audio = path.join(temporaryDir, `audio.${format}`);
       const options = { timeout: 180000 };
-      if (url) {
-        const args = ['-nostdin', '-v', 'error', '-y'];
+      const save = async (url: string, headers?: Record<string, string>) => {
+        const args = ['-nostdin', '-v', 'error', '-xerror', '-y'];
         if (/^https?:/i.test(url) && headers && Object.keys(headers).length) {
           args.push('-headers', Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join(''));
         }
@@ -1341,15 +1335,22 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           if (track.album) args.push('-metadata', `album=${track.album}`);
         }
         args.push(...encoders[format], audio);
-        try {
-          await runFile('ffmpeg', args, options);
-        } catch (error) {
+        await runFile('ffmpeg', args, options);
+        return true;
+      };
+      let saved;
+      try {
+        saved = await saveResolvedAudio(
+          excluded => resolveUniversalStream({ ...track, source }, undefined, excluded, { priority: 'download' }),
+          save,
+        );
+      } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             return { ok: false, error: 'FFmpeg is not installed' };
           }
           return { ok: false, error: 'FFmpeg failed to save audio from the selected source' };
-        }
-      } else {
+      }
+      if (!saved) {
         const id = track.id.replace(/^youtube:/, '');
         if ((source !== 'youtube' && !track.id.startsWith('youtube:')) || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
           return { ok: false, error: 'No downloadable audio stream found' };

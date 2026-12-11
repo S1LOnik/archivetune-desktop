@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
 import DesktopUpdates from '../components/DesktopUpdates';
 import HomeSectionsEditor from '../components/HomeSectionsEditor';
+import LyricsArchiveSettings from '../components/LyricsArchiveSettings';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -1735,6 +1736,7 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
+                  <LyricsArchiveSettings />
                 </section>
               )}
 

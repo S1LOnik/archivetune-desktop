@@ -564,7 +564,7 @@ async function fetchLibraryTracksGqlPage(limit = 50, offset = 0): Promise<{
     if (parsed) {
       if (item?.addedAt?.isoString) {
         const ts = Date.parse(item.addedAt.isoString);
-        if (!isNaN(ts)) parsed.likedAt = ts;
+        if (Number.isFinite(ts)) parsed.addedAt = parsed.likedAt = ts;
       }
       tracks.push(parsed);
     }

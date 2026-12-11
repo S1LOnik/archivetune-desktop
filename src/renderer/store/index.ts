@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
 import type {
   Track,
   PlaylistItem,
@@ -124,6 +125,8 @@ interface PlayerState {
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
   lyricsAudioAlignEnabled: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
   sponsorBlockEnabled: boolean;
   sponsorBlockCategories: string[];
   aiContentFilter: boolean;
@@ -253,6 +256,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
   lyricsAudioAlignEnabled: true,
+  lyricsGithubEnabled: false,
+  lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
@@ -1405,6 +1410,8 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       lyricsTranslate: s.lyricsTranslate ?? false,
       lyricsTranslateLang: s.lyricsTranslateLang ?? 'en',
       lyricsAudioAlignEnabled: s.lyricsAudioAlignEnabled ?? true,
+      lyricsGithubEnabled: s.lyricsGithubEnabled ?? false,
+      lyricsGithubRepo: s.lyricsGithubRepo ?? DEFAULT_LYRICS_GITHUB_REPO,
       sponsorBlockEnabled: s.sponsorBlockEnabled ?? true,
       sponsorBlockCategories: s.sponsorBlockCategories ?? [
         'sponsor',

@@ -150,7 +150,7 @@ function AppContent() {
         });
       }
     });
-    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId).then(result => {
+    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId, track.isrc).then(result => {
       if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
         window.electronAPI.desktop.updateLyrics(track.id, result.synced || [], {
           tempoRatio: result.tempoRatio,
@@ -165,7 +165,7 @@ function AppContent() {
       cancelled = true;
       unsubscribeAlign?.();
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId, waybarLyricsActive]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, waybarLyricsActive]);
 
   useEffect(() => {
     if (!dynamicColorFromArt) return;

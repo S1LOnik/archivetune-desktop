@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Music2, Play } from 'lucide-react';
 import { usePlayerStore, type Track } from '../store';
+import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 
 interface Props {
@@ -650,6 +651,10 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
               aria-label={`Play ${track.title}, ${track.artist}`}
               onMouseEnter={() => schedulePreview(track.id, track.source)}
               onMouseLeave={clearPreview}
+              onContextMenu={(event) => {
+                clearPreview();
+                openTrackContextMenu(event, track);
+              }}
               onClick={(event) => {
                 if (dragged.current) {
                   event.preventDefault();

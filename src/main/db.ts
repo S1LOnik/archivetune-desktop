@@ -15,6 +15,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { execFileSync, spawn } from 'child_process';
+import { DEFAULT_LYRICS_GITHUB_REPO } from '../shared/lyricsArchiveConfig';
 import {
   clampTempoRatio,
   type AlignmentSource,
@@ -54,6 +55,7 @@ export interface PersistedTrack {
   path?: string;
   spotifyUri?: string;
   isrc?: string;
+  addedAt?: number;
   likedAt?: number;
   codec?: string;
   bitrate?: number;
@@ -162,6 +164,8 @@ export interface AppSettings {
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
   lyricsAudioAlignEnabled: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
 
   // Downloads
   downloadFormat: 'mp3' | 'flac' | 'opus';
@@ -330,6 +334,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
   lyricsAudioAlignEnabled: true,
+  lyricsGithubEnabled: false,
+  lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
 
   downloadFormat: 'flac',
   downloadPath: '',
@@ -563,7 +569,7 @@ function syncToSqlite(db: DatabaseSchema): void {
 
   for (const t of db.likedSongs.slice(0, 1500)) {
     statements.push(
-      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${t.likedAt || Date.now()});`
+      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${t.addedAt ?? t.likedAt ?? "NULL"});`
     );
   }
 
@@ -643,8 +649,17 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
 
 export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = false): PersistedTrack[] {
   const db = getDb();
+  const previous = new Map(db.likedSongs.map(track => [`${track.source}:${track.id}`, track]));
+  const incoming = tracks.map(track => {
+    const stored = previous.get(`${track.source}:${track.id}`);
+    return {
+      ...track,
+      addedAt: track.addedAt ?? stored?.addedAt,
+      likedAt: track.likedAt ?? (track.source === 'spotify' ? stored?.likedAt : undefined),
+    };
+  });
   if (replaceAll) {
-    db.likedSongs = tracks.map((t, idx) => ({ ...t, likedAt: t.likedAt || Date.now() - idx * 1000 }));
+    db.likedSongs = incoming;
   } else {
     // When incoming batch is from a single platform (e.g. all 'youtube' or all 'spotify'),
     // replace existing tracks of that source with the authoritative ordered list from that platform,
@@ -653,15 +668,11 @@ export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = fal
     if (sources.size === 1) {
       const src = Array.from(sources)[0];
       const otherTracks = db.likedSongs.filter((t) => t.source !== src);
-      const freshSourceTracks = tracks.map((t, idx) => ({
-        ...t,
-        likedAt: t.likedAt || Date.now() - idx * 1000,
-      }));
-      db.likedSongs = [...freshSourceTracks, ...otherTracks];
+      db.likedSongs = [...incoming, ...otherTracks];
     } else {
       const map = new Map<string, PersistedTrack>();
-      for (const t of tracks) {
-        map.set(t.id, { ...t, likedAt: t.likedAt || Date.now() });
+      for (const t of incoming) {
+        map.set(t.id, t);
       }
       for (const existing of db.likedSongs) {
         if (!map.has(existing.id)) map.set(existing.id, existing);
@@ -681,7 +692,8 @@ export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSo
     saveDbImmediate();
     return { liked: false, likedSongs: db.likedSongs };
   }
-  db.likedSongs.unshift({ ...track, likedAt: Date.now() });
+  const now = Date.now();
+  db.likedSongs.unshift({ ...track, addedAt: now, likedAt: now });
   saveDbImmediate();
   return { liked: true, likedSongs: db.likedSongs };
 }
@@ -761,7 +773,7 @@ export function deleteLyricsAlignment(trackId: string): boolean {
   return true;
 }
 
-export function setupDatabaseIPC(): void {
+export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void): void {
   ipcMain.handle('db:getInitialState', () => {
     return getDb();
   });
@@ -799,7 +811,9 @@ export function setupDatabaseIPC(): void {
   });
 
   ipcMain.handle('db:toggleLike', (_e, track: PersistedTrack) => {
-    return toggleLikeSong(track);
+    const result = toggleLikeSong(track);
+    if (result.liked) onTrackLiked?.(track);
+    return result;
   });
 
   ipcMain.handle('db:upsertLikedBatch', (_e, tracks: PersistedTrack[], replaceAll = false) => {

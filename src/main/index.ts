@@ -8,7 +8,7 @@ import { setupPlayerIPC, playerInstance } from './player';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
-import { notifyLyricsTrackReady, setupLyricsIPC } from './lyrics';
+import { notifyLyricsTrackReady, prefetchLyricsArchive, setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
 import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC, getValidSpotifyTokenOrNull } from './spotify';
@@ -220,7 +220,7 @@ app.whenReady().then(async () => {
   trayService.start();
 
   // Register all IPC subsystems
-  setupDatabaseIPC();
+  setupDatabaseIPC(track => { void prefetchLyricsArchive(track).catch(() => {}); });
   setupPlayerIPC(mainWindow ?? undefined, {
     onTrackStart: (meta) => {
       const track = {

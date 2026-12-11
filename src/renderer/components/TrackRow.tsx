@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play, Pause, Loader2, Plus, Heart, MoreVertical } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
+import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
 import type { Track } from '../types/electron';
 
@@ -25,7 +26,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
   const hasError = usePlayerStore((state) => Boolean(state.playbackError) && state.currentTrack?.id === track.id && !state.loading);
   const liked = usePlayerStore((state) => state.isTrackLiked(track));
   const { addToQueue } = usePlayerStore.getState();
-  const { setContextMenu, pushToast } = useUIStore.getState();
+  const { pushToast } = useUIStore.getState();
   const { playTrack, retryCurrentTrack, playFromQueue, pause, resume, toggleLikeCurrent } = usePlayer();
 
   const handleClick = async () => {
@@ -60,12 +61,6 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
     }
   };
 
-  const openMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setContextMenu({ x: e.clientX, y: e.clientY, track });
-  };
-
   const badgeText =
     track.qualityBadge ||
     track.qualityLabel ||
@@ -78,7 +73,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
-      onContextMenu={openMenu}
+      onContextMenu={(event) => openTrackContextMenu(event, track)}
       aria-busy={isLoading || undefined}
       aria-label={`${track.title} — ${track.artist}`}
       className={`track-row group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
@@ -188,7 +183,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       </button>
 
       <button
-        onClick={openMenu}
+        onClick={(event) => openTrackContextMenu(event, track)}
         className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
         title="Actions (Right-click)"
       >

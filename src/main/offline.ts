@@ -6,6 +6,8 @@ import { execFile } from 'child_process';
 import type { PersistedTrack } from './db';
 import { readArtwork } from './artwork';
 import { pathToFileURL } from 'url';
+import { saveResolvedAudio } from './downloadRouting';
+import type { SmartStreamResolution } from './providers';
 
 export interface OfflineEntry { track: PersistedTrack; filePath: string; bytes: number; savedAt: number; lastAccessed?: number }
 
@@ -46,10 +48,14 @@ export class OfflineLibrary {
       const temporary = path.join(this.root, key + '.part.mka');
       const coverPath = path.join(this.root, key + '.cover.png');
       try {
-        const args = ['-nostdin', '-v', 'error', '-y'];
+        const args = ['-nostdin', '-v', 'error', '-xerror', '-y'];
         if (headers && Object.keys(headers).length) args.push('-headers', Object.entries(headers).map(([k,v]) => `${k}: ${v}\r\n`).join(''));
         args.push('-i', url, '-map', '0:a:0', '-vn', '-c:a', 'copy', '-metadata', `title=${track.title}`, '-metadata', `artist=${track.artist}`, temporary);
-        await new Promise<void>((resolve, reject) => execFile('ffmpeg', args, { timeout: 180000, signal }, err => err ? reject(new Error('Failed to save audio offline')) : resolve()));
+        await new Promise<void>((resolve, reject) => execFile('ffmpeg', args, { timeout: 180000, signal }, err => {
+          if (!err) resolve();
+          else if (err.code === 'ENOENT') reject(err);
+          else reject(new Error('Failed to save audio offline'));
+        }));
         let bytes = fs.statSync(temporary).size;
         if (!bytes) throw new Error('Audio file is empty');
         const cover = track.thumbnail ? await readArtwork(track.thumbnail, signal) : null;
@@ -57,7 +63,8 @@ export class OfflineLibrary {
         if (cover) { fs.writeFileSync(coverPath, cover); bytes += cover.length; }
         fs.renameSync(temporary, filePath);
         // Do not persist short-lived signed stream URLs or request headers.
-        const metadata: PersistedTrack = { id: track.id, title: track.title, artist: track.artist, album: track.album, duration: track.duration, source: track.source, thumbnail: cover ? pathToFileURL(coverPath).href : track.thumbnail };
+        const { id, title, artist, album, duration, source, spotifyUri, isrc } = track;
+        const metadata: PersistedTrack = { id, title, artist, album, duration, source, spotifyUri, isrc, thumbnail: cover ? pathToFileURL(coverPath).href : track.thumbnail };
         const entry = { track: metadata, filePath, bytes, savedAt: Date.now() };
         this.entries[key] = entry;
         try { this.persist(); } catch (error) { delete this.entries[key]; fs.rmSync(filePath, { force: true }); fs.rmSync(coverPath, { force: true }); throw error; }
@@ -89,7 +96,7 @@ export class OfflineLibrary {
 let instance: OfflineLibrary | undefined;
 export const getOfflineLibrary = () => instance ??= new OfflineLibrary(path.join(app.getPath('userData'), 'offline-audio'));
 
-export function setupOfflineIPC(resolve: (track: PersistedTrack) => Promise<{ streamUrl: string | null; headers?: Record<string,string> }>): void {
+export function setupOfflineIPC(resolve: (track: PersistedTrack, excludedSources: string[]) => Promise<SmartStreamResolution>): void {
   ipcMain.handle('offline:find', (_event, id: string) => getOfflineLibrary().find(id));
   ipcMain.handle('offline:list', () => getOfflineLibrary().list());
   ipcMain.handle('offline:remove', (_event, id: string) => {
@@ -100,9 +107,12 @@ export function setupOfflineIPC(resolve: (track: PersistedTrack) => Promise<{ st
       const library = getOfflineLibrary();
       const existing = library.find(track.id);
       if (existing) return { ok: true, entry: existing };
-      const stream = await resolve(track);
-      if (!stream.streamUrl) throw new Error('No audio stream available');
-      return { ok: true, entry: await library.save(track, stream.streamUrl, stream.headers) };
+      const entry = await saveResolvedAudio(
+        excluded => resolve(track, excluded),
+        (url, headers) => library.save(track, url, headers),
+      );
+      if (!entry) throw new Error('No audio stream available');
+      return { ok: true, entry };
     } catch (error: any) { return { ok: false, error: error.message }; }
   });
 }

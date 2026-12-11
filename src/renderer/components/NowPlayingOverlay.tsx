@@ -268,7 +268,7 @@ export default function NowPlayingOverlay() {
     setIsTempoVariant(false);
     setIsRealigning(false);
     window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId)
+      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId, currentTrack.isrc)
       .then((res) => {
         if (cancelled) return;
         window.electronAPI.desktop.updateLyrics(currentTrack.id, res.synced, {
@@ -293,7 +293,7 @@ export default function NowPlayingOverlay() {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
 
   useEffect(() => {
     if (!currentTrack || !canvasEnabled || reducedMotion) {
