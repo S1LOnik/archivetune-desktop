@@ -24,6 +24,7 @@ import {
   toggleHomeSectionLayout,
 } from '../lib/homeSections';
 import type { HomeDensity, HomeLayout, HomeSectionId } from '../lib/homeSections';
+import { upsertToast } from '../../shared/toastDedupe';
 
 export type { Track, PlaylistItem, PlayerStyleId, AudioSourceId, AutomixMode, AutoMixPlan };
 export { generateMaterialYouScheme, extractPaletteFromArtwork, hexToRgb };
@@ -1072,6 +1073,7 @@ interface UIState {
 }
 
 let palettePropertiesRegistered = false;
+const toastDismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function applyThemeCssVars(
   theme: 'dark' | 'light' | 'amoled',
@@ -1289,15 +1291,28 @@ export const useUIStore = create<UIState>((set, get) => {
 
   pushToast: (message, kind = 'info') => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    set((s) => ({
-      toasts: [...s.toasts.slice(-4), { id, message, kind, timestamp: Date.now() }],
-    }));
-    setTimeout(() => {
-      get().dismissToast(id);
+    const now = Date.now();
+    let activeId = id;
+    set((s) => {
+      const next = upsertToast(s.toasts, { id, message, kind, timestamp: now });
+      activeId = next.activeId;
+      return { toasts: next.toasts };
+    });
+    const prevTimer = toastDismissTimers.get(activeId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
+      toastDismissTimers.delete(activeId);
+      get().dismissToast(activeId);
     }, 4500);
+    toastDismissTimers.set(activeId, timer);
   },
 
   dismissToast: (id) => {
+    const prevTimer = toastDismissTimers.get(id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      toastDismissTimers.delete(id);
+    }
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 

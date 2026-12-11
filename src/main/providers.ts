@@ -18,6 +18,7 @@ import { spotifySearchCandidates, getSpotifyAudioCredentials } from './spotify';
 import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected } from './spotifyNative';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { canSwapRecording, recordingVersionTokens } from '../shared/recordingVersion';
+import { isSoundCloudTrackId, soundCloudTrackId } from '../shared/soundcloudTrackId';
 
 export interface MultiTrackCandidate {
   id: string;
@@ -445,14 +446,15 @@ export async function searchSoundCloud(query: string, limit = 10): Promise<Multi
 }
 
 export async function resolveSoundCloudStream(trackId: string): Promise<string | null> {
-  const cleanId = trackId.replace(/^soundcloud:/, '');
+  const cleanId = soundCloudTrackId(trackId);
+  if (!cleanId) return null;
   const clientId = (await getSoundCloudClientId()) || 'fDoItMDbsbZz8dY16ZzARC3zd5C2iA67';
   const headers: Record<string, string> = {};
   const userTok = getStoredSoundCloudToken().trim();
   if (userTok) headers.Authorization = userTok.startsWith('OAuth ') ? userTok : `OAuth ${userTok}`;
 
   const track = await httpRequestJson<any>(
-    `https://api-v2.soundcloud.com/tracks/${cleanId}?client_id=${clientId}`,
+    `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(cleanId)}?client_id=${clientId}`,
     { headers }
   );
   const transcodings: any[] = track?.media?.transcodings || [];
@@ -656,15 +658,14 @@ async function resolveBySourceId(
       }
     }
   } else if (source === 'soundcloud') {
-    if (track.id.startsWith('soundcloud:')) {
+    if (isSoundCloudTrackId(track.id)) {
       const url = await resolveSoundCloudStream(track.id);
       if (url) return { url, qualityLabel: 'SoundCloud Stream', lossless: false };
-    } else {
-      const match = pickBest(await searchSoundCloud(query, 5));
-      if (match) {
-        const url = await resolveSoundCloudStream(match.id);
-        if (url) return { url, qualityLabel: 'SoundCloud Stream', lossless: false };
-      }
+    }
+    const match = pickBest(await searchSoundCloud(query, 5));
+    if (match) {
+      const url = await resolveSoundCloudStream(match.id);
+      if (url) return { url, qualityLabel: 'SoundCloud Stream', lossless: false };
     }
   } else if (source === 'youtube') {
     const cleanYtId = track.id.replace(/^youtube:/, '');
@@ -836,7 +837,9 @@ export async function resolveUniversalStream(
 
   const { settings, likedSongs } = getDb();
   const normalizedTrack = matchingTrack(track);
-  const guardedYouTube = normalizedTrack.source === 'youtube' && recordingVersionTokens(track).length > 0;
+  // Treat soundcloud: / soundcloud:tracks: URNs as native SoundCloud tracks even if synced with source='youtube'.
+  const isSoundCloudTrack = normalizedTrack.source === 'soundcloud' || isSoundCloudTrackId(track.id);
+  const guardedYouTube = !isSoundCloudTrack && normalizedTrack.source === 'youtube' && recordingVersionTokens(track).length > 0;
   const linkedId = guardedYouTube ? undefined : linkedSpotifyId(track);
   const spotifyId = linkedId || (settings.nativeSpotifyEnabled && (!forceSource || forceSource === 'spotify')
     ? findSpotifyLibraryId(normalizedTrack, likedSongs)
@@ -853,7 +856,7 @@ export async function resolveUniversalStream(
     ...new Set<AudioSourceId>([
       ...autoLosslessSources,
       ...(preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube) ? [preferred] : []),
-      ...(track.source === 'soundcloud' && !spotifyId && preferred !== 'spotify' ? ['soundcloud' as const] : []),
+      ...(isSoundCloudTrack && !spotifyId && preferred !== 'spotify' ? ['soundcloud' as const] : []),
       'spotify', 'youtube',
       ...(!guardedYouTube ? ['soundcloud' as const] : []),
     ]),

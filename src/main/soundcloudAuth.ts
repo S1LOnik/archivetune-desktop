@@ -13,6 +13,7 @@
 import { BrowserWindow, ipcMain, session } from 'electron';
 import https from 'https';
 import { getDb, saveDbImmediate, PersistedTrack } from './db';
+import { soundCloudTrackId } from '../shared/soundcloudTrackId';
 
 const SC_API = 'https://api-v2.soundcloud.com';
 const UA =
@@ -521,7 +522,7 @@ export function setupSoundCloudAuthIPC(): void {
     const clientId = await getSoundCloudClientId();
     if (!token || !user || !clientId) return { ok: false };
 
-    const cleanId = scTrackId.replace(/^soundcloud:/, '');
+    const cleanId = soundCloudTrackId(scTrackId);
     const url = `${SC_API}/users/${user.id}/track_likes/${encodeURIComponent(cleanId)}?client_id=${encodeURIComponent(clientId)}`;
     const ok = await scHttpPostEmpty(url, like ? 'PUT' : 'DELETE', buildScAuthHeaders(token));
     return { ok };

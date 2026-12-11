@@ -265,5 +265,91 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
   finishNative(null);
   assert.equal((await failed).actualSource, 'youtube');
 
-  console.log('Source routing: recording checks, FLAC/native/YouTube priority, and native download fallback passed');
+  // Regression: SoundCloud URN (`soundcloud:tracks:<id>`) must strip `tracks:` and route even if source is 'youtube'
+  const soundcloudAuth = require('../dist/main/soundcloudAuth.js');
+  const origGetScClientId = soundcloudAuth.getSoundCloudClientId;
+  const origScRequest = https.request;
+  const origYtSongs = youtube.ytmusicSearchSongs;
+  const origYtVideos = youtube.ytmusicSearchVideos;
+  const origNativeScTest = native.resolveNativeSpotify;
+  const scPaths = [];
+  soundcloudAuth.getSoundCloudClientId = async () => 'test-sc-cid';
+  youtube.ytmusicSearchSongs = async () => [];
+  youtube.ytmusicSearchVideos = async () => [];
+  native.resolveNativeSpotify = async () => null;
+  settings.preferredAudioSource = 'auto';
+  settings.autoUpgradeLossless = false;
+  https.request = (url, options, callback) => {
+    const parsedUrl = typeof url === 'string' ? new URL(url) : url;
+    if (parsedUrl.hostname !== 'api-v2.soundcloud.com') return origScRequest(url, options, callback);
+    scPaths.push(parsedUrl.pathname);
+    const req = new EventEmitter();
+    req.setTimeout = () => req;
+    req.end = () => {
+      let data = null;
+      let status = 200;
+      if (parsedUrl.pathname === '/tracks/2419552194' || parsedUrl.pathname === '/tracks/999888') {
+        data = { media: { transcodings: [{ format: { protocol: 'progressive' }, url: 'https://api-v2.soundcloud.com/media/sc-ok/stream/progressive' }] } };
+      } else if (parsedUrl.pathname === '/tracks/404040') {
+        status = 404;
+        data = {};
+      } else if (parsedUrl.pathname === '/search/tracks') {
+        data = { collection: [{ id: 555666, title: 'Fallback SC Track', user: { username: 'Fallback Artist' }, duration: 120000 }] };
+      } else if (parsedUrl.pathname === '/tracks/555666') {
+        data = { media: { transcodings: [{ format: { protocol: 'hls' }, url: 'https://api-v2.soundcloud.com/media/sc-search/stream/hls' }] } };
+      } else if (parsedUrl.pathname.startsWith('/media/')) {
+        data = { url: `https://cf-media.sndcdn.com${parsedUrl.pathname}.mp3` };
+      } else {
+        status = 404;
+      }
+      const response = Readable.from([Buffer.from(JSON.stringify(data))]);
+      response.statusCode = status;
+      callback(response);
+    };
+    return req;
+  };
+  try {
+    const scUrnTrack = {
+      id: 'soundcloud:tracks:2419552194',
+      title: 'DJ ZUP RAIi - губам',
+      artist: 'dyrexx',
+      duration: 79,
+      source: 'youtube',
+    };
+    const scResolved = await resolveUniversalStream(scUrnTrack);
+    assert.equal(scResolved.actualSource, 'soundcloud');
+    assert.equal(scResolved.streamUrl, 'https://cf-media.sndcdn.com/media/sc-ok/stream/progressive.mp3');
+    assert.ok(scPaths.includes('/tracks/2419552194'), 'Must call /tracks/2419552194 without tracks: prefix');
+    assert.ok(!scPaths.some(p => p.includes('tracks:2419552194')), 'Must never send tracks: URN prefix');
+
+    const versionedScUrn = {
+      id: 'soundcloud:tracks:999888',
+      title: 'Test Edit (Slowed)',
+      artist: 'Some Artist',
+      duration: 110,
+      source: 'youtube',
+    };
+    const versionedScResolved = await resolveUniversalStream(versionedScUrn);
+    assert.equal(versionedScResolved.actualSource, 'soundcloud', 'Versioned SoundCloud URN must not be blocked by guardedYouTube');
+
+    const missingScUrn = {
+      id: 'soundcloud:tracks:404040',
+      title: 'Fallback SC Track',
+      artist: 'Fallback Artist',
+      duration: 120,
+      source: 'soundcloud',
+    };
+    const fallbackResolved = await resolveUniversalStream(missingScUrn);
+    assert.equal(fallbackResolved.actualSource, 'soundcloud');
+    assert.equal(fallbackResolved.streamUrl, 'https://cf-media.sndcdn.com/media/sc-search/stream/hls.mp3');
+  } finally {
+    https.request = origScRequest;
+    soundcloudAuth.getSoundCloudClientId = origGetScClientId;
+    youtube.ytmusicSearchSongs = origYtSongs;
+    youtube.ytmusicSearchVideos = origYtVideos;
+    native.resolveNativeSpotify = origNativeScTest;
+    settings.preferredAudioSource = 'spotify';
+  }
+
+  console.log('Source routing: recording checks, FLAC/native/YouTube/SoundCloud URN priority, and native download fallback passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
