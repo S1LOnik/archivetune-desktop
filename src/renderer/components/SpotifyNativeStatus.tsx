@@ -62,27 +62,25 @@ export default function SpotifyNativeStatus() {
           </div>
           <div>
             <h4 className="text-xs font-bold text-on-surface flex items-center gap-2">
-              Native Vorbis Engine (Librespot)
-              {isEnabled ? (
+              Spotify Vorbis Engine (Rust librespot)
+              {isEnabled && state?.connected ? (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold inline-flex items-center gap-1">
                   <CheckCircle2 size={10} /> Active
                 </span>
               ) : (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                  Disabled
+                  {isEnabled ? 'Waiting for audio' : 'Disabled'}
                 </span>
               )}
             </h4>
             <p className="text-[11px] text-on-surface-variant">
-              {isEnabled
-                ? 'Direct OGG Vorbis playback from Spotify CDN with automatic YouTube fallback.'
-                : 'Direct audio stream via Librespot without external transcoding.'}
+              An eligible Spotify Premium session is required for 320 kbps Vorbis. If Spotify audio is unavailable, ArchiveTune checks YouTube for the same recording.
             </p>
           </div>
         </div>
 
         <button
-          disabled={busy || !state?.bundled}
+          disabled={busy || !state || (!isEnabled && !state.bundled)}
           onClick={isEnabled ? handleDisable : handleConnect}
           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50 ${
             isEnabled
@@ -106,10 +104,10 @@ export default function SpotifyNativeStatus() {
         </button>
       </div>
 
-      {(error || state?.lastError) && (
+      {(error || state?.lastError || (state && !state.bundled)) && (
         <div className="p-2.5 rounded-xl bg-red-500/10 text-red-300 text-xs flex items-center gap-2">
           <AlertCircle size={14} className="shrink-0" />
-          <span>{error || state?.lastError}</span>
+          <span>{error || state?.lastError || 'The Rust Spotify engine is missing from this build.'}</span>
         </div>
       )}
     </div>

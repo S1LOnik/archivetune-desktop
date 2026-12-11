@@ -1,3 +1,4 @@
+import type { DownloadFormat, DownloadedAudio } from '../../shared/downloadAudio';
 import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 import type { UpdateState } from '../../shared/desktopUpdater';
@@ -244,7 +245,7 @@ export interface AppSettings {
   lyricsAudioAlignEnabled: boolean;
   lyricsGithubEnabled: boolean;
   lyricsGithubRepo: string;
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   playbackCacheMB: number;
   nativeSpotifyEnabled: boolean;
@@ -352,9 +353,9 @@ declare global {
         clear: () => Promise<{ bytes: number; count: number; limitMB: number }>;
       };
       offline: {
-        find: (id: string) => Promise<{ filePath: string; track?: Track } | null>;
-        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; acousticVerdict?: AcousticAuditVerdict }>>;
-        save: (track: Track) => Promise<{ ok: boolean; error?: string }>;
+        find: (id: string) => Promise<{ filePath: string; track?: Track; attribution?: DownloadedAudio } | null>;
+        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; attribution?: DownloadedAudio; acousticVerdict?: AcousticAuditVerdict }>>;
+        save: (track: Track) => Promise<{ ok: boolean; error?: string; entry?: { attribution?: DownloadedAudio } }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
         auditStatus: () => Promise<DownloadAuditStatus>;
         startAudit: () => Promise<DownloadAuditStatus>;
@@ -384,12 +385,15 @@ declare global {
         setSleepTimer: (minutes: number | null, afterTrack?: boolean) => Promise<void>;
         setAbLoop: (a: number | null, b: number | null) => Promise<{ a: number | null; b: number | null }>;
         auditQuality: (urlOrPath?: string) => Promise<AcousticAuditResult | null>;
-        downloadTrack: (track: Track & { format?: 'mp3' | 'flac' | 'opus'; lrc?: string }) => Promise<{ ok: boolean; filePath?: string; error?: string; warning?: string }>;
+        downloadTrack: (track: Track & { format?: DownloadFormat; lrc?: string }) => Promise<{ ok: boolean; filePath?: string; error?: string; warning?: string; attribution?: DownloadedAudio }>;
         getStatus: () => Promise<any>;
         onRecovery: (cb: (info: { trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string }) => void) => () => void;
         onProgress: (cb: (info: any) => void) => () => void;
         onEnded: (cb: (info?: { trackId?: string | null; revision?: number }) => void) => () => void;
-        onAutomixTransition: (cb: (info: { fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number }) => void) => () => void;
+        onAutomixTransition: (cb: (info: {
+          fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number;
+          source?: AudioSourceId; badge?: string; lossless?: boolean;
+        }) => void) => () => void;
         onAutomixPlan: (cb: (plan: AutoMixPlan | null) => void) => () => void;
         onSmartToast: (cb: (toast: { message: string; kind: string; timestamp: number }) => void) => () => void;
         onSleepTimerUpdate: (cb: (info: { remainingSec: number; afterTrack: boolean }) => void) => () => void;

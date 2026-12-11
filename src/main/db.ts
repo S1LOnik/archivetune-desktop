@@ -1,3 +1,4 @@
+import type { DownloadFormat } from '../shared/downloadAudio';
 /**
  * db.ts — Persistent Database & State Engine for ArchiveTune Desktop V2
  *
@@ -175,7 +176,7 @@ export interface AppSettings {
   lyricsGithubRepo: string;
 
   // Downloads
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   playbackCacheMB: number;
   nativeSpotifyEnabled: boolean;
@@ -272,8 +273,8 @@ export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
   'spotify',
   'youtube',
   'soundcloud',
-  'tidal',
   'qobuz',
+  'tidal',
   'deezer',
   'jiosaavn',
   'apple',
@@ -345,7 +346,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsGithubEnabled: false,
   lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
 
-  downloadFormat: 'flac',
+  downloadFormat: 'original',
   downloadPath: '',
   playbackCacheMB: 512,
   nativeSpotifyEnabled: false,

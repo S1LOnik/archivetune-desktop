@@ -6,8 +6,9 @@ import { execFile } from 'child_process';
 import type { PersistedTrack } from './db';
 import { readArtwork } from './artwork';
 import { pathToFileURL } from 'url';
-import { saveResolvedAudio } from './downloadRouting';
+import { downloadedAudio, saveResolvedAudio } from './downloadRouting';
 import type { SmartStreamResolution } from './providers';
+import type { DownloadedAudio } from '../shared/downloadAudio';
 import type { AcousticAuditVerdict } from '../shared/acousticAudit';
 
 export interface OfflineEntry {
@@ -17,6 +18,7 @@ export interface OfflineEntry {
   savedAt: number;
   lastAccessed?: number;
   acousticVerdict?: AcousticAuditVerdict;
+  attribution?: DownloadedAudio;
 }
 
 /** Only committed, complete files are visible. Explicit saves are never evicted automatically. */
@@ -56,7 +58,7 @@ export class OfflineLibrary {
     }
     return true;
   }
-  async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal): Promise<OfflineEntry> {
+  async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal, attribution?: DownloadedAudio): Promise<OfflineEntry> {
     const existing = this.find(track.id);
     if (existing) return existing;
     const key = this.key(track.id);
@@ -84,7 +86,7 @@ export class OfflineLibrary {
         // Do not persist short-lived signed stream URLs or request headers.
         const { id, title, artist, album, duration, source, spotifyUri, isrc } = track;
         const metadata: PersistedTrack = { id, title, artist, album, duration, source, spotifyUri, isrc, thumbnail: cover ? pathToFileURL(coverPath).href : track.thumbnail };
-        const entry = { track: metadata, filePath, bytes, savedAt: Date.now() };
+        const entry = { track: metadata, filePath, bytes, savedAt: Date.now(), attribution };
         this.entries[key] = entry;
         try { this.persist(); } catch (error) { delete this.entries[key]; fs.rmSync(filePath, { force: true }); fs.rmSync(coverPath, { force: true }); throw error; }
         return entry;
@@ -126,12 +128,12 @@ export function setupOfflineIPC(resolve: (track: PersistedTrack, excludedSources
       const library = getOfflineLibrary();
       const existing = library.find(track.id);
       if (existing) return { ok: true, entry: existing };
-      const entry = await saveResolvedAudio(
+      const saved = await saveResolvedAudio(
         excluded => resolve(track, excluded),
-        (url, headers) => library.save(track, url, headers),
+        (url, headers, stream) => library.save(track, url, headers, undefined, downloadedAudio(stream, 'mka', stream.codec)),
       );
-      if (!entry) throw new Error('No audio stream available');
-      return { ok: true, entry };
+      if (!saved) throw new Error('No audio stream available');
+      return { ok: true, entry: saved.value };
     } catch (error: any) { return { ok: false, error: error.message }; }
   });
 }

@@ -38,6 +38,7 @@ jobs:
           npm run lint
           npm test
           npm run test:wasm
+          npm run test:native-spotify
           npm run test:audio-dsp
           npm run test:source-routing
           npm run test:races

@@ -3,6 +3,7 @@
  * Universal Fallback Matrix, AutoMix Planner, Listen Together & Telemetry
  */
 
+import type { DownloadFormat } from '../../shared/downloadAudio';
 import { useCallback, useEffect, useRef } from 'react';
 import {
   usePlayerStore,
@@ -70,6 +71,7 @@ async function resolveTrackStreamUrl(
       source: track.source,
       path: track.path,
       spotifyUri: track.spotifyUri,
+      isrc: track.isrc,
     },
     forceSource,
     { priority }
@@ -129,7 +131,7 @@ async function prebufferUpcomingTrackInQueue(existingGen?: number): Promise<void
   const api = window.electronAPI;
   if (!api) return;
 
-  const { queue, queueIndex, repeat, prebufferNextTrack, resolvedSourceId, isPlaying, loading } = usePlayerStore.getState();
+  const { queue, queueIndex, repeat, prebufferNextTrack, isPlaying, loading } = usePlayerStore.getState();
   if (loading || !isPlaying) return;
   if (!prebufferNextTrack || repeat === 'one') {
     await api.player.prebufferNext(null);
@@ -151,14 +153,6 @@ async function prebufferUpcomingTrackInQueue(existingGen?: number): Promise<void
 
   const nextTrack = queue[nextIdx];
   if (!nextTrack) return;
-  const nextUsesSpotify = nextTrack.source === 'spotify' || Boolean(nextTrack.spotifyUri)
-    || /^(spotify:|https:\/\/open\.spotify\.com\/)/.test(nextTrack.id);
-  // Open the next native track only after the current native session is playing.
-  if (nextUsesSpotify && (!isPlaying || resolvedSourceId !== 'spotify')) {
-    await api.player.prebufferNext(null);
-    return;
-  }
-
   try {
     const resolved = await resolveTrackStreamUrl(nextTrack, undefined, 'prebuffer');
     if (generation !== prebufferGeneration) return;
@@ -174,7 +168,10 @@ async function prebufferUpcomingTrackInQueue(existingGen?: number): Promise<void
         source: resolved.actualSource,
         originalSource: nextTrack.source,
         spotifyUri: nextTrack.spotifyUri,
+        isrc: nextTrack.isrc,
         spotifyId: resolved.spotifyId,
+        badge: resolved.badge,
+        lossless: resolved.lossless,
         thumbnail: nextTrack.thumbnail,
       },
     });
@@ -302,7 +299,10 @@ export function usePlayer() {
           source: resolved.actualSource,
           originalSource: track.source,
           spotifyUri: track.spotifyUri,
+          isrc: track.isrc,
           spotifyId: resolved.spotifyId,
+          badge: resolved.badge,
+          lossless: resolved.lossless,
           thumbnail: latestThumbnail,
           headers: resolved.headers,
           strictSource: Boolean(forceSource),
@@ -572,9 +572,9 @@ export function usePlayer() {
   }, []);
 
   const downloadCurrentTrack = useCallback(
-    async (format?: 'mp3' | 'flac' | 'opus', lrc?: string) => {
+    async (format?: DownloadFormat, lrc?: string) => {
       const t = usePlayerStore.getState().currentTrack;
-      if (!t) return { ok: false, error: 'No active track' };
+      if (!t) return { ok: false, error: 'No active track', attribution: undefined };
       return window.electronAPI.player.downloadTrack({ ...t, format, lrc });
     },
     []
@@ -609,6 +609,8 @@ function toConnectTrack(t: Track): ConnectTrack {
     thumbnailUrl: t.thumbnail ?? null,
     durationMs: Math.max(0, Math.round((t.duration || 0) * 1000)),
     source: t.source,
+    isrc: t.isrc,
+    spotifyUri: t.spotifyUri,
   };
 }
 
@@ -619,8 +621,10 @@ function fromConnectTrack(ct: ConnectTrack): Track {
     artist: ct.artist,
     album: ct.album ?? undefined,
     thumbnail: ct.thumbnailUrl ?? undefined,
-    duration: Math.max(0, Math.round(ct.durationMs / 1000)),
+    duration: Math.max(0, ct.durationMs / 1000),
     source: ct.source,
+    isrc: ct.isrc,
+    spotifyUri: ct.spotifyUri,
   };
 }
 
@@ -930,15 +934,15 @@ export function usePlayerEvents() {
       else void skipNext();
     });
 
-    const unsubAutomix = api.player.onAutomixTransition(({ fromTrackId, nextTrackId, spotifyId }) => {
+    const unsubAutomix = api.player.onAutomixTransition(({ fromTrackId, nextTrackId, spotifyId, source, badge, lossless }) => {
       const store = usePlayerStore.getState();
       if (store.loading) return;
       if (fromTrackId && store.currentTrack?.id && store.currentTrack.id !== fromTrackId) return;
       const idx = store.queue.findIndex((t) => t.id === nextTrackId);
       if (idx >= 0) {
         const nextT = store.queue[idx];
-        usePlayerStore.setState({ queueIndex: idx, currentTrack: nextT, position: 0, duration: nextT.duration || 0, playbackError: null, automixPlan: null,
-          resolvedSpotifyTrack: spotifyId ? { trackId: nextTrackId, spotifyId } : undefined });
+        usePlayerStore.setState({ queueIndex: idx, currentTrack: nextT, position: 0, duration: nextT.duration || 0, playbackError: null, automixPlan: null });
+        store.setResolvedStreamMeta(badge ?? 'Audio', source ?? null, Boolean(lossless), spotifyId);
         store.addToHistory(nextT);
         api.desktop?.updatePresence({
           id: nextT.id,

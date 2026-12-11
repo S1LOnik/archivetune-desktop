@@ -1,3 +1,4 @@
+import { normalizeIsrc } from '../shared/recordingVersion';
 import type { ConnectTrack, LivePlaybackPatch, WsLiveSyncUpdateMessage } from '../shared/connectProtocol';
 
 const SOURCES = new Set(['youtube', 'spotify', 'local', 'soundcloud', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'apple']);
@@ -21,6 +22,9 @@ function cleanTrack(value: ConnectTrack): ConnectTrack | undefined {
   };
   if (value.album === null || trackText(value.album)) track.album = value.album;
   if (value.thumbnailUrl === null || trackText(value.thumbnailUrl, 8192)) track.thumbnailUrl = value.thumbnailUrl;
+  const isrc = normalizeIsrc(value.isrc);
+  if (isrc) track.isrc = isrc;
+  if (trackText(value.spotifyUri, 256)) track.spotifyUri = value.spotifyUri;
   return track;
 }
 

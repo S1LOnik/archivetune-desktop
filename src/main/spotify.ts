@@ -1,3 +1,4 @@
+import { shutdownNativeSpotify } from './spotifyNative';
 /**
  * spotify.ts — Spotify Core Integration (ported from S1LOnik/ArchiveTune :spotifycore & SpotifyLibraryRepository)
  *
@@ -417,6 +418,30 @@ export async function getSpotifyAudioCredentials(): Promise<{ token: string; use
   return token ? { token, user: getStoredConfig().user?.id } : null;
 }
 
+export async function getSpotifyTrackRecording(id: string, signal?: AbortSignal): Promise<{
+  title: string; artist: string; duration: number; isrc?: string;
+} | null> {
+  const token = await getValidSpotifyTokenOrNull();
+  if (!token || signal?.aborted || !/^[A-Za-z0-9]{22}$/.test(id)) return null;
+  try {
+    const response = await fetch(`https://api.spotify.com/v1/tracks/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : AbortSignal.timeout(2500),
+    });
+    if (!response.ok) return null;
+    const track = await response.json();
+    if (track.id !== id || track.linked_from || typeof track.name !== 'string') return null;
+    return {
+      title: track.name,
+      artist: track.artists?.map((artist: { name: string }) => artist.name).join(', ') || '',
+      duration: Number(track.duration_ms) / 1000,
+      isrc: track.external_ids?.isrc,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function spotifyApi(endpoint: string, retries = 1): Promise<any> {
   const token = await getValidToken();
   const url = endpoint.startsWith('http') ? endpoint : `https://api.spotify.com/v1${endpoint}`;
@@ -502,11 +527,12 @@ export async function spotifyGetPlaylistTracks(playlistId: string): Promise<Pers
         title: item.track.name,
         artist: item.track.artists.map((a: any) => a.name).join(', '),
         album: item.track.album?.name,
-        duration: Math.round((item.track.duration_ms || 0) / 1000),
+        duration: (item.track.duration_ms || 0) / 1000,
+        isrc: item.track.external_ids?.isrc,
         thumbnail: item.track.album?.images?.[0]?.url,
         source: 'spotify' as const,
         spotifyUri: item.track.uri,
-        isrc: item.track.external_ids?.isrc,
+
       }));
   } catch (err) {
     console.error('spotifyGetPlaylistTracks error', err);
@@ -520,6 +546,7 @@ export async function resolveSpotifyTrackToStream(track: {
   artist: string;
   album?: string;
   duration?: number;
+  isrc?: string;
 }): Promise<{ url: string | null; id: string; resolvedSource?: string; quality?: string }> {
   // Fetch Spotify audio-features in background if track has Spotify ID so Smart DJ Automix knows exact BPM!
   if (track.id && track.id.startsWith('spotify:')) {
@@ -539,6 +566,7 @@ export async function resolveSpotifyTrackToStream(track: {
     artist: track.artist,
     album: track.album,
     duration: track.duration,
+    isrc: track.isrc,
     source: 'spotify',
   });
 
@@ -639,7 +667,8 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
       title: track.name,
       artist: (track.artists || []).map((a: any) => a.name).join(', '),
       album: track.album?.name,
-      duration: Math.round((track.duration_ms || 0) / 1000),
+      duration: (track.duration_ms || 0) / 1000,
+      isrc: track.external_ids?.isrc,
       thumbnail: track.album?.images?.[0]?.url,
       source: 'spotify',
       qualityLabel: 'Spotify catalog • audio match',
@@ -972,6 +1001,7 @@ export function setupSpotifyIPC(): void {
   });
 
   ipcMain.handle('spotify:disconnect', async () => {
+    shutdownNativeSpotify();
     saveConfig({});
     try {
       const authSession = session.fromPartition('persist:spotify');
@@ -1017,7 +1047,8 @@ export function setupSpotifyIPC(): void {
               title: item.track.name,
               artist: item.track.artists.map((a: any) => a.name).join(', '),
               album: item.track.album?.name,
-              duration: Math.round((item.track.duration_ms || 0) / 1000),
+              duration: (item.track.duration_ms || 0) / 1000,
+              isrc: item.track.external_ids?.isrc,
               thumbnail: item.track.album?.images?.[0]?.url,
               source: 'spotify' as const,
               spotifyUri: item.track.uri,
@@ -1210,10 +1241,11 @@ export function setupSpotifyIPC(): void {
         title: track.name,
         artist: (track.artists || []).map((a: any) => a.name).join(', '),
         album: track.album?.name,
-        duration: Math.round((track.duration_ms || 0) / 1000),
+        duration: (track.duration_ms || 0) / 1000,
+        isrc: track.external_ids?.isrc,
         thumbnail: track.album?.images?.[0]?.url,
         source: 'spotify',
-        isrc: track.external_ids?.isrc,
+
       }));
     } catch {
       return [];
@@ -1269,7 +1301,8 @@ export function setupSpotifyIPC(): void {
         title: track.name,
         artist: (track.artists || []).map((a: any) => a.name).join(', '),
         album: track.album?.name,
-        duration: Math.round((track.duration_ms || 0) / 1000),
+        duration: (track.duration_ms || 0) / 1000,
+        isrc: track.external_ids?.isrc,
         thumbnail: track.album?.images?.[0]?.url,
         source: 'spotify',
       }));

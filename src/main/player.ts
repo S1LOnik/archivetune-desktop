@@ -25,7 +25,9 @@ import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
 import { ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
-import { saveResolvedAudio } from './downloadRouting';
+import { downloadedAudio, downloadExtension, saveResolvedAudio } from './downloadRouting';
+import type { DownloadFormat } from '../shared/downloadAudio';
+import type { SmartStreamResolution } from './providers';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
 import { setupLocalAudioAnalysisIPC, smartDjPreAnalyzer } from './localAudioAnalysis';
 import { setupNativeSpotifyIPC } from './spotifyNative';
@@ -70,6 +72,9 @@ interface TrackPlayMeta {
   originalSource?: string;
   spotifyUri?: string;
   spotifyId?: string;
+  isrc?: string;
+  badge?: string;
+  lossless?: boolean;
   thumbnail?: string;
   headers?: Record<string, string>;
   strictSource?: boolean;
@@ -209,43 +214,43 @@ class DualDeckMpvPlayer {
       const resolveOpts = {
         id: meta.id, title: meta.title, artist: meta.artist, album: meta.album,
         duration: meta.duration, source: meta.originalSource || meta.source || 'youtube',
-        spotifyUri: meta.spotifyUri,
+        spotifyUri: meta.spotifyUri, isrc: meta.isrc,
       };
-      let replacement: Awaited<ReturnType<typeof resolveUniversalStream>> | null = null;
-      let result: { ok: boolean; error?: string } | null = null;
-
-      if (meta.source === 'youtube' && !this.failedSources.has('youtube')) {
+      let refreshYouTube = meta.source === 'youtube' && resolveOpts.source === 'youtube' &&
+        !this.failedSources.has('youtube');
+      if (refreshYouTube) {
         ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''));
-        const freshYt = await resolveUniversalStream(resolveOpts, 'youtube', [...this.failedSources]);
+      } else {
+        this.failedSources.add(meta.source || 'youtube');
+      }
+
+      while (revision === this.playbackRevision) {
+        const replacement = await resolveUniversalStream(resolveOpts, refreshYouTube ? 'youtube' : undefined,
+          [...this.failedSources]);
         if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-        if (freshYt.streamUrl) {
-          const retryResult = await this.playAttempt(freshYt.streamUrl, {
-            ...meta, source: freshYt.actualSource, headers: freshYt.headers, spotifyId: freshYt.spotifyId,
+        if (replacement.streamUrl && !this.failedSources.has(replacement.actualSource)) {
+          const badge = `${replacement.actualSource.toUpperCase()} • ${replacement.qualityLabel}`;
+          const result = await this.playAttempt(replacement.streamUrl, {
+            ...meta, originalSource: resolveOpts.source, source: replacement.actualSource,
+            headers: replacement.headers, spotifyId: replacement.spotifyId, badge, lossless: replacement.lossless,
           });
           if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-          if (retryResult.ok) {
-            replacement = freshYt;
-            result = retryResult;
+          if (result.ok) {
+            if (position > 1) await this.seek(position);
+            this.notifyRecovery(revision, trackId, { loading: false, source: replacement.actualSource,
+              badge, lossless: replacement.lossless, spotifyId: replacement.spotifyId });
+            return { ok: true };
           }
+          this.failedSources.add(replacement.actualSource);
+        } else if (!refreshYouTube) {
+          throw new Error('Available sources could not recover playback');
+        }
+        if (refreshYouTube) {
+          this.failedSources.add('youtube');
+          refreshYouTube = false;
         }
       }
-
-      if (!replacement || !result?.ok) {
-        this.failedSources.add(meta.source || 'youtube');
-        replacement = await resolveUniversalStream(resolveOpts, undefined, [...this.failedSources]);
-        if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-        if (!replacement.streamUrl) throw new Error('Available sources could not recover playback');
-        result = await this.playAttempt(replacement.streamUrl, {
-          ...meta, source: replacement.actualSource, headers: replacement.headers, spotifyId: replacement.spotifyId,
-        });
-        if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-        if (!result.ok) throw new Error(result.error);
-      }
-
-      if (position > 1) await this.seek(position);
-      this.notifyRecovery(revision, trackId, { loading: false, source: replacement.actualSource,
-        badge: `${replacement.actualSource.toUpperCase()} • ${replacement.qualityLabel}`, lossless: replacement.lossless, spotifyId: replacement.spotifyId });
-      return { ok: true };
+      return { ok: false, error: 'Playback cancelled' };
     } catch (error: any) {
       if (revision === this.playbackRevision) {
         this.getActiveDeck().paused = true;
@@ -1014,6 +1019,7 @@ class DualDeckMpvPlayer {
           this.cancelAutomix();
           this.activeDeckId = inDeck.id;
           this.activeMeta = inData.meta;
+          this.failedSources.clear();
           this.currentAnalysis = this.nextAnalysis;
           this.nextPrepared = null;
           this.nextAnalysis = null;
@@ -1026,6 +1032,9 @@ class DualDeckMpvPlayer {
               fromTrackId: outMeta.id,
               nextTrackId: inData.meta.id,
               spotifyId: inData.meta.spotifyId,
+              source: inData.meta.source,
+              badge: inData.meta.badge,
+              lossless: inData.meta.lossless,
               revision,
             });
           }
@@ -1331,15 +1340,15 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   };
   ipcMain.handle('player:downloadTrack', async (_event, track: {
     id: string; title: string; artist: string; album?: string; duration?: number;
-    source?: string; path?: string; spotifyUri?: string;
-    format?: 'mp3' | 'flac' | 'opus'; lrc?: string;
+    source?: string; path?: string; spotifyUri?: string; isrc?: string;
+    format?: DownloadFormat; lrc?: string;
   }) => {
     const settings = getDb().settings;
     const requestedFormat = track.format ?? settings.downloadFormat;
-    const format = requestedFormat === 'mp3' || requestedFormat === 'opus' ? requestedFormat : 'flac';
+    const format = requestedFormat === 'mp3' || requestedFormat === 'opus' || requestedFormat === 'flac'
+      ? requestedFormat : 'original';
     const directory = settings.downloadPath || path.join(app.getPath('music'), 'ArchiveTune Downloads');
     const name = Array.from(`${track.artist} - ${track.title}`.replace(/[\\/:*?"<>|\x00-\x1f%]/g, '_')).slice(0, 75).join('').trim();
-    const filePath = path.join(directory, `${name}.${format}`);
     let temporaryDir: string | undefined;
     try {
       const prefix = track.id.split(':', 1)[0];
@@ -1347,9 +1356,10 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
       const source = track.source || (track.path && !track.path.startsWith('http') ? 'local' : knownSources.includes(prefix) ? prefix : 'youtube');
       await fs.promises.mkdir(directory, { recursive: true });
       temporaryDir = await fs.promises.mkdtemp(path.join(directory, '.archivetune-'));
-      const audio = path.join(temporaryDir, `audio.${format}`);
+      const scratch = temporaryDir;
       const options = { timeout: 180000 };
-      const save = async (url: string, headers?: Record<string, string>) => {
+      const save = async (url: string, headers: Record<string, string> | undefined, stream: SmartStreamResolution) => {
+        const audio = path.join(scratch, `audio.${downloadExtension(format, stream.codec)}`);
         const args = ['-nostdin', '-v', 'error', '-xerror', '-y'];
         if (/^https?:/i.test(url) && headers && Object.keys(headers).length) {
           args.push('-headers', Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join(''));
@@ -1359,11 +1369,17 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           args.push('-metadata', `title=${track.title}`, '-metadata', `artist=${track.artist}`);
           if (track.album) args.push('-metadata', `album=${track.album}`);
         }
-        args.push(...encoders[format], audio);
-        await runFile('ffmpeg', args, options);
-        return true;
+        args.push(...(format === 'original' ? ['-c:a', 'copy'] : encoders[format]), audio);
+        try {
+          await runFile('ffmpeg', args, options);
+          if (!(await fs.promises.stat(audio)).size) throw new Error('Downloaded audio file is empty');
+          return audio;
+        } catch (error) {
+          await fs.promises.rm(audio, { force: true });
+          throw error;
+        }
       };
-      let saved;
+      let saved: { value: string; stream: SmartStreamResolution } | undefined;
       try {
         saved = await saveResolvedAudio(
           excluded => resolveUniversalStream({ ...track, source }, undefined, excluded, { priority: 'download' }),
@@ -1380,11 +1396,25 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
         if ((source !== 'youtube' && !track.id.startsWith('youtube:')) || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
           return { ok: false, error: 'No downloadable audio stream found' };
         }
-        const args = ['-x', '--audio-format', format, '-o', path.join(temporaryDir, 'audio.%(ext)s')];
+        const args = ['-f', 'bestaudio', '--no-playlist', '--print', 'after_move:filepath',
+          '--no-simulate', '-o', path.join(scratch, 'audio.%(ext)s')];
+        if (format !== 'original') args.push('-x', '--audio-format', format);
         if (format === 'mp3') args.push('--audio-quality', '320K');
-        if (settings.embedMetadataAndLyrics) args.push('--embed-thumbnail', '--add-metadata');
+        if (settings.embedMetadataAndLyrics) {
+          args.push('--add-metadata');
+          if (format !== 'original') args.push('--embed-thumbnail');
+        }
         try {
-          await runFile('yt-dlp', [...args, '--', `https://www.youtube.com/watch?v=${id}`], options);
+          const { stdout } = await runFile('yt-dlp', [...args, '--', `https://www.youtube.com/watch?v=${id}`], options);
+          const value = stdout.trim();
+          if (path.dirname(value) !== scratch || !/^audio\.[a-z0-9]+$/i.test(path.basename(value))) {
+            throw new Error('Unexpected YouTube download path');
+          }
+          saved = {
+            value,
+            stream: { streamUrl: null, actualSource: 'youtube', originalSource: source,
+              qualityLabel: 'YouTube Audio', lossless: false, switched: false },
+          };
         } catch (error) {
           return {
             ok: false,
@@ -1394,16 +1424,25 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           };
         }
       }
-      if (!(await fs.promises.stat(audio)).size) return { ok: false, error: 'Downloaded audio file is empty' };
-      await fs.promises.rename(audio, filePath);
+      if (!(await fs.promises.stat(saved.value)).size) return { ok: false, error: 'Downloaded audio file is empty' };
+      const extension = path.extname(saved.value).slice(1);
+      let codec = format === 'original' ? saved.stream.codec : format;
+      if (!codec) {
+        const probe = await runFile('ffprobe', ['-v', 'error', '-select_streams', 'a:0',
+          '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', saved.value], { timeout: 5000 }).catch(() => null);
+        codec = probe?.stdout.trim() || undefined;
+      }
+      const attribution = downloadedAudio(saved.stream, extension, codec);
+      const filePath = path.join(directory, `${name}.${extension}`);
+      await fs.promises.rename(saved.value, filePath);
       if (track.lrc && settings.embedMetadataAndLyrics) {
         try {
           await fs.promises.writeFile(path.join(directory, `${name}.lrc`), track.lrc, 'utf8');
         } catch {
-          return { ok: true, filePath, warning: 'Failed to save lyrics file' };
+          return { ok: true, filePath, attribution, warning: 'Failed to save lyrics file' };
         }
       }
-      return { ok: true, filePath };
+      return { ok: true, filePath, attribution };
     } catch {
       return { ok: false, error: 'Failed to write audio file to the downloads folder' };
     } finally {

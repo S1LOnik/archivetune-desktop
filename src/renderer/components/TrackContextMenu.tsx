@@ -1,3 +1,4 @@
+import { downloadAudioLabel } from '../../shared/downloadAudio';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -91,7 +92,10 @@ export default function TrackContextMenu() {
     pushToast(`Downloading "${track.title}"...`, 'info');
     try {
       const res = await window.electronAPI.player.downloadTrack(track);
-      if (res.ok) pushToast(`Saved: ${res.filePath}`, 'lossless');
+      if (res.ok) {
+        const label = res.attribution ? downloadAudioLabel(res.attribution) : 'Audio saved';
+        pushToast([label, res.warning].filter(Boolean).join(' · '), res.attribution?.lossless ? 'lossless' : 'info');
+      }
       else pushToast(res.error || 'Download failed', 'error');
     } catch {
       pushToast('Failed to download track', 'error');
@@ -138,7 +142,12 @@ export default function TrackContextMenu() {
             pushToast(`Saving "${track.title}" to device…`, 'info');
             try {
               const result = await window.electronAPI.offline.save(track);
-              pushToast(result.ok ? 'Track saved to Offline Downloads' : result.error || 'Save failed', result.ok ? 'success' : 'error');
+              if (!result.ok) {
+                pushToast(result.error || 'Save failed', 'error');
+                return;
+              }
+              const audio = result.entry?.attribution;
+              pushToast(audio ? downloadAudioLabel(audio) : 'Track saved to Offline Downloads', audio?.lossless ? 'lossless' : 'success');
             } catch { pushToast('Failed to save track offline', 'error'); }
           }}
         />}

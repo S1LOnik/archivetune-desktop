@@ -48,6 +48,8 @@ export interface ConnectTrack {
   artist: string;
   album?: string | null;
   thumbnailUrl?: string | null;
+  isrc?: string;
+  spotifyUri?: string;
   durationMs: number;
   source: TrackSource;
 }

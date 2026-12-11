@@ -12,8 +12,8 @@
   "scripts": {
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:main\"",
     "dev:renderer": "vite --port 5173",
-    "dev:main": "wait-on http://localhost:5173 && npm run build:audio-dsp && tsc -p tsconfig.main.json && electron dist/main/index.js",
-    "build": "npm run build:wasm && npm run build:renderer && npm run build:main",
+    "dev:main": "wait-on http://localhost:5173 && npm run build:native-spotify && npm run build:audio-dsp && tsc -p tsconfig.main.json && electron dist/main/index.js",
+    "build": "npm run build:native-spotify && npm run build:wasm && npm run build:renderer && npm run build:main",
     "build:wasm": "cargo +stable build --manifest-path rust-wasm/Cargo.toml --target wasm32-unknown-unknown --release && node -e \"const fs=require('fs');fs.mkdirSync('src/renderer/public',{recursive:true});fs.copyFileSync('rust-wasm/target/wasm32-unknown-unknown/release/archivetune_viz.wasm','src/renderer/public/archivetune_viz.wasm')\"",
     "test:wasm": "cargo +stable test --manifest-path rust-wasm/Cargo.toml",
     "build:renderer": "vite build",
@@ -28,7 +28,8 @@
     "test:source-routing": "node scripts/test-source-routing.cjs",
     "test:races": "node scripts/test-playback-races.cjs",
     "build:audio-dsp": "node scripts/build-audio-dsp.cjs",
-    "build:native-spotify": "python3 scripts/build-spotify-native.py",
+    "build:native-spotify": "node scripts/build-spotify-native.cjs",
+    "test:native-spotify": "cargo +stable test --release --locked --manifest-path native/spotify/Cargo.toml",
     "build:native-core": "node scripts/build-native-core.cjs",
     "test:native-package": "node scripts/test-packaged-native.cjs"
   },
@@ -111,7 +112,6 @@
     "files": [
       "dist/**",
       "assets/**",
-      "!assets/spotify-native/**",
       {
         "from": "node_modules/call-bind-apply-helpers",
         "to": "node_modules/call-bind-apply-helpers",
@@ -123,7 +123,7 @@
     ],
     "extraResources": [
       {
-        "from": "assets/spotify-native",
+        "from": "native/.spotify-resources",
         "to": "spotify-native",
         "filter": [
           "**/*"

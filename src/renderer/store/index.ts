@@ -1,3 +1,4 @@
+import type { DownloadFormat } from '../../shared/downloadAudio';
 import { create } from 'zustand';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
 import type {
@@ -1034,7 +1035,7 @@ interface UIState {
   listenBrainzEnabled: boolean;
   listenBrainzToken: string;
   showSmartSwitchToasts: boolean;
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   embedMetadataAndLyrics: boolean;
 
@@ -1186,7 +1187,7 @@ export const useUIStore = create<UIState>((set, get) => {
   listenBrainzEnabled: false,
   listenBrainzToken: '',
   showSmartSwitchToasts: true,
-  downloadFormat: 'flac',
+  downloadFormat: 'original',
   downloadPath: '',
   embedMetadataAndLyrics: true,
 
@@ -1377,7 +1378,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       listenBrainzEnabled: s.listenBrainzEnabled ?? false,
       listenBrainzToken: s.listenBrainzToken ?? '',
       showSmartSwitchToasts: s.showSmartSwitchToasts ?? true,
-      downloadFormat: s.downloadFormat ?? 'flac',
+      downloadFormat: s.downloadFormat ?? 'original',
       downloadPath: s.downloadPath ?? '',
       embedMetadataAndLyrics: s.embedMetadataAndLyrics ?? true,
     });

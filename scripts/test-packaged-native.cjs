@@ -58,6 +58,13 @@ if (executable === '--inside') {
   }
   const revision = fs.readFileSync(path.join(__dirname, '../native/core-revision.txt'), 'utf8').trim();
   assert.ok(fs.readFileSync(path.join(resourceDir, 'native', 'SOURCE.txt'), 'utf8').includes(revision));
+  const spotifyBinary = process.platform === 'win32' ? 'archivetune-spotify.exe' : 'archivetune-spotify';
+  const spotify = spawnSync(path.join(resourceDir, 'spotify-native', spotifyBinary), [], {
+    input: '{"requestId":1,"warmup":true,"token":""}\n', encoding: 'utf8', timeout: 5000,
+  });
+  if (spotify.error) throw spotify.error;
+  assert.equal(spotify.status, 0, 'Packaged Spotify engine did not exit cleanly');
+  assert.deepEqual(JSON.parse(spotify.stdout), { requestId: 1, protocol: 1, ok: false, code: 'SignIn' });
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env.ARCHIVETUNE_DISABLE_NATIVE_CORE;
   const result = spawnSync(binary, [__filename, '--inside', resourceDir], { env, stdio: 'inherit', timeout: 30_000 });

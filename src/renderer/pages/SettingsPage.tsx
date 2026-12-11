@@ -1900,7 +1900,7 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between flex-wrap gap-3">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold text-on-surface-variant">Download format:</span>
-                      {(['flac', 'mp3', 'opus'] as const).map((fmt) => (
+                      {(['original', 'flac', 'mp3', 'opus'] as const).map((fmt) => (
                         <button
                           key={fmt}
                           onClick={() => setDesktopSetting({ downloadFormat: fmt })}

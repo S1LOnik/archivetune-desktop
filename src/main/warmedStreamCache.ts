@@ -10,6 +10,7 @@ export interface WarmedStreamResult {
   actualSource: string;
   originalSource: string;
   qualityLabel: string;
+  codec?: string;
   lossless: boolean;
   switched: boolean;
   switchedReason?: string;

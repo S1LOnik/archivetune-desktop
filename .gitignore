@@ -7,7 +7,8 @@ rust-wasm/target/
 .DS_Store
 *.sock
 
-native/spotify/build/
+/native/spotify/target/
+/native/.spotify-resources/
 /.wave2/
 /native/.core-build/
 /native/.core-resources/

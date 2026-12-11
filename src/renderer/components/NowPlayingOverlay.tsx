@@ -1,3 +1,4 @@
+import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   X,
@@ -232,7 +233,7 @@ export default function NowPlayingOverlay() {
   const [selectedShareLines, setSelectedShareLines] = useState<number[]>([]);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
-  const [downloadFormat, setDownloadFormat] = useState<'mp3' | 'flac' | 'opus'>(() => useUIStore.getState().downloadFormat);
+  const [downloadFormat, setDownloadFormat] = useState<DownloadFormat>(() => useUIStore.getState().downloadFormat);
   const [downloadState, setDownloadState] = useState<'idle' | 'downloading' | 'done' | 'error'>(
     'idle'
   );
@@ -366,7 +367,7 @@ export default function NowPlayingOverlay() {
   const handleDownload = async () => {
     if (downloadState === 'downloading' || !currentTrack) return;
     setDownloadState('downloading');
-    setDownloadMsg(`Saving ${downloadFormat.toUpperCase()}...`);
+    setDownloadMsg('Saving audio…');
     try {
       const { embedMetadataAndLyrics } = useUIStore.getState();
       let lrcContent: string | undefined;
@@ -388,7 +389,7 @@ export default function NowPlayingOverlay() {
       const res = await downloadCurrentTrack(downloadFormat, lrcContent);
       if (res?.ok) {
         setDownloadState('done');
-        setDownloadMsg([res.filePath ? `Saved: ${res.filePath}` : 'File saved', res.warning].filter(Boolean).join(' · '));
+        setDownloadMsg([res.attribution && downloadAudioLabel(res.attribution), res.filePath ? `Saved: ${res.filePath}` : 'File saved', res.warning].filter(Boolean).join(' · '));
         setTimeout(() => setDownloadState('idle'), 5000);
       } else {
         setDownloadState('error');
@@ -698,9 +699,12 @@ export default function NowPlayingOverlay() {
           <select
             value={downloadFormat}
             aria-label="Download format"
-            onChange={(e) => setDownloadFormat(e.target.value as 'mp3' | 'flac' | 'opus')}
+            onChange={(e) => setDownloadFormat(e.target.value as DownloadFormat)}
             className="bg-transparent text-[11px] font-bold text-primary pl-2.5 pr-1 py-1 outline-none cursor-pointer"
           >
+            <option value="original" className="bg-surface text-on-surface">
+              Original
+            </option>
             <option value="mp3" className="bg-surface text-on-surface">
               MP3 320
             </option>
