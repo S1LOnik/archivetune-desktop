@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AcousticAuditReport, AutoMixAnalysis } from './automix';
+import type { AcousticSpectrogram } from '../shared/acousticAudit';
 
 type FftExports = {
   memory: WebAssembly.Memory;
@@ -113,7 +114,6 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
   const { re, im, hann, transform } = createFft(fftSize);
   const flux: number[] = [];
   const energyCurve: number[] = [];
-  const vocalCurve: number[] = [];
 
   const vocalLowBin = Math.max(1, Math.floor((300 * fftSize) / analysisRate));
   const vocalHighBin = Math.min(numBins - 1, Math.floor((3400 * fftSize) / analysisRate));
@@ -121,8 +121,6 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
 
   let sqSum = 0;
   let curveSamples = 0;
-  let bandSum = 0;
-  let totalSum = 0;
   let onsetMs = 0;
   let onsetFound = false;
 
@@ -136,20 +134,22 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
     curveSamples++;
     if (curveSamples >= curveStepSamples) {
       energyCurve.push(Math.sqrt(sqSum / curveSamples));
-      vocalCurve.push(totalSum > 1e-6 ? bandSum / totalSum : 0);
       sqSum = 0;
       curveSamples = 0;
-      bandSum = 0;
-      totalSum = 0;
     }
   }
 
+  const vocalMagnitudes = new Float64Array(energyCurve.length);
+  const totalMagnitudes = new Float64Array(energyCurve.length);
   for (let offset = 0; offset + fftSize <= samples.length; offset += hop) {
     for (let i = 0; i < fftSize; i++) {
       re[i] = samples[offset + i] * hann[i];
     }
     transform();
+    const bucket = Math.min(energyCurve.length - 1, Math.floor((offset + hop) / curveStepSamples));
     let f = 0;
+    let bandSum = 0;
+    let totalSum = 0;
     for (let b = 0; b < numBins; b++) {
       const m = Math.sqrt(re[b] * re[b] + im[b] * im[b]);
       const d = m - prevMag[b];
@@ -158,8 +158,14 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
       totalSum += m;
       if (b >= vocalLowBin && b <= vocalHighBin) bandSum += m;
     }
+    if (bucket >= 0) {
+      vocalMagnitudes[bucket] += bandSum;
+      totalMagnitudes[bucket] += totalSum;
+    }
     flux.push(f);
   }
+  const vocalCurve = Array.from(totalMagnitudes, (total, bucket) =>
+    total > 1e-6 ? vocalMagnitudes[bucket] / total : 0);
 
   // Autocorrelation on Spectral Flux to estimate BPM cleanly in [70..175]
   const fps = analysisRate / hop;
@@ -204,6 +210,35 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
   const firstDownbeatMs = Math.round((peakIdx / fps) * 1000);
 
   return { bpm, beatConfidence, beatIntervalMs, firstDownbeatMs, onsetMs, energyCurve, vocalCurve };
+}
+
+export function computeSpectrogram(
+  samples: Float32Array, sampleRate: number, startSec: number,
+): AcousticSpectrogram | undefined {
+  const size = 4096;
+  if (samples.length < size || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
+  const hop = size / 2;
+  const frameCount = Math.ceil((samples.length - size) / hop) + 1;
+  const columns = Math.min(frameCount, 160);
+  const rows = 96;
+  const intensity = new Uint8Array(columns * rows);
+  const binRows = Uint8Array.from({ length: hop + 1 }, (_, bin) =>
+    Math.min(rows - 1, Math.floor(bin * rows / hop)));
+  const { re, im, hann, transform } = createFft(size);
+  for (let frame = 0; frame < frameCount; frame++) {
+    const offset = frame * hop;
+    const column = Math.floor(frame * columns / frameCount);
+    for (let i = 0; i < size; i++) re[i] = (samples[offset + i] ?? 0) * hann[i];
+    transform();
+    for (let bin = 0; bin <= hop; bin++) {
+      const power = re[bin] ** 2 + im[bin] ** 2;
+      const db = 10 * Math.log10(power * (4 / size) ** 2);
+      const value = Math.round(Math.max(0, Math.min(1, (db + 90) / 90)) * 255);
+      const cell = column * rows + binRows[bin];
+      if (value > intensity[cell]) intensity[cell] = value;
+    }
+  }
+  return { columns, rows, intensity, startSec, endSec: startSec + samples.length / sampleRate, nyquistHz: sampleRate / 2 };
 }
 
 const MAX_ACOUSTIC_SAMPLES = 4_194_304;

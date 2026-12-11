@@ -33,6 +33,7 @@ export { shouldEmitPlayerEnded };
 
 export interface PlayerHooks {
   onTrackStart?: (meta: TrackPlayMeta) => void;
+  onTrackStop?: () => void;
   onProgressUpdate?: (info: { position: number; duration: number; isPlaying: boolean }) => void;
   onSeek?: (seconds: number) => void;
   onVolumeChange?: (volume: number) => void;
@@ -115,7 +116,7 @@ export const EQ_PRESETS: Record<string, number[]> = {
 function createSocketPath(deckId: 'A' | 'B'): string {
   return process.platform === 'win32'
     ? `\\\\.\\pipe\\archivetune-mpv-${process.pid}-${deckId}`
-    : path.join(os.tmpdir(), `archivetune-mpv-${process.pid}-${deckId}.sock`);
+    : path.join(os.tmpdir(), `at-${process.pid}-${deckId}.sock`);
 }
 
 function createEmptyDeck(id: 'A' | 'B'): DeckInstance {
@@ -945,65 +946,75 @@ class DualDeckMpvPlayer {
     const outRhythm = SmartDjAutomixManager.resolveRhythmSync(outMeta.id, outMeta.title, outMeta.artist, outMeta.bpm);
     const inRhythm = SmartDjAutomixManager.resolveRhythmSync(inData.meta.id, inData.meta.title, inData.meta.artist, inData.meta.bpm);
 
-    this.automixInterval = setInterval(async () => {
-      if (revision !== this.playbackRevision) {
-        this.cancelAutomix();
-        return;
-      }
-      const elapsed = Date.now() - startMs;
-      const progress = Math.min(1, elapsed / fadeMs);
-      const gains = SmartDjAutomixManager.calculateAutomixGains(progress, plan.bassSwapFraction, plan.style);
+    let tickRunning = false;
+    const isCurrent = () => revision === this.playbackRevision && this.automixInterval === interval;
+    const interval = setInterval(async () => {
+      if (!isCurrent() || tickRunning) return;
+      tickRunning = true;
+      try {
+        const elapsed = Date.now() - startMs;
+        const progress = Math.min(1, elapsed / fadeMs);
+        const gains = SmartDjAutomixManager.calculateAutomixGains(progress, plan.bassSwapFraction, plan.style);
 
-      await this.sendDeckCommand(outDeck, ['set_property', 'volume', this.mpvVolume(gains.outgoingGain)]);
-      await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume(gains.incomingGain)]);
-      if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
+        await this.sendDeckCommand(outDeck, ['set_property', 'volume', this.mpvVolume(gains.outgoingGain)]);
+        await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume(gains.incomingGain)]);
+        if (!isCurrent()) return;
 
-      if (plan.style === 'DJ_BLEND' && this.smartDjEnabled) {
-        const warp = SmartDjAutomixManager.calculateTempoWarpParameters(progress, outRhythm.bpm, inRhythm.bpm);
-        await this.sendDeckCommand(outDeck, ['set_property', 'speed', warp.outgoingSpeed * this.currentSpeed]);
-        await this.sendDeckCommand(inDeck, ['set_property', 'speed', warp.incomingSpeed * this.currentSpeed]);
-      }
-
-      if (gains.outgoingBassCut !== outDeck.bassCut || gains.outgoingLowpassHz !== outDeck.lowpassHz) {
-        outDeck.bassCut = gains.outgoingBassCut;
-        outDeck.lowpassHz = gains.outgoingLowpassHz;
-        await this.applyFiltersToDeck(outDeck);
-      }
-      if (gains.incomingBassCut !== inDeck.bassCut) {
-        inDeck.bassCut = gains.incomingBassCut;
-        await this.applyFiltersToDeck(inDeck);
-      }
-
-      if (progress >= 1 && revision === this.playbackRevision) {
-        this.cancelAutomix();
-        await this.sendDeckCommand(outDeck, ['stop']);
-        outDeck.paused = true;
-        outDeck.bassCut = false;
-        outDeck.lowpassHz = undefined;
-
-        inDeck.bassCut = false;
-        await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]);
-        await this.sendDeckCommand(inDeck, ['set_property', 'speed', this.currentSpeed]);
-        await this.applyFiltersToDeck(inDeck);
-
-        this.activeDeckId = inDeck.id;
-        this.activeMeta = inData.meta;
-        this.currentAnalysis = this.nextAnalysis;
-        this.nextPrepared = null;
-        this.nextAnalysis = null;
-        this.currentPlan = null;
-        this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
-
-        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-          this.mainWindow.webContents.send('player:automixTransition', {
-            fromTrackId: outMeta.id,
-            nextTrackId: inData.meta.id,
-            spotifyId: inData.meta.spotifyId,
-            revision,
-          });
+        if (plan.style === 'DJ_BLEND' && this.smartDjEnabled) {
+          const warp = SmartDjAutomixManager.calculateTempoWarpParameters(progress, outRhythm.bpm, inRhythm.bpm);
+          await this.sendDeckCommand(outDeck, ['set_property', 'speed', warp.outgoingSpeed * this.currentSpeed]);
+          await this.sendDeckCommand(inDeck, ['set_property', 'speed', warp.incomingSpeed * this.currentSpeed]);
         }
+
+        if (gains.outgoingBassCut !== outDeck.bassCut || gains.outgoingLowpassHz !== outDeck.lowpassHz) {
+          outDeck.bassCut = gains.outgoingBassCut;
+          outDeck.lowpassHz = gains.outgoingLowpassHz;
+          await this.applyFiltersToDeck(outDeck);
+        }
+        if (gains.incomingBassCut !== inDeck.bassCut) {
+          inDeck.bassCut = gains.incomingBassCut;
+          await this.applyFiltersToDeck(inDeck);
+        }
+
+        if (progress >= 1 && isCurrent()) {
+          await this.sendDeckCommand(outDeck, ['stop']);
+          outDeck.paused = true;
+          outDeck.bassCut = false;
+          outDeck.lowpassHz = undefined;
+
+          inDeck.bassCut = false;
+          await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]);
+          await this.sendDeckCommand(inDeck, ['set_property', 'speed', this.currentSpeed]);
+          await this.applyFiltersToDeck(inDeck);
+
+          if (!isCurrent()) return;
+          this.cancelAutomix();
+          this.activeDeckId = inDeck.id;
+          this.activeMeta = inData.meta;
+          this.currentAnalysis = this.nextAnalysis;
+          this.nextPrepared = null;
+          this.nextAnalysis = null;
+          this.currentPlan = null;
+          this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
+
+          playerHooks.onTrackStart?.(inData.meta);
+          if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+            this.mainWindow.webContents.send('player:automixTransition', {
+              fromTrackId: outMeta.id,
+              nextTrackId: inData.meta.id,
+              spotifyId: inData.meta.spotifyId,
+              revision,
+            });
+          }
+        }
+      } catch (error) {
+        if (isCurrent()) this.cancelAutomix();
+        console.warn('Automix fade failed:', error);
+      } finally {
+        tickRunning = false;
       }
     }, 65);
+    this.automixInterval = interval;
   }
 
   private cancelAutomix(): void {
@@ -1038,6 +1049,7 @@ class DualDeckMpvPlayer {
     this.cancelAnalysis(true);
     cancelPrebufferResolution();
     this.cancelAutomix();
+    playerHooks.onTrackStop?.();
     this.nextPrepared = null;
     for (const id of ['A', 'B'] as const) {
       const d = this.decks[id];
@@ -1244,7 +1256,9 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   playerInstance.prewarm();
   ipcMain.handle('player:play', async (_e, url: string, meta: TrackPlayMeta) => {
     const res = await playerInstance.play(url, meta);
-    playerHooks.onTrackStart?.(meta || { id: 'unknown' });
+    if (res.ok && playerInstance.getStatus().currentTrackId === meta?.id) {
+      playerHooks.onTrackStart?.(meta);
+    }
     return res;
   });
   ipcMain.handle('player:prebufferNext', (_e, nextData: NextQueueTrackData | null) => playerInstance.prebufferNext(nextData));

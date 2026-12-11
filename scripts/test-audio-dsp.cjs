@@ -38,14 +38,14 @@ function signal(rate, duration, frequency) {
 test('the worker transfers PCM and handles overlapping analysis jobs', async () => {
   const sampleRate = 44100;
   const samples = signal(sampleRate, 3, 440);
-  const audit = runAudioDsp({ kind: 'audit', samples, sampleRate });
+  const audit = runAudioDsp({ kind: 'audit', samples, sampleRate, startSec: 15 });
   assert.equal(samples.byteLength, 0);
 
   const mix = runAudioDsp({
     kind: 'automix', samples: signal(22050, 6, 300), sampleRate: 22050, fftSize: 1024,
   });
   const silence = runAudioDsp({
-    kind: 'audit', samples: new Float32Array(sampleRate), sampleRate,
+    kind: 'audit', samples: new Float32Array(sampleRate), sampleRate, startSec: 0,
   });
   const [report, features, silentReport] = await Promise.all([audit, mix, silence]);
   assert.equal(report.verdict, 'SUSPECTED_FAKE');
@@ -54,6 +54,28 @@ test('the worker transfers PCM and handles overlapping analysis jobs', async () 
   assert.equal(features.energyCurve.length, 12);
   assert.equal(silentReport.isTrueLossless, false);
   assert.equal(silentReport.cutoffHz, 0);
+  assert.equal(report.spectrogram.endSec, 18);
+  assert.ok(silentReport.spectrogram.intensity.every(value => value === 0));
+});
+
+test('STFT keeps tone changes in time and AutoMix measures the vocal band', () => {
+  const { analyzeAutoMixFeatures, computeSpectrogram } = require('../dist/main/audioDsp');
+  const sampleRate = 22050;
+  const pcm = new Float32Array(sampleRate * 2);
+  pcm.set(signal(sampleRate, 1, 1000));
+  pcm.set(signal(sampleRate, 1, 8000), sampleRate);
+  const spectrum = computeSpectrogram(pcm, sampleRate, 5);
+  const strongestHz = (fraction) => {
+    const column = Math.floor(spectrum.columns * fraction);
+    const levels = spectrum.intensity.subarray(column * spectrum.rows, (column + 1) * spectrum.rows);
+    return (levels.indexOf(Math.max(...levels)) + 0.5) * spectrum.nyquistHz / spectrum.rows;
+  };
+  assert.ok(Math.abs(strongestHz(0.25) - 1000) < 120);
+  assert.ok(Math.abs(strongestHz(0.75) - 8000) < 120);
+  const { energyCurve, vocalCurve } = analyzeAutoMixFeatures(pcm, sampleRate, 1024);
+  assert.equal(vocalCurve.length, energyCurve.length);
+  assert.ok(vocalCurve[0] > 0.95, vocalCurve);
+  assert.ok(vocalCurve.at(-1) < 0.05, vocalCurve);
 });
 
 test('Rust exposes the Hann coefficients for each prepared FFT size', {
@@ -91,8 +113,10 @@ test('Rust and TypeScript agree across FFT sizes and frequency bands', {
     const native = require('../dist/main/audioDsp');
     for (const [sampleRate, fftSize] of [[22050, 1024], [11025, 256], [11025, 512]]) {
       const pcm = signal(sampleRate, 6, 300);
-      assert.deepEqual(native.analyzeAutoMixFeatures(pcm, sampleRate, fftSize),
-        fallback.analyzeAutoMixFeatures(pcm, sampleRate, fftSize));
+      const actual = native.analyzeAutoMixFeatures(pcm, sampleRate, fftSize);
+      const expected = fallback.analyzeAutoMixFeatures(pcm, sampleRate, fftSize);
+      assert.deepEqual({ ...actual, vocalCurve: expected.vocalCurve }, expected);
+      assert.ok(actual.vocalCurve.every((value, index) => Math.abs(value - expected.vocalCurve[index]) < 1e-5));
     }
 
     // Exercise a second resize and both classifications with meaningful cutoffs.

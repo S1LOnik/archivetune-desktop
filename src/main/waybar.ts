@@ -61,21 +61,45 @@ const state: WaybarState = {
 let lastWriteMs = 0;
 let lyricsConsumerPinned = false;
 let lyricsConsumerExpiresAt = 0;
+let lyricsDemand = false;
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+const demandListeners = new Set<(active: boolean) => void>();
+
+export function onWaybarLyricsDemand(listener: (active: boolean) => void): () => void {
+  demandListeners.add(listener);
+  return () => demandListeners.delete(listener);
+}
+
+function refreshLyricsDemand(): void {
+  if (expiryTimer) clearTimeout(expiryTimer);
+  const remainingMs = lyricsConsumerExpiresAt - Date.now();
+  expiryTimer = state.enabled && !lyricsConsumerPinned && remainingMs > 0
+    ? setTimeout(refreshLyricsDemand, remainingMs).unref()
+    : undefined;
+
+  const active = isWaybarLyricsActive();
+  if (active === lyricsDemand) return;
+  lyricsDemand = active;
+  if (!active) {
+    state.lyric = '';
+    updateWaybarLyricsSnapshot([], DEFAULT_ALIGNMENT);
+  }
+  for (const listener of demandListeners) listener(active);
+}
 
 export function setWaybarLyricsConsumerActive(active: boolean, ttlMs?: number): void {
   if (!active) {
     lyricsConsumerPinned = false;
     lyricsConsumerExpiresAt = 0;
-    return;
-  }
-  if (typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs > 0) {
+  } else if (typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs > 0) {
     lyricsConsumerExpiresAt = Math.max(lyricsConsumerExpiresAt, Date.now() + ttlMs);
   } else {
     lyricsConsumerPinned = true;
   }
+  refreshLyricsDemand();
 }
 
-export function markWaybarLyricsRequested(ttlMs = 60_000): void {
+export function markWaybarLyricsRequested(ttlMs = 10_000): void {
   setWaybarLyricsConsumerActive(true, ttlMs);
 }
 
@@ -199,6 +223,7 @@ export function flushWaybarStatus(force = false): void {
 
 export function setWaybarEnabled(enabled: boolean): void {
   state.enabled = enabled;
+  refreshLyricsDemand();
   if (enabled) {
     flushWaybarStatus(true);
   }
@@ -211,13 +236,15 @@ export function updateWaybarTrack(track: WaybarTrackMeta | null): void {
   state.syncedLyrics = [];
   state.position = 0;
   state.duration = track?.duration ?? 0;
-  flushWaybarStatus(true);
+  if (lyricsDemand) updateWaybarLyricsSnapshot([], DEFAULT_ALIGNMENT);
+  else flushWaybarStatus(true);
 }
 
 export function updateWaybarLyricsSnapshot(
   syncedLyrics: WaybarSyncedLine[],
   alignment?: Partial<WaybarAlignmentInfo>
 ): void {
+  if (!isWaybarLyricsActive() && syncedLyrics.length > 0) return;
   state.syncedLyrics = Array.isArray(syncedLyrics) ? syncedLyrics : [];
   if (alignment) {
     state.alignment = {
@@ -245,18 +272,25 @@ export function updateWaybarLyricsSnapshot(
   flushWaybarStatus(true);
 }
 
-export function updateWaybarPlayback(isPlaying: boolean, position: number, duration: number): void {
+export function updateWaybarPlayback(isPlaying: boolean, position: number, duration: number, offsetMs = 0): void {
   const statusChanged = state.isPlaying !== isPlaying;
   state.isPlaying = isPlaying;
   state.position = position;
   if (duration > 0) state.duration = duration;
-  flushWaybarStatus(statusChanged);
-}
-
-export function updateWaybarLyric(lyric: string): void {
-  if (state.lyric === lyric) return;
+  let lyric = '';
+  if (lyricsDemand && state.syncedLyrics.length) {
+    const effectivePosition = position + offsetMs / 1000;
+    for (let i = state.syncedLyrics.length - 1; i >= 0; i--) {
+      const line = state.syncedLyrics[i];
+      if (line.time <= effectivePosition) {
+        lyric = line.text;
+        break;
+      }
+    }
+  }
+  const lyricChanged = state.lyric !== lyric;
   state.lyric = lyric;
-  flushWaybarStatus(true);
+  flushWaybarStatus(statusChanged || lyricChanged);
 }
 
 export function cleanupWaybar(): void {
@@ -267,5 +301,6 @@ export function cleanupWaybar(): void {
   state.syncedLyrics = [];
   lyricsConsumerPinned = false;
   lyricsConsumerExpiresAt = 0;
+  refreshLyricsDemand();
   flushWaybarStatus(true);
 }

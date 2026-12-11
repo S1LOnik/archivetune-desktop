@@ -7,6 +7,16 @@ export type AcousticAuditVerdict =
   | 'SUSPECTED_TRANSCODE'
   | 'UNKNOWN';
 
+export interface AcousticSpectrogram {
+  columns: number;
+  rows: number;
+  /** Column-major values from -90 dBFS (0) to 0 dBFS (255), low frequencies first. */
+  intensity: Uint8Array;
+  startSec: number;
+  endSec: number;
+  nyquistHz: number;
+}
+
 export interface AcousticAuditPayload {
   verdict?: AcousticAuditVerdict | string;
   cutoffHz?: number;

@@ -16,11 +16,15 @@ import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
+import { fileURLToPath } from 'node:url';
 import { runAudioDsp } from './audioDspClient';
 import { normalizeTrackTitleNative, scoreTrackMatchNative } from './archivetuneCore';
 
 export function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer> | null> {
   if (signal?.aborted) return Promise.resolve(null);
+  if (/^file:\/\//i.test(source)) {
+    try { source = fileURLToPath(source); } catch { return Promise.resolve(null); }
+  }
   return new Promise((resolve) => {
     const args: string[] = ['-v', 'quiet'];
     if (startSec > 0) args.push('-ss', String(startSec));
@@ -92,7 +96,7 @@ export async function analyzeAudioForAutomix(trackId: string, sourceUrlOrPath: s
 
   const storeDir = getAutomixStoreDir();
   const safeHash = crypto.createHash('md5').update(trackId).digest('hex');
-  const cacheFile = path.join(storeDir, `${safeHash}.json`);
+  const cacheFile = path.join(storeDir, `v2-${safeHash}.json`);
 
   try {
     if (fs.existsSync(cacheFile)) {
@@ -102,7 +106,8 @@ export async function analyzeAudioForAutomix(trackId: string, sourceUrlOrPath: s
     }
   } catch { /* ignore */ }
 
-  const isLocal = !/^https?:\/\//i.test(sourceUrlOrPath) && fs.existsSync(sourceUrlOrPath);
+  const isLocal = /^file:\/\//i.test(sourceUrlOrPath) ||
+    (!/^https?:\/\//i.test(sourceUrlOrPath) && fs.existsSync(sourceUrlOrPath));
   const analysisRate = isLocal ? 22050 : 11025;
   const fftSize = isLocal ? 1024 : 512;
 
@@ -730,6 +735,7 @@ export interface AcousticAuditReport {
   sampleRate: number;
   highBandEnergyRatio: number;
   isTrueLossless: boolean;
+  spectrogram?: import('../shared/acousticAudit').AcousticSpectrogram;
 }
 
 export async function auditTrackAcousticQuality(sourceUrlOrPath: string): Promise<AcousticAuditReport | null> {
@@ -738,7 +744,7 @@ export async function auditTrackAcousticQuality(sourceUrlOrPath: string): Promis
   if (!samples || samples.length < 4096 * 4) {
     const fallbackSamples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, 0);
     if (!fallbackSamples || fallbackSamples.length < 4096 * 2) return null;
-    return runAudioDsp({ kind: 'audit', samples: fallbackSamples, sampleRate });
+    return runAudioDsp({ kind: 'audit', samples: fallbackSamples, sampleRate, startSec: 0 });
   }
-  return runAudioDsp({ kind: 'audit', samples, sampleRate });
+  return runAudioDsp({ kind: 'audit', samples, sampleRate, startSec: 15 });
 }

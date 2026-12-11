@@ -129,18 +129,25 @@ let cachedAddon: AtNapiAddon | null | undefined;
 let loadWarned = false;
 
 function resolveAddonCandidates(): string[] {
-  const candidates = [
+  const appRoot = path.resolve(__dirname, '../..');
+  if (path.basename(appRoot) === 'app.asar') {
+    return [path.join(path.dirname(appRoot), 'native', 'at_napi.node')];
+  }
+  return [
+    path.join(appRoot, 'native', '.core-resources', 'at_napi.node'),
     path.resolve(__dirname, 'at_napi.node'),
     path.resolve(__dirname, '../../native/at_napi.node'),
     path.resolve(__dirname, '../native/at_napi.node'),
     path.resolve(process.cwd(), 'native/at_napi.node'),
   ];
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath) {
-    candidates.push(path.join(resourcesPath, 'native', 'at_napi.node'));
-  }
-  return candidates;
 }
+
+const requiredExports: (keyof AtNapiAddon)[] = [
+  'coreVersion', 'normalizeTrackTitle', 'scoreTrackMatch', 'romanizeText', 'exportConnectTsTypes',
+  'parsePairingUri', 'computeEffectivePosition', 'rankConnectEndpoints', 'generateNoiseKeypair',
+  'spake2RoundtripDeriveKey', 'QueueCrdtHandle', 'ClockSyncHandle', 'mergeRemoteHistoryJson',
+  'aggregateUnifiedStatsJson', 'normalizeHistoryTrackKey', 'alignLyricsToAudio',
+];
 
 export function loadAtNapi(): AtNapiAddon | null {
   if (process.env.ARCHIVETUNE_DISABLE_NATIVE_CORE === '1') {
@@ -150,15 +157,18 @@ export function loadAtNapi(): AtNapiAddon | null {
     return cachedAddon;
   }
 
-  for (const candidate of resolveAddonCandidates()) {
+  const candidates = resolveAddonCandidates();
+  for (const candidate of candidates) {
     try {
       if (!fs.existsSync(candidate)) continue;
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const loaded = require(candidate) as AtNapiAddon;
-      if (loaded && typeof loaded.coreVersion === 'function') {
+      if (loaded && requiredExports.every(key => typeof loaded[key] === 'function') &&
+          typeof loaded.CacheStoreHandle?.open === 'function' &&
+          typeof loaded.CacheStoreHandle?.openInMemory === 'function') {
         cachedAddon = loaded;
         return cachedAddon;
       }
+      throw new Error('Required native exports are missing');
     } catch (err) {
       if (!loadWarned) {
         loadWarned = true;
@@ -169,7 +179,7 @@ export function loadAtNapi(): AtNapiAddon | null {
 
   if (!loadWarned) {
     loadWarned = true;
-    console.warn('[archivetuneCore] at_napi.node not found; using TypeScript fallbacks.');
+    console.warn(`[archivetuneCore] at_napi.node not found; using TypeScript fallbacks. Checked: ${candidates.join(', ')}`);
   }
   cachedAddon = null;
   return null;

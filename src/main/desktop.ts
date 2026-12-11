@@ -17,22 +17,6 @@ import { fileURLToPath } from 'url';
 import { getDb, updateSettings } from './db';
 import { getWaybarStateSnapshot, markWaybarLyricsRequested, updateWaybarLyricsSnapshot } from './waybar';
 
-const waybarLyricsDemandListeners = new Set<() => void>();
-export function onWaybarLyricsDemand(listener: () => void): () => void {
-  waybarLyricsDemandListeners.add(listener);
-  return () => waybarLyricsDemandListeners.delete(listener);
-}
-export function notifyWaybarLyricsDemand(): void {
-  markWaybarLyricsRequested(60_000);
-  for (const listener of waybarLyricsDemandListeners) {
-    try {
-      listener();
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
 const DISCORD_CLIENT_ID = '1219655712830816306';
 
 interface TrackPresenceInfo {
@@ -221,7 +205,6 @@ export class DesktopIntegration {
   private setupMpris(): void {
     if (process.platform !== 'linux' || !getDb().settings.mprisEnabled) return;
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const MprisPlayer = require('mpris-service');
       this.mprisPlayer = MprisPlayer({
         name: 'archivetune',
@@ -267,7 +250,7 @@ export class DesktopIntegration {
           return;
         }
         if (req.method === 'GET' && (req.url === '/api/v1/lyrics' || req.url === '/api/v1/waybar')) {
-          notifyWaybarLyricsDemand();
+          markWaybarLyricsRequested();
           const wb = getWaybarStateSnapshot();
           res.end(JSON.stringify({
             track: wb.track,

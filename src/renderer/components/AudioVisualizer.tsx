@@ -113,6 +113,7 @@ export default memo(function AudioVisualizer({
   return (
     <canvas
       ref={canvasRef}
+      aria-label="Audio visualizer"
       width={360}
       height={height}
       className={`w-full pointer-events-none ${className}`}

@@ -8,6 +8,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  NODE_OPTIONS: "--max-old-space-size=4096"
+
 jobs:
   build-linux:
     name: Build Linux (AppImage & tar.gz)
@@ -29,10 +33,13 @@ jobs:
           java-version: 17
 
       - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Build native core
+        run: npm run build:native-core
 
       - name: Build Application
         run: npm run build
@@ -40,6 +47,9 @@ jobs:
       - name: Verify build
         run: |
           npm run typecheck
+          npm run lint
+          npm test
+          ARCHIVETUNE_DISABLE_NATIVE_CORE=1 node --test tests/lyrics*test.mjs tests/connect*test.mjs
           npm run test:audio-dsp
           npm run test:source-routing
           npm run test:races
@@ -48,6 +58,15 @@ jobs:
 
       - name: Package AppImage and tar.gz
         run: npx electron-builder --linux AppImage tar.gz --x64 --publish never
+
+      - name: Verify packaged Linux native core
+        run: npm run test:native-package -- release/linux-unpacked/archivetune-desktop
+
+      - name: Test packaged application with local audio
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-x11 ffmpeg mpv xauth xvfb
+          xvfb-run -a dbus-run-session -- bash scripts/test-desktop-package.sh release/linux-unpacked/archivetune-desktop --disable-gpu
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
@@ -79,16 +98,22 @@ jobs:
           java-version: 17
 
       - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Build native core
+        run: npm run build:native-core
 
       - name: Build Application
         run: npm run build
 
       - name: Package Windows Installer & Portable
         run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Verify packaged Windows native core
+        run: npm run test:native-package -- release/win-unpacked/ArchiveTune.exe
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
@@ -120,10 +145,13 @@ jobs:
           java-version: 17
 
       - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Build native core
+        run: npm run build:native-core
 
       - name: Build Application
         run: npm run build
@@ -131,27 +159,14 @@ jobs:
       - name: Package macOS disk image
         run: npx electron-builder --mac dmg --arm64 --publish never
 
+      - name: Verify packaged macOS native core
+        run: npm run test:native-package -- release/mac-arm64/ArchiveTune.app/Contents/MacOS/ArchiveTune
+
       - name: Test packaged application with local audio
         shell: bash
         run: |
-          brew install mpv
-          at_profile="$(mktemp -d)"
-          mkdir "$at_profile/mpv"
-          printf 'ao=null\n' > "$at_profile/mpv/mpv.conf"
-          MPV_HOME="$at_profile/mpv" release/mac-arm64/ArchiveTune.app/Contents/MacOS/ArchiveTune \
-            --user-data-dir="$at_profile/profile" --remote-debugging-port=9224 > "$at_profile/app.log" 2>&1 &
-          at_pid=$!
-          trap 'kill "$at_pid" 2>/dev/null || true' EXIT
-          for attempt in {1..45}; do
-            if curl -fsS http://127.0.0.1:9224/json/list 2>/dev/null | grep -q 'renderer/index.html'; then
-              npm test -- --offline || { cat "$at_profile/app.log"; exit 1; }
-              exit 0
-            fi
-            kill -0 "$at_pid" 2>/dev/null || break
-            sleep 1
-          done
-          cat "$at_profile/app.log"
-          exit 1
+          brew install mpv ffmpeg
+          bash scripts/test-desktop-package.sh release/mac-arm64/ArchiveTune.app/Contents/MacOS/ArchiveTune
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4

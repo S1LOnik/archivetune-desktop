@@ -42,7 +42,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     readArtworkThumbnail: (imageUrl: string) => ipcRenderer.invoke('desktop:readArtworkThumbnail', imageUrl),
     setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('desktop:setCloseToTray', enabled),
     setWaybarExport: (enabled: boolean) => ipcRenderer.invoke('desktop:setWaybarExport', enabled),
-    setActiveLyric: (line: string) => ipcRenderer.send('desktop:setActiveLyric', line),
+    getLyricsDemand: (): Promise<boolean> => ipcRenderer.invoke('desktop:getLyricsDemand'),
+    onLyricsDemand: (cb: (active: boolean) => void) => {
+      const listener = (_event: unknown, active: boolean) => cb(active);
+      ipcRenderer.on('desktop:lyricsDemand', listener);
+      return () => ipcRenderer.removeListener('desktop:lyricsDemand', listener);
+    },
     getWaybarPath: () => ipcRenderer.invoke('desktop:getWaybarPath'),
   },
 

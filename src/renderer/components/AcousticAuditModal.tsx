@@ -1,11 +1,61 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Activity, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { useUIStore } from '../store';
 import type { AcousticAuditResult } from '../types/electron';
-import { formatAcousticAuditViewModel } from '../../shared/acousticAudit';
+import { formatAcousticAuditViewModel, type AcousticSpectrogram } from '../../shared/acousticAudit';
+
+function Spectrogram({ spectrum }: { spectrum: AcousticSpectrogram }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const { columns, rows, intensity, startSec, endSec, nyquistHz } = spectrum;
+
+  useEffect(() => {
+    const context = canvas.current?.getContext('2d');
+    if (!context) return;
+    const pixels = context.createImageData(columns, rows);
+    for (let x = 0; x < columns; x++) {
+      for (let y = 0; y < rows; y++) {
+        const level = intensity[x * rows + (rows - 1 - y)] / 255;
+        const i = (y * columns + x) * 4;
+        pixels.data[i] = 18 + 237 * level ** 1.8;
+        pixels.data[i + 1] = 12 + 218 * level ** 2.8;
+        pixels.data[i + 2] = 37 + 135 * level;
+        pixels.data[i + 3] = 255;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+  }, [columns, rows, intensity]);
+
+  return (
+    <figure className="space-y-2 text-xs text-on-surface-variant">
+      <figcaption className="flex flex-wrap justify-between gap-x-3">
+        <span className="font-semibold text-on-surface">2D STFT spectrogram</span>
+        <span>−90 to 0 dBFS</span>
+      </figcaption>
+      <div className="flex gap-2">
+        <div className="flex flex-col items-end justify-between tabular-nums" aria-hidden="true">
+          <span>{nyquistHz / 1000} kHz</span>
+          <span>0 Hz</span>
+        </div>
+        <canvas
+          ref={canvas}
+          width={columns}
+          height={rows}
+          className="h-36 min-w-0 flex-1 rounded-lg [image-rendering:pixelated]"
+          role="img"
+          aria-label={`Spectrogram from ${startSec} to ${endSec.toFixed(1)} seconds, 0 to ${nyquistHz / 1000} kHz, brighter colors indicate higher levels`}
+        />
+      </div>
+      <div className="flex justify-between pl-12 tabular-nums" aria-hidden="true">
+        <span>{startSec} s</span>
+        <span>{endSec.toFixed(1)} s</span>
+      </div>
+    </figure>
+  );
+}
 
 export default function AcousticAuditModal() {
-  const { auditTarget, setAuditTarget } = useUIStore();
+  const auditTarget = useUIStore(state => state.auditTarget);
+  const setAuditTarget = useUIStore(state => state.setAuditTarget);
   const [result, setResult] = useState<AcousticAuditResult | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -46,12 +96,15 @@ export default function AcousticAuditModal() {
       onClick={() => setAuditTarget(null)}
     >
       <div
-        className="w-full max-w-lg bg-surface-container   rounded-3xl shadow-2xl p-6 space-y-4"
+        className="w-full max-w-lg max-h-full overflow-y-auto bg-surface-container rounded-3xl shadow-2xl p-6 space-y-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="audit-title"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+            <h2 id="audit-title" className="text-base font-bold text-on-surface flex items-center gap-2">
               <Activity size={18} className="text-primary" />
               Acoustic Quality Auditor (FFT 4096)
             </h2>
@@ -127,6 +180,7 @@ export default function AcousticAuditModal() {
                 </div>
               </div>
             </div>
+            {result?.spectrogram && <Spectrogram spectrum={result.spectrogram} />}
           </div>
         )}
       </div>

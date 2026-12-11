@@ -29,7 +29,6 @@ import {
   cleanupWaybar,
   getWaybarJsonPath,
   setWaybarEnabled,
-  updateWaybarLyric,
   updateWaybarPlayback,
   updateWaybarTrack,
 } from './waybar';
@@ -237,9 +236,13 @@ app.whenReady().then(async () => {
       trayService?.updateTrack(track, true);
       notifyLyricsTrackReady(meta.id);
     },
+    onTrackStop: () => {
+      updateWaybarTrack(null);
+      notifyLyricsTrackReady();
+    },
     onProgressUpdate: (info) => {
       mprisService?.updatePlayback(info.isPlaying, info.position, info.duration);
-      updateWaybarPlayback(info.isPlaying, info.position, info.duration);
+      updateWaybarPlayback(info.isPlaying, info.position, info.duration, getDb().settings.lyricsOffset);
       trayService?.updatePlayback(info.isPlaying);
     },
     onSeek: (seconds) => {
@@ -416,9 +419,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('desktop:setWaybarExport', (_e, enabled: boolean) => {
     setWaybarEnabled(Boolean(enabled));
     return { ok: true };
-  });
-  ipcMain.on('desktop:setActiveLyric', (_e, line: string) => {
-    updateWaybarLyric(typeof line === 'string' ? line : '');
   });
   ipcMain.handle('desktop:getWaybarPath', () => getWaybarJsonPath());
 

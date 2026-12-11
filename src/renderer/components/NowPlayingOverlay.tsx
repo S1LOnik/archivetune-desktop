@@ -210,9 +210,14 @@ export default function NowPlayingOverlay() {
   useEffect(() => {
     const trackId = currentTrack?.id;
     const subscribeAlign = window.electronAPI?.lyrics?.onAlignmentUpdated;
-    if (!trackId || !subscribeAlign) return;
+    if (showQueue || !trackId || !subscribeAlign) return;
     return subscribeAlign((payload) => {
       if (payload.trackId !== trackId) return;
+      window.electronAPI.desktop.updateLyrics(trackId, payload.synced, {
+        tempoRatio: payload.tempoRatio,
+        offsetMs: payload.offsetMs,
+        source: payload.alignmentSource,
+      });
       setLyrics(payload.synced || []);
       setTempoRatio(typeof payload.tempoRatio === 'number' ? payload.tempoRatio : 1);
       setTrackOffsetMs(typeof payload.offsetMs === 'number' ? payload.offsetMs : 0);
@@ -221,7 +226,7 @@ export default function NowPlayingOverlay() {
       setIsTempoVariant(Boolean(payload.isTempoVariant));
       setIsRealigning(false);
     });
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, showQueue]);
   const [showDspModal, setShowDspModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedShareLines, setSelectedShareLines] = useState<number[]>([]);
@@ -240,15 +245,15 @@ export default function NowPlayingOverlay() {
 
   const displayPosition = scrubPosition ?? position;
   const effectivePosition = displayPosition + lyricsOffset / 1000;
-  const activeIndex = lyrics.reduce((acc, line, i) => {
+  const activeIndex = showQueue ? -1 : lyrics.reduce((acc, line, i) => {
     if (line.time <= effectivePosition) return i;
     return acc;
   }, -1);
 
-  const spotifyLyricsId = useSpotifyLyricsId(currentTrack);
+  const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : currentTrack);
 
   useEffect(() => {
-    if (!currentTrack) return;
+    if (!currentTrack || showQueue) return;
     let cancelled = false;
     setLyrics([]);
     setSelectedShareLines([]);
@@ -266,6 +271,11 @@ export default function NowPlayingOverlay() {
       .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId)
       .then((res) => {
         if (cancelled) return;
+        window.electronAPI.desktop.updateLyrics(currentTrack.id, res.synced, {
+          tempoRatio: res.tempoRatio,
+          offsetMs: res.offsetMs,
+          source: res.alignmentSource,
+        });
         setLyrics(res.synced || []);
         setPlainLyrics(res.plain || '');
         setLyricsSource(res.source || 'none');
@@ -283,7 +293,7 @@ export default function NowPlayingOverlay() {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId, lyricsTranslate, lyricsRomanize]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
 
   useEffect(() => {
     if (!currentTrack || !canvasEnabled || reducedMotion) {

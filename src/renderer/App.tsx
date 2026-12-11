@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -94,7 +94,26 @@ function AppContent() {
     connectStatus.activeDeviceId !== connectStatus.deviceId &&
     connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
   const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
-  const spotifyLyricsId = useSpotifyLyricsId(currentTrack);
+  const [waybarLyricsActive, setWaybarLyricsActive] = useState(false);
+  const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? currentTrack : null);
+
+  useEffect(() => {
+    const desktop = window.electronAPI?.desktop;
+    if (!desktop) return;
+    let cancelled = false;
+    let receivedUpdate = false;
+    const unsubscribe = desktop.onLyricsDemand(active => {
+      receivedUpdate = true;
+      setWaybarLyricsActive(active);
+    });
+    void desktop.getLyricsDemand().then(active => {
+      if (!cancelled && !receivedUpdate) setWaybarLyricsActive(active);
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -117,7 +136,7 @@ function AppContent() {
   const thumbnail = currentTrack?.thumbnail;
 
   useEffect(() => {
-    if (!currentTrack || !window.electronAPI?.lyrics) return;
+    if (!waybarLyricsActive || !currentTrack || !window.electronAPI?.lyrics) return;
     let cancelled = false;
     const track = currentTrack;
     const unsubscribeAlign = window.electronAPI.lyrics.onAlignmentUpdated?.((payload) => {
@@ -146,7 +165,7 @@ function AppContent() {
       cancelled = true;
       unsubscribeAlign?.();
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId, waybarLyricsActive]);
 
   useEffect(() => {
     if (!dynamicColorFromArt) return;

@@ -8,3 +8,6 @@ rust-wasm/target/
 *.sock
 
 native/spotify/build/
+/.wave2/
+/native/.core-build/
+/native/.core-resources/

@@ -1079,7 +1079,7 @@ export default function SettingsPage() {
       {/* DAILY SURFACE 4: Updates */}
       {showGroup('daily_updates') && <DesktopUpdates />}
 
-      {/* COLLAPSIBLE «Расширенные» (Advanced) SECTION */}
+      {/* Collapsible Advanced section */}
       {(!isSearching || searchResult.matchedAdvancedGroups.size > 0) && (
         <div className="space-y-4">
           <button
@@ -1859,6 +1859,9 @@ export default function SettingsPage() {
                       <span className="text-sm font-medium text-on-surface">Waybar / Hyprland Live JSON &amp; Lyrics</span>
                       <p className="text-xs text-on-surface-variant truncate">
                         Exports to <span className="font-mono text-primary">{waybarPath}</span>
+                      </p>
+                      <p className="text-xs text-on-surface-variant">
+                        For live lyrics, poll <code>/api/v1/waybar</code> with the Local Control API enabled.
                       </p>
                     </div>
                     <button

@@ -11,6 +11,8 @@
  */
 
 import { BrowserWindow, ipcMain } from 'electron';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import https from 'https';
 import http from 'http';
 import { version } from '../../package.json';
@@ -33,12 +35,11 @@ import {
   saveLyricsAlignment,
 } from './db';
 import { decodePcmSegment } from './automix';
-import { onWaybarLyricsDemand } from './desktop';
 import { playerInstance } from './player';
 import { getValidSpotifyTokenOrNull } from './spotify';
 import { spotifyTrackId } from './spotifyNative';
-import { alignLyricsToAudioNative, romanizeTextNative } from './archivetuneCore';
-import { isWaybarLyricsActive, updateWaybarLyricsSnapshot } from './waybar';
+import { romanizeTextNative, type alignLyricsToAudioNative } from './archivetuneCore';
+import { isWaybarLyricsActive, onWaybarLyricsDemand } from './waybar';
 
 export interface LyricWord {
   text: string;
@@ -873,7 +874,38 @@ interface ActiveLyricsContext {
 const baseLyricsByTrackId = new Map<string, ActiveLyricsContext>();
 let activeLyricsContext: ActiveLyricsContext | null = null;
 let overlayLyricsVisible = false;
-const level2InFlight = new Set<string>();
+let level2InFlight: { trackId: string; controller: AbortController } | undefined;
+
+function cancelLevel2(trackId?: string): void {
+  if (!level2InFlight || (trackId && level2InFlight.trackId !== trackId)) return;
+  const { controller } = level2InFlight;
+  level2InFlight = undefined;
+  controller.abort();
+}
+
+function alignInWorker(
+  args: Parameters<typeof alignLyricsToAudioNative>,
+  signal: AbortSignal
+): Promise<ReturnType<typeof alignLyricsToAudioNative>> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const worker = new Worker(path.join(__dirname, 'lyricsAlignmentWorker.js'), {
+      workerData: args,
+      transferList: [args[0].buffer as ArrayBuffer],
+    });
+    const abort = () => {
+      void worker.terminate();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', code => {
+      signal.removeEventListener('abort', abort);
+      reject(new Error(`Lyrics alignment worker exited before sending a result (code ${code})`));
+    });
+  });
+}
 let waybarDemandUnsub: (() => void) | null = null;
 
 function rememberBaseLyricsContext(ctx: ActiveLyricsContext): void {
@@ -882,7 +914,7 @@ function rememberBaseLyricsContext(ctx: ActiveLyricsContext): void {
     if (oldestKey) baseLyricsByTrackId.delete(oldestKey);
   }
   baseLyricsByTrackId.set(ctx.trackId, ctx);
-  activeLyricsContext = ctx;
+  if (playerInstance.getStatus().currentTrackId === ctx.trackId) activeLyricsContext = ctx;
 }
 
 function clampTempoRatio(ratio: number): number {
@@ -954,17 +986,6 @@ function buildAlignedLyricsResult(
 }
 
 function broadcastAlignmentUpdate(payload: LyricsAlignmentUpdatePayload): void {
-  const status = playerInstance.getStatus();
-  if (
-    payload.synced.length > 0 &&
-    (status.currentTrackId === payload.trackId || activeLyricsContext?.trackId === payload.trackId)
-  ) {
-    updateWaybarLyricsSnapshot(payload.synced, {
-      tempoRatio: payload.tempoRatio,
-      offsetMs: payload.offsetMs,
-      source: payload.alignmentSource,
-    });
-  }
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send('lyrics:alignmentUpdated', payload);
@@ -992,28 +1013,27 @@ async function runLevel2AlignmentForContext(
   if (ctx.baseResult.synced.length < 3) {
     return { ok: false, reason: 'insufficient_synced_lines' };
   }
-  if (level2InFlight.has(ctx.trackId)) {
+  if (level2InFlight?.trackId === ctx.trackId) {
     return { ok: false, reason: 'already_in_flight' };
   }
 
   const status = playerInstance.getStatus();
-  if (!status.currentUrl || (status.currentTrackId && status.currentTrackId !== ctx.trackId)) {
+  if (!status.currentUrl || status.currentTrackId !== ctx.trackId) {
     return { ok: false, reason: 'audio_stream_not_ready' };
   }
 
-  level2InFlight.add(ctx.trackId);
+  cancelLevel2();
+  const job = { trackId: ctx.trackId, controller: new AbortController() };
+  const { signal } = job.controller;
+  level2InFlight = job;
   try {
     const trackDurationSec = status.duration > 0 ? status.duration : ctx.duration;
     const sampleRate = 11025;
     const decodeSec = Math.min(360, Math.max(45, Math.ceil(trackDurationSec || 240)));
-    const pcm = await decodePcmSegment(status.currentUrl, decodeSec, sampleRate, 0);
+    const pcm = await decodePcmSegment(status.currentUrl, decodeSec, sampleRate, 0, signal);
+    signal.throwIfAborted();
     if (!pcm || pcm.length === 0) {
       return { ok: false, reason: 'pcm_decode_failed' };
-    }
-
-    // Abort applying results if the user skipped to a different track while decoding.
-    if (activeLyricsContext?.trackId !== ctx.trackId && !forceRealign) {
-      return { ok: false, reason: 'track_superseded' };
     }
 
     const trackDurationMs =
@@ -1026,13 +1046,17 @@ async function runLevel2AlignmentForContext(
     }
 
     const initialRatio = persisted?.tempoRatio ?? ctx.initialTempoRatio ?? 1;
-    const { result: aligned, engine } = alignLyricsToAudioNative(
-      pcm,
-      sampleRate,
-      intervals,
-      trackDurationMs,
-      initialRatio
+    const { result: aligned, engine } = await alignInWorker(
+      [pcm, sampleRate, intervals, trackDurationMs, initialRatio], signal
     );
+    signal.throwIfAborted();
+    const current = playerInstance.getStatus();
+    if (current.currentTrackId !== ctx.trackId || current.currentUrl !== status.currentUrl) {
+      return { ok: false, reason: 'track_superseded' };
+    }
+    if (!forceRealign && !getDb().settings.lyricsAudioAlignEnabled) {
+      return { ok: false, reason: 'lazy_gate_closed' };
+    }
 
     const safeRatio = clampTempoRatio(aligned.tempoRatio);
     const safeOffset = Math.round(aligned.offsetMs);
@@ -1063,33 +1087,42 @@ async function runLevel2AlignmentForContext(
     broadcastAlignmentUpdate(payload);
     return { ok: true, payload };
   } catch (err) {
+    if (signal.aborted) return { ok: false, reason: 'cancelled' };
     console.warn('[LyricsAlign] Level 2 failed:', err);
     return { ok: false, reason: err instanceof Error ? err.message : 'align_error' };
   } finally {
-    level2InFlight.delete(ctx.trackId);
+    if (level2InFlight === job) level2InFlight = undefined;
   }
 }
 
 export function notifyLyricsTrackReady(trackId?: string): void {
-  if (!activeLyricsContext) return;
-  if (trackId && activeLyricsContext.trackId !== trackId) return;
-  void runLevel2AlignmentForContext(activeLyricsContext, false);
+  if (level2InFlight?.trackId !== trackId) cancelLevel2();
+  activeLyricsContext = trackId ? (baseLyricsByTrackId.get(trackId) ?? null) : null;
+  if (activeLyricsContext) void runLevel2AlignmentForContext(activeLyricsContext, false);
+}
+
+function updateSurfaceDemand(): void {
+  if (!overlayLyricsVisible && !isWaybarLyricsActive()) {
+    cancelLevel2();
+  } else if (activeLyricsContext) {
+    void runLevel2AlignmentForContext(activeLyricsContext, false);
+  }
 }
 
 export function setupLyricsIPC(): void {
   if (!waybarDemandUnsub) {
-    waybarDemandUnsub = onWaybarLyricsDemand(() => {
-      if (activeLyricsContext) {
-        void runLevel2AlignmentForContext(activeLyricsContext, false);
+    waybarDemandUnsub = onWaybarLyricsDemand(active => {
+      updateSurfaceDemand();
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('desktop:lyricsDemand', active);
       }
     });
   }
 
+  ipcMain.handle('desktop:getLyricsDemand', () => isWaybarLyricsActive());
   ipcMain.on('lyrics:setOverlayOpen', (_e, open: boolean) => {
     overlayLyricsVisible = Boolean(open);
-    if (overlayLyricsVisible && activeLyricsContext) {
-      void runLevel2AlignmentForContext(activeLyricsContext, false);
-    }
+    updateSurfaceDemand();
   });
 
   ipcMain.handle(
@@ -1100,6 +1133,7 @@ export function setupLyricsIPC(): void {
       patch: { tempoRatio?: number; offsetMs?: number; alignmentSource?: AlignmentSource }
     ): LyricsAlignmentUpdatePayload | null => {
       if (!trackId) return null;
+      cancelLevel2(trackId);
       const ctx = baseLyricsByTrackId.get(trackId) ?? (activeLyricsContext?.trackId === trackId ? activeLyricsContext : null);
       const existing = getLyricsAlignment(trackId);
       const tempoRatio = clampTempoRatio(
@@ -1139,6 +1173,7 @@ export function setupLyricsIPC(): void {
 
   ipcMain.handle('lyrics:resetAlignment', (_e, trackId: string): LyricsAlignmentUpdatePayload | null => {
     if (!trackId) return null;
+    cancelLevel2(trackId);
     deleteLyricsAlignment(trackId);
     const ctx = baseLyricsByTrackId.get(trackId) ?? (activeLyricsContext?.trackId === trackId ? activeLyricsContext : null);
     if (!ctx) {

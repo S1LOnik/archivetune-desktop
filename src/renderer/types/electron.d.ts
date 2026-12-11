@@ -137,6 +137,7 @@ export interface AcousticAuditResult {
   bitrateKbps?: number;
   declaredLossless?: boolean;
   summary?: string;
+  spectrogram?: import('../../shared/acousticAudit').AcousticSpectrogram;
 }
 
 export interface SavedYouTubeAccountPublic {
@@ -338,7 +339,8 @@ declare global {
         readArtworkThumbnail: (imageUrl: string) => Promise<string | null>;
         setCloseToTray: (enabled: boolean) => Promise<{ ok: boolean }>;
         setWaybarExport: (enabled: boolean) => Promise<{ ok: boolean }>;
-        setActiveLyric: (line: string) => void;
+        getLyricsDemand: () => Promise<boolean>;
+        onLyricsDemand: (cb: (active: boolean) => void) => () => void;
         getWaybarPath: () => Promise<string>;
       };
       db: {
