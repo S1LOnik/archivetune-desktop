@@ -12,8 +12,12 @@ async function verifyPackagedCore() {
   const main = path.join(app, 'dist', 'main');
   const core = require(path.join(main, 'archivetuneCore.js'));
   assert.ok(core.isNativeCoreLoaded());
-  assert.equal(core.loadAtNapi(), require(addonPath));
+  const addon = core.loadAtNapi();
+  assert.equal(addon, require(addonPath));
   assert.match(core.getCoreVersion(), /^\d+\.\d+\.\d+/);
+  for (const name of ['auditAudioFile', 'generateSpectrogram', 'generateSpectrogramFromPcm']) {
+    assert.equal(typeof addon[name], 'function', name);
+  }
   const args = [
     new Float32Array(24_000), 8000, [{ startMs: 200, endMs: 700 }, { startMs: 1200, endMs: 2000 }], 3000,
   ];
@@ -29,8 +33,13 @@ async function verifyPackagedCore() {
   assert.ok(core.openCacheStore());
   if (process.platform === 'linux') require(path.join(app, 'node_modules', 'mpris-service'));
   const { runAudioDsp } = require(path.join(main, 'audioDspClient.js'));
-  const report = await runAudioDsp({ kind: 'audit', samples: new Float32Array(22050), sampleRate: 22050, startSec: 0 });
-  assert.ok(report.spectrogram.intensity.length > 0);
+  const sampleRate = 22050;
+  const samples = Float32Array.from({ length: sampleRate }, (_, i) => Math.sin(2 * Math.PI * 440 * i / sampleRate) * 0.25);
+  const expected = addon.generateSpectrogramFromPcm(samples, sampleRate, 160, 96, 'Full');
+  const report = await runAudioDsp({ kind: 'audit', samples, sampleRate, startSec: 5 });
+  assert.deepEqual(report.spectrogram.intensity, Uint8Array.from(expected.pixels));
+  assert.equal(report.spectrogram.maxFreqHz, expected.maxFreqHz);
+  assert.equal(report.spectrogram.endSec, 6);
   console.log(`Packaged ArchiveTune Core ${core.getCoreVersion()} loaded from ${addonPath}`);
 }
 
@@ -47,6 +56,8 @@ if (executable === '--inside') {
   for (const file of ['at_napi.node', 'COPYING', 'SOURCE.txt', 'archivetune-core-source.tar.gz']) {
     assert.ok(fs.statSync(path.join(resourceDir, 'native', file)).size > 0, file);
   }
+  const revision = fs.readFileSync(path.join(__dirname, '../native/core-revision.txt'), 'utf8').trim();
+  assert.ok(fs.readFileSync(path.join(resourceDir, 'native', 'SOURCE.txt'), 'utf8').includes(revision));
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env.ARCHIVETUNE_DISABLE_NATIVE_CORE;
   const result = spawnSync(binary, [__filename, '--inside', resourceDir], { env, stdio: 'inherit', timeout: 30_000 });

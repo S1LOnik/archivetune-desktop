@@ -1,3 +1,4 @@
+import type { AcousticAuditResult } from '../../shared/acousticAudit';
 import type { UpdateState } from '../../shared/desktopUpdater';
 import type {
   ConnectServerStatus,
@@ -115,29 +116,6 @@ export interface AutoMixPlan {
   filterSweep: boolean;
   compatibilityScore: number;
   reason: string;
-}
-
-export interface AcousticAuditResult {
-  verdict:
-    | 'TRUE_LOSSLESS'
-    | 'UPSCALED_LOSSY'
-    | 'SUSPECTED_FAKE'
-    | 'VERIFIED_LOSSLESS'
-    | 'HIGH_QUALITY_LOSSY'
-    | 'SUSPECTED_TRANSCODE'
-    | 'UNKNOWN';
-  cutoffHz: number;
-  rollOffHz: number;
-  nyquistHz?: number;
-  sampleRate: number;
-  highBandEnergyRatio?: number;
-  isTrueLossless?: boolean;
-  codec?: string;
-  bitDepth?: number;
-  bitrateKbps?: number;
-  declaredLossless?: boolean;
-  summary?: string;
-  spectrogram?: import('../../shared/acousticAudit').AcousticSpectrogram;
 }
 
 export interface SavedYouTubeAccountPublic {

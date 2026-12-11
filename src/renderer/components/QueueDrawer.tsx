@@ -1,3 +1,4 @@
+import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -43,7 +44,7 @@ export default function QueueDrawer() {
 
   const handleSaveAsPlaylist = () => {
     if (queue.length === 0) return;
-    const name = `Queue from ${new Date().toLocaleDateString('en')}`;
+    const name = `Queue from ${new Date().toLocaleDateString(INTERFACE_LOCALE)}`;
     savePlaylist({
       id: `local:queue:${Date.now()}`,
       name,

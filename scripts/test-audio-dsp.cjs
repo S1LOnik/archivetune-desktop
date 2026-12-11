@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { runAudioDsp } = require('../dist/main/audioDspClient');
+const addon = require('../dist/main/archivetuneCore').loadAtNapi();
 
 const dist = path.resolve(__dirname, '../dist/main');
 const nativeBinary = path.join(dist, 'audio-dsp.wasm');
@@ -34,6 +35,63 @@ function signal(rate, duration, frequency) {
     return 0.45 * envelope * Math.sin(2 * Math.PI * frequency * seconds);
   });
 }
+
+function pcm16Wav(samples, sampleRate) {
+  const wav = Buffer.alloc(44 + samples.length * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  samples.forEach((value, i) => wav.writeInt16LE(Math.round(value * 32767), 44 + i * 2));
+  return wav;
+}
+
+test('Local file audit transfers native verdict, metrics and row-major spectrogram', async () => {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'archivetune-audit-'));
+  try {
+    const filePath = path.join(temporary, 'tones.wav');
+    const sampleRate = 44100;
+    await writeFile(filePath, pcm16Wav(signal(sampleRate, 3, 440), sampleRate));
+    const report = await runAudioDsp({ kind: 'audit-file', filePath });
+    if (!addon) {
+      assert.equal(report, null);
+      return;
+    }
+
+    const expected = addon.auditAudioFile(filePath);
+    const nativeSpectrum = addon.generateSpectrogram(filePath, 160, 96, 'Full');
+    const { spectrogram, declaredLossless, ...metrics } = report;
+    assert.deepEqual(metrics, expected);
+    assert.equal(declaredLossless, true);
+    assert.equal(metrics.sampleRate, sampleRate);
+    assert.equal(metrics.bitDepth, 16);
+    assert.ok(metrics.cutoffHz >= 400 && metrics.cutoffHz < 800);
+    assert.equal(nativeSpectrum.layout, 'row-major-top-to-bottom-high-to-low');
+    assert.deepEqual(spectrogram, {
+      columns: nativeSpectrum.width,
+      rows: nativeSpectrum.height,
+      intensity: Uint8Array.from(nativeSpectrum.pixels),
+      minFreqHz: nativeSpectrum.minFreqHz,
+      maxFreqHz: nativeSpectrum.maxFreqHz,
+      minDb: nativeSpectrum.minDb,
+      maxDb: nativeSpectrum.maxDb,
+      startSec: 0,
+      endSec: 3,
+    });
+    assert.equal(await runAudioDsp({ kind: 'audit-file', filePath: temporary }), null);
+    assert.equal(await runAudioDsp({ kind: 'audit-file', filePath: filePath + '.missing' }), null);
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
 
 test('the worker transfers PCM and handles overlapping analysis jobs', async () => {
   const sampleRate = 44100;
@@ -67,8 +125,8 @@ test('STFT keeps tone changes in time and AutoMix measures the vocal band', () =
   const spectrum = computeSpectrogram(pcm, sampleRate, 5);
   const strongestHz = (fraction) => {
     const column = Math.floor(spectrum.columns * fraction);
-    const levels = spectrum.intensity.subarray(column * spectrum.rows, (column + 1) * spectrum.rows);
-    return (levels.indexOf(Math.max(...levels)) + 0.5) * spectrum.nyquistHz / spectrum.rows;
+    const levels = Array.from({ length: spectrum.rows }, (_, row) => spectrum.intensity[row * spectrum.columns + column]);
+    return (spectrum.rows - levels.indexOf(Math.max(...levels)) - 0.5) * spectrum.maxFreqHz / spectrum.rows;
   };
   assert.ok(Math.abs(strongestHz(0.25) - 1000) < 120);
   assert.ok(Math.abs(strongestHz(0.75) - 8000) < 120);
@@ -76,6 +134,9 @@ test('STFT keeps tone changes in time and AutoMix measures the vocal band', () =
   assert.equal(vocalCurve.length, energyCurve.length);
   assert.ok(vocalCurve[0] > 0.95, vocalCurve);
   assert.ok(vocalCurve.at(-1) < 0.05, vocalCurve);
+  const silence = analyzeAutoMixFeatures(new Float32Array(sampleRate * 3), sampleRate, 1024);
+  assert.equal(silence.bpm, 0);
+  assert.ok(silence.energyCurve.every(value => value === 0));
 });
 
 test('Rust exposes the Hann coefficients for each prepared FFT size', {

@@ -196,10 +196,13 @@ export function analyzeAutoMixFeatures(samples: Float32Array, analysisRate: numb
     }
   }
 
+  if (!onsetFound || !(bestCorr > 0)) {
+    return { bpm: 0, beatConfidence: 0, beatIntervalMs: 0, firstDownbeatMs: 0, onsetMs, energyCurve, vocalCurve };
+  }
   const bpm = Math.round(((60 * fps) / bestLag) * 10) / 10;
-  const meanPosCorr = countLags > 0 ? avgCorr / countLags : 1;
-  const beatConfidence = Math.min(1.0, Math.max(0.15, bestCorr > 0 && meanPosCorr > 0 ? bestCorr / (meanPosCorr * 3.2) : 0.35));
-  const beatIntervalMs = 60000 / Math.max(40, bpm);
+  const meanPosCorr = avgCorr / countLags;
+  const beatConfidence = Math.min(1.0, Math.max(0.15, bestCorr / (meanPosCorr * 3.2)));
+  const beatIntervalMs = 60000 / bpm;
 
   // First downbeat near flux peak in first 2 seconds
   const peakWindow = Math.min(flux.length, Math.ceil(fps * 2));
@@ -233,12 +236,15 @@ export function computeSpectrogram(
     for (let bin = 0; bin <= hop; bin++) {
       const power = re[bin] ** 2 + im[bin] ** 2;
       const db = 10 * Math.log10(power * (4 / size) ** 2);
-      const value = Math.round(Math.max(0, Math.min(1, (db + 90) / 90)) * 255);
-      const cell = column * rows + binRows[bin];
+      const value = Math.round(Math.max(0, Math.min(1, (db + 100) / 100)) * 255);
+      const cell = (rows - 1 - binRows[bin]) * columns + column;
       if (value > intensity[cell]) intensity[cell] = value;
     }
   }
-  return { columns, rows, intensity, startSec, endSec: startSec + samples.length / sampleRate, nyquistHz: sampleRate / 2 };
+  return {
+    columns, rows, intensity, startSec, endSec: startSec + samples.length / sampleRate,
+    minFreqHz: 0, maxFreqHz: sampleRate / 2, minDb: -100, maxDb: 0,
+  };
 }
 
 const MAX_ACOUSTIC_SAMPLES = 4_194_304;

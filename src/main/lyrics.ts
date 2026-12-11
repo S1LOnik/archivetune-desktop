@@ -847,13 +847,13 @@ export interface Level2GateInput {
 /**
  * Strict-lazy gate for Level 2 audio-guided lyrics alignment.
  * NEVER triggers in the background when neither NowPlayingOverlay lyrics nor
- * the Waybar/Caelestia lyrics consumer is active, unless explicitly forced.
+ * the Waybar/Caelestia lyrics consumer is active.
  */
 export function shouldRunLevel2Alignment(input: Level2GateInput): boolean {
+  if (!input.hasOverlayOpen && !input.hasWaybarConsumer) return false;
   if (input.forceRealign) return true;
   if (!input.audioAlignEnabled) return false;
   if (!input.isTempoVariant) return false;
-  if (!input.hasOverlayOpen && !input.hasWaybarConsumer) return false;
   if (input.existingAlignmentSource === 'level2' || input.existingAlignmentSource === 'manual') {
     return false;
   }
@@ -1054,8 +1054,15 @@ async function runLevel2AlignmentForContext(
     if (current.currentTrackId !== ctx.trackId || current.currentUrl !== status.currentUrl) {
       return { ok: false, reason: 'track_superseded' };
     }
-    if (!forceRealign && !getDb().settings.lyricsAudioAlignEnabled) {
+    if ((!overlayLyricsVisible && !isWaybarLyricsActive()) ||
+        (!forceRealign && !getDb().settings.lyricsAudioAlignEnabled)) {
       return { ok: false, reason: 'lazy_gate_closed' };
+    }
+
+    if (!Number.isFinite(aligned.tempoRatio) || aligned.tempoRatio <= 0 ||
+        !Number.isFinite(aligned.offsetMs) || !Number.isFinite(aligned.confidence) ||
+        aligned.confidence <= 0 || aligned.confidence > 1) {
+      return { ok: false, reason: 'insufficient_alignment_confidence' };
     }
 
     const safeRatio = clampTempoRatio(aligned.tempoRatio);

@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const sourceUrl = 'https://github.com/S1LOnik/archivetune-core.git';
-const revision = '7449e0509ceef37dc2985e5b6ce6c131327451b6';
 const root = path.resolve(__dirname, '..');
+const revision = fs.readFileSync(path.join(root, 'native', 'core-revision.txt'), 'utf8').trim();
 const checkout = path.join(root, 'native', '.core-build');
 const resources = path.join(root, 'native', '.core-resources');
 const platforms = {
@@ -49,4 +49,4 @@ fs.copyFileSync(path.join(cargoTarget, target, 'release', library), path.join(re
 fs.copyFileSync(path.join(root, 'native', 'core-license', 'COPYING'), path.join(resources, 'COPYING'));
 fs.writeFileSync(path.join(resources, 'SOURCE.txt'), `ArchiveTune Core (GPL-3.0-only)\n${sourceUrl}\nRevision: ${revision}\nTarget: ${target}\n`);
 run('git', ['archive', '--format=tar.gz', `--output=${path.join(resources, 'archivetune-core-source.tar.gz')}`, revision]);
-fs.writeFileSync(path.join(resources, 'target.json'), JSON.stringify({ platform: process.platform, arch: process.arch }));
+fs.writeFileSync(path.join(resources, 'target.json'), JSON.stringify({ platform: process.platform, arch: process.arch, revision }));

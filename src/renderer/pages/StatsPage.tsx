@@ -1,3 +1,4 @@
+import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -83,7 +84,7 @@ function formatDurationMs(ms: number): string {
 
 function formatDateTime(ms: number): string {
   try {
-    return new Date(ms).toLocaleString(undefined, {
+    return new Date(ms).toLocaleString(INTERFACE_LOCALE, {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',

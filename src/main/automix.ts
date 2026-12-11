@@ -19,6 +19,7 @@ import { execFile } from 'child_process';
 import { fileURLToPath } from 'node:url';
 import { runAudioDsp } from './audioDspClient';
 import { normalizeTrackTitleNative, scoreTrackMatchNative } from './archivetuneCore';
+import type { AcousticAuditResult } from '../shared/acousticAudit';
 
 export function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer> | null> {
   if (signal?.aborted) return Promise.resolve(null);
@@ -727,24 +728,32 @@ export const TrackMatching = {
 // 5. AcousticQualityAuditor (Direct port of AcousticQualityAuditor.kt)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export interface AcousticAuditReport {
-  verdict: 'TRUE_LOSSLESS' | 'UPSCALED_LOSSY' | 'SUSPECTED_FAKE';
-  cutoffHz: number;
-  rollOffHz: number;
-  nyquistHz: number;
-  sampleRate: number;
-  highBandEnergyRatio: number;
-  isTrueLossless: boolean;
-  spectrogram?: import('../shared/acousticAudit').AcousticSpectrogram;
-}
+export type AcousticAuditReport = AcousticAuditResult;
 
 export async function auditTrackAcousticQuality(sourceUrlOrPath: string): Promise<AcousticAuditReport | null> {
-  const sampleRate = 44100;
-  const samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, 15);
-  if (!samples || samples.length < 4096 * 4) {
-    const fallbackSamples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, 0);
-    if (!fallbackSamples || fallbackSamples.length < 4096 * 2) return null;
-    return runAudioDsp({ kind: 'audit', samples: fallbackSamples, sampleRate, startSec: 0 });
+  let native: AcousticAuditReport | null = null;
+  try {
+    const source = /^file:/i.test(sourceUrlOrPath) ? fileURLToPath(sourceUrlOrPath) : sourceUrlOrPath;
+    if (path.isAbsolute(source) || !/^[a-z][a-z\d+.-]*:/i.test(source)) {
+      native = await runAudioDsp({ kind: 'audit-file', filePath: path.resolve(source) });
+      if (native?.spectrogram) return native;
+    }
+  } catch {
+    // Decode the original source through FFmpeg when native file audit fails.
   }
-  return runAudioDsp({ kind: 'audit', samples, sampleRate, startSec: 15 });
+  const sampleRate = 44100;
+  let startSec = 15;
+  let samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, startSec);
+  if (!samples || samples.length < 4096 * 4) {
+    startSec = 0;
+    samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, startSec);
+    if (!samples || samples.length < 4096 * 2) return native;
+  }
+  try {
+    const decoded = await runAudioDsp({ kind: 'audit', samples, sampleRate, startSec });
+    return native ? { ...native, spectrogram: decoded.spectrogram } : decoded;
+  } catch (error) {
+    if (native) return native;
+    throw error;
+  }
 }

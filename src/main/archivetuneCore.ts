@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { AcousticAuditResult } from '../shared/acousticAudit';
 import {
   alignLyricsToAudioFallback,
   clampTempoRatio,
@@ -32,6 +33,18 @@ export interface CacheStoreHandleLike {
   eventsSinceJson(sinceMs: number, limit: number): string;
   upsertCacheObjectJson(recordJson: string): void;
   evictLru(maxBytes: number): number;
+}
+
+export interface NativeSpectrogram {
+  width: number;
+  height: number;
+  minFreqHz: number;
+  maxFreqHz: number;
+  minDb: number;
+  maxDb: number;
+  durationMs: bigint;
+  layout: string;
+  pixels: Buffer;
 }
 
 interface AtNapiAddon {
@@ -73,6 +86,11 @@ interface AtNapiAddon {
     trackDurationMs: number,
     initialTempoRatio?: number | null,
   ): LyricsAlignResult;
+  auditAudioFile?(filePath: string): AcousticAuditResult;
+  generateSpectrogram?(filePath: string, width: number, height: number, range: 'Full'): NativeSpectrogram;
+  generateSpectrogramFromPcm?(
+    samples: Float32Array, sampleRate: number, width: number, height: number, range: 'Full',
+  ): NativeSpectrogram;
 }
 
 export type HistorySource = 'local' | 'youtube' | 'spotify';

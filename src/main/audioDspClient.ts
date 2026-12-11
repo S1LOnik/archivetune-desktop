@@ -5,10 +5,11 @@ import type { AutoMixFeatures } from './audioDsp';
 
 type AudioInput = { samples: Float32Array<ArrayBuffer>; sampleRate: number };
 export type AudioDspJob =
+  | { kind: 'audit-file'; filePath: string }
   | (AudioInput & { kind: 'audit'; startSec: number })
   | (AudioInput & { kind: 'automix'; fftSize: number });
 
-type Result = { audit: AcousticAuditReport; automix: AutoMixFeatures };
+type Result = { 'audit-file': AcousticAuditReport | null; audit: AcousticAuditReport; automix: AutoMixFeatures };
 export type AudioDspRequest = { id: number; job: AudioDspJob };
 export type AudioDspResponse = { id: number; result: Result[keyof Result] } | { id: number; error: string };
 
@@ -53,7 +54,7 @@ export function runAudioDsp<Job extends AudioDspJob>(job: Job): Promise<Result[J
     try {
       thread.ref();
       // The decoder provides a dedicated buffer. Transfer it without copying.
-      thread.postMessage({ id, job } satisfies AudioDspRequest, [job.samples.buffer]);
+      thread.postMessage({ id, job } satisfies AudioDspRequest, 'samples' in job ? [job.samples.buffer] : []);
     } catch (error) {
       pending.delete(id);
       if (!pending.size) thread.unref();

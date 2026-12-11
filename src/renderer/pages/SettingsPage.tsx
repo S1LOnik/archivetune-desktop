@@ -1,3 +1,4 @@
+import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
 import DesktopUpdates from '../components/DesktopUpdates';
@@ -1053,7 +1054,7 @@ export default function SettingsPage() {
                   {statsSummary?.lastSyncAtMs && (
                     <>
                       {' • '}Last sync:{' '}
-                      {new Date(statsSummary.lastSyncAtMs).toLocaleTimeString([], {
+                      {new Date(statsSummary.lastSyncAtMs).toLocaleTimeString(INTERFACE_LOCALE, {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}

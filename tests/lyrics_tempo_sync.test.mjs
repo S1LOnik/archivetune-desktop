@@ -138,6 +138,8 @@ test('Level 1 metadata variant detection & clamp bounds', () => {
   assert.equal(clampTempoRatio(0.4), 0.65);
   assert.equal(clampTempoRatio(2.1), 1.6);
   assert.equal(clampTempoRatio(1.1426), 1.143);
+  assert.equal(clampTempoRatio(NaN), 1);
+  assert.equal(clampTempoRatio(Infinity), 1);
 });
 
 test('Level 1 duration mismatch scaling scales line & word timestamps and honors guards', () => {
@@ -277,18 +279,16 @@ test('Level 2 strict-lazy gate never runs when lyrics UI & Waybar are closed', (
     true
   );
 
-  // Explicit user Re-align overrides gate
-  assert.equal(
-    shouldRunLevel2Alignment({
-      audioAlignEnabled: false,
-      isTempoVariant: false,
-      hasOverlayOpen: false,
-      hasWaybarConsumer: false,
-      existingAlignmentSource: 'level2',
-      forceRealign: true,
-    }),
-    true
-  );
+  const forced = {
+    audioAlignEnabled: false,
+    isTempoVariant: false,
+    hasOverlayOpen: false,
+    hasWaybarConsumer: false,
+    existingAlignmentSource: 'level2',
+    forceRealign: true,
+  };
+  assert.equal(shouldRunLevel2Alignment(forced), false);
+  assert.equal(shouldRunLevel2Alignment({ ...forced, hasOverlayOpen: true }), true);
 });
 
 test('Waybar displays offset-adjusted lyrics only while a consumer is polling', async (t) => {

@@ -10,11 +10,14 @@ export type AcousticAuditVerdict =
 export interface AcousticSpectrogram {
   columns: number;
   rows: number;
-  /** Column-major values from -90 dBFS (0) to 0 dBFS (255), low frequencies first. */
+  /** Rows run from high to low frequency. Columns advance in time. */
   intensity: Uint8Array;
   startSec: number;
   endSec: number;
-  nyquistHz: number;
+  minFreqHz: number;
+  maxFreqHz: number;
+  minDb: number;
+  maxDb: number;
 }
 
 export interface AcousticAuditPayload {
@@ -26,10 +29,24 @@ export interface AcousticAuditPayload {
   highBandEnergyRatio?: number;
   isTrueLossless?: boolean;
   codec?: string;
+  container?: string;
   bitDepth?: number;
   bitrateKbps?: number;
   declaredLossless?: boolean;
   summary?: string;
+  reason?: string;
+  confidence?: number;
+}
+
+export interface AcousticAuditResult extends AcousticAuditPayload {
+  verdict: AcousticAuditVerdict;
+  cutoffHz: number;
+  rollOffHz: number;
+  nyquistHz: number;
+  sampleRate: number;
+  highBandEnergyRatio: number;
+  isTrueLossless: boolean;
+  spectrogram?: AcousticSpectrogram;
 }
 
 export interface AcousticAuditViewModel {
@@ -63,7 +80,8 @@ export function formatAcousticAuditViewModel(
 
   const isLosslessOk = verdict === 'TRUE_LOSSLESS' || verdict === 'VERIFIED_LOSSLESS' || raw.isTrueLossless === true;
   const isFake = verdict === 'SUSPECTED_FAKE' || verdict === 'SUSPECTED_TRANSCODE';
-  const tone: AcousticAuditViewModel['tone'] = isLosslessOk ? 'lossless' : isFake ? 'warning' : 'neutral';
+  const tone: AcousticAuditViewModel['tone'] = isLosslessOk ? 'lossless'
+    : isFake || verdict === 'UPSCALED_LOSSY' ? 'warning' : 'neutral';
 
   const cutoffKhz = formatKhz(raw.cutoffHz, 2);
   const rollOffKhz = formatKhz(raw.rollOffHz, 1);
@@ -81,10 +99,12 @@ export function formatAcousticAuditViewModel(
     }
   }
 
-  const hasCodec = typeof raw.codec === 'string' && raw.codec.trim().length > 0;
-  const codecOrStreamTitle = hasCodec ? 'Codec / Container' : 'Spectrum Analysis';
-  const codecOrStreamValue = hasCodec
-    ? `${raw.codec!.trim().toUpperCase()} ${raw.declaredLossless ? '(Lossless)' : '(Lossy)'}`
+  const codec = typeof raw.codec === 'string' ? raw.codec.trim().toUpperCase() : '';
+  const container = typeof raw.container === 'string' ? raw.container.trim().toUpperCase() : '';
+  const codecOrStreamTitle = codec ? 'Codec / Container' : 'Spectrum Analysis';
+  const declaration = raw.declaredLossless === undefined ? '' : raw.declaredLossless ? ' (Lossless)' : ' (Lossy)';
+  const codecOrStreamValue = codec
+    ? `${codec}${declaration}${container && container !== codec ? ` / ${container}` : ''}`
     : isLosslessOk
     ? 'PCM / FFT 4096 (True Lossless)'
     : isFake
@@ -93,13 +113,14 @@ export function formatAcousticAuditViewModel(
 
   const bitDepth = finiteOrNull(raw.bitDepth);
   const sampleRateValue =
-    bitDepth !== null
+    bitDepth !== null && bitDepth > 0
       ? `${sampleRateKhz} • ${bitDepth}-bit`
       : nyquistKhz !== '—'
       ? `${sampleRateKhz} • Nyquist ${nyquistKhz}`
       : sampleRateKhz;
 
-  const bitrateKbps = finiteOrNull(raw.bitrateKbps);
+  const numericBitrate = finiteOrNull(raw.bitrateKbps);
+  const bitrateKbps = numericBitrate && numericBitrate > 0 ? numericBitrate : null;
   const highBandRatio = finiteOrNull(raw.highBandEnergyRatio);
   const rollOffTitle = bitrateKbps !== null ? 'Bitrate / Roll-Off' : 'Roll-Off / HF Energy';
   const rollOffValue =

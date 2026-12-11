@@ -58,6 +58,7 @@ import type {
 
 const UDP_BEACON_PORT = 27482;
 const UDP_BEACON_INTERVAL_MS = 5000;
+const RECONNECT_GRACE_MS = 1500;
 const MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024; // 8 MB for stats sync batches
 
 interface ConnectConfigFile {
@@ -114,6 +115,7 @@ export class ConnectServer {
 
   private activeDeviceId: string | null = null;
   private desktopState: PlaybackState;
+  private reconnectTimers = new Map<string, NodeJS.Timeout>();
   private remoteStates = new Map<string, PlaybackState>();
   private connectedClients = new Map<
     string,
@@ -312,9 +314,10 @@ export class ConnectServer {
       }
       this.httpServer = null;
     }
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+    this.reconnectTimers.clear();
     this.remoteStates.clear();
-    this.activeDeviceId = this.config.deviceId;
-    this.desktopState.isActive = true;
+    this.setActiveDevice(this.config.deviceId);
     this.running = false;
     this.emitStatus();
   }
@@ -798,6 +801,7 @@ export class ConnectServer {
     // Replace any stale socket for the same deviceId immediately on connect
     // so rapid reconnects never leave duplicate or stale entries.
     this.closeStaleConnectionsForDevice(client.auth.deviceId, client.id);
+    this.clearReconnectTimer(client.auth.deviceId);
 
     // Wait for `hello` message to register device state
     this.connectedClients.set(client.id, {
@@ -814,7 +818,7 @@ export class ConnectServer {
     if (!entry) return;
     this.connectedClients.delete(client.id);
 
-    // If disconnected device was active, fall back activeDeviceId to desktop if no other client has same deviceId
+    // Keep playback ownership and state briefly so a reconnect can resume the session.
     const stillConnected = Array.from(this.connectedClients.values()).some(
       (c) => c.deviceId === entry.deviceId
     );
@@ -824,15 +828,34 @@ export class ConnectServer {
         paired.lastSeenAtMs = Date.now();
         this.saveConfig();
       }
-      this.remoteStates.delete(entry.deviceId);
-      if (this.activeDeviceId === entry.deviceId) {
-        this.activeDeviceId = this.config.deviceId;
-        this.desktopState.isActive = true;
+      if (this.remoteStates.has(entry.deviceId) || this.activeDeviceId === entry.deviceId) {
+        const timer = setTimeout(() => {
+          this.reconnectTimers.delete(entry.deviceId);
+          this.remoteStates.delete(entry.deviceId);
+          if (this.activeDeviceId === entry.deviceId) this.setActiveDevice(this.config.deviceId);
+          this.broadcastDevicesUpdate();
+          this.emitStatus();
+        }, RECONNECT_GRACE_MS);
+        this.reconnectTimers.set(entry.deviceId, timer.unref());
       }
     }
 
     this.broadcastDevicesUpdate();
     this.emitStatus();
+  }
+
+  private clearReconnectTimer(deviceId: string) {
+    const timer = this.reconnectTimers.get(deviceId);
+    if (timer) clearTimeout(timer);
+    this.reconnectTimers.delete(deviceId);
+  }
+
+  private setActiveDevice(deviceId: string) {
+    this.activeDeviceId = deviceId;
+    this.desktopState.isActive = deviceId === this.config.deviceId;
+    for (const [remoteId, state] of this.remoteStates) {
+      state.isActive = remoteId === deviceId;
+    }
   }
 
   private handleWsMessage(client: WsClient<PairedDeviceRecord>, msg: WsWireMessage) {
@@ -956,8 +979,7 @@ export class ConnectServer {
       };
       this.deliverPauseForHandoff(prevActive, pauseMsg);
     }
-    this.activeDeviceId = newActiveDeviceId;
-    this.desktopState.isActive = newActiveDeviceId === this.config.deviceId;
+    this.setActiveDevice(newActiveDeviceId);
   }
 
   private deliverPauseForHandoff(targetDeviceId: string, msg: WsPauseForHandoffMessage) {
@@ -1037,8 +1059,7 @@ export class ConnectServer {
       newActiveDeviceId: req.targetDeviceId,
     });
 
-    this.activeDeviceId = req.targetDeviceId;
-    this.desktopState.isActive = req.targetDeviceId === this.config.deviceId;
+    this.setActiveDevice(req.targetDeviceId);
     this.broadcastDevicesUpdate();
 
     const assumeMsg: WsAssumePlaybackMessage = {
@@ -1053,12 +1074,7 @@ export class ConnectServer {
       this.hooks.onAssumePlayback?.(assumeMsg);
     } else if (target!.client.sendJson(assumeMsg) === false) {
       this.handleWsDisconnect(target!.client);
-      this.activeDeviceId = oldActive;
-      this.desktopState.isActive = oldActive === this.config.deviceId;
-      const prevState = this.getStateForDevice(oldActive);
-      if (prevState) {
-        prevState.isActive = true;
-      }
+      this.setActiveDevice(oldActive);
       this.broadcastDevicesUpdate();
       this.emitStatus();
       return fail('DEVICE_OFFLINE', 'Target device is offline');
@@ -1294,6 +1310,7 @@ export class ConnectServer {
   }
 
   public unpairDevice(deviceId: string) {
+    this.clearReconnectTimer(deviceId);
     this.remoteStates.delete(deviceId);
     this.config.pairedDevices = this.config.pairedDevices.filter((d) => d.deviceId !== deviceId);
     for (const [cid, conn] of this.connectedClients.entries()) {
@@ -1303,8 +1320,7 @@ export class ConnectServer {
       }
     }
     if (this.activeDeviceId === deviceId) {
-      this.activeDeviceId = this.config.deviceId;
-      this.desktopState.isActive = true;
+      this.setActiveDevice(this.config.deviceId);
     }
     this.saveConfig();
     this.broadcastDevicesUpdate();
@@ -1368,7 +1384,7 @@ export class ConnectServer {
         deviceName: paired.deviceName,
         platform: paired.platform,
         isOnline: false,
-        isActive: false,
+        isActive: this.activeDeviceId === paired.deviceId,
         lastSeenAtMs: paired.lastSeenAtMs ?? paired.pairedAtMs,
       });
     }

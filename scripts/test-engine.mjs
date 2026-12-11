@@ -471,6 +471,12 @@ async function runSuite() {
     });
 
     await test('Repeated wave visualizer clicks leave the fullscreen player responsive', async () => {
+      const exceptions = [];
+      client.ws.addEventListener('message', event => {
+        const message = JSON.parse(event.data);
+        if (message.method === 'Runtime.exceptionThrown') exceptions.push(message.params.exceptionDetails);
+      });
+      await client.send('Runtime.enable');
       await client.eval(`(async () => {
         const { db } = window.electronAPI;
         const track = { id: 'wave2-visualizer', title: 'Wave visualizer smoke', artist: 'Smoke', duration: 10, source: 'local' };
@@ -485,16 +491,22 @@ async function runSuite() {
         const canvas = document.querySelector('canvas[aria-label="Audio visualizer"]');
         if (!canvas) return null;
         const { x, y, width, height } = canvas.getBoundingClientRect();
-        return width && height && { x: x + width / 2, y: y + height / 2 };
+        if (!width || !height) return null;
+        const center = { x: x + width / 2, y: y + height / 2 };
+        return { center, passive: getComputedStyle(canvas).pointerEvents === 'none',
+          interceptsClick: document.elementFromPoint(center.x, center.y) === canvas };
       })()`));
+      assert.equal(center.passive, true);
+      assert.equal(center.interceptsClick, false);
       for (let i = 0; i < 12; i++) {
         for (const type of ['mousePressed', 'mouseReleased']) {
-          await client.send('Input.dispatchMouseEvent', { ...center, type, button: 'left', clickCount: 1 });
+          await client.send('Input.dispatchMouseEvent', { ...center.center, type, button: 'left', clickCount: 1 });
         }
       }
       const minimize = 'button[title="Minimize fullscreen player (Esc)"]';
       await client.eval(`document.querySelector(${JSON.stringify(minimize)}).click()`);
       await waitFor(() => client.eval(`!document.querySelector(${JSON.stringify(minimize)})`));
+      assert.deepEqual(exceptions, []);
     });
   }
 

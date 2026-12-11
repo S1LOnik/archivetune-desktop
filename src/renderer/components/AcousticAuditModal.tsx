@@ -1,26 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Activity, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { useUIStore } from '../store';
-import type { AcousticAuditResult } from '../types/electron';
-import { formatAcousticAuditViewModel, type AcousticSpectrogram } from '../../shared/acousticAudit';
+import { formatAcousticAuditViewModel, type AcousticSpectrogram, type AcousticAuditResult } from '../../shared/acousticAudit';
 
 function Spectrogram({ spectrum }: { spectrum: AcousticSpectrogram }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const { columns, rows, intensity, startSec, endSec, nyquistHz } = spectrum;
+  const { columns, rows, intensity, startSec, endSec, minFreqHz, maxFreqHz, minDb, maxDb } = spectrum;
 
   useEffect(() => {
     const context = canvas.current?.getContext('2d');
     if (!context) return;
     const pixels = context.createImageData(columns, rows);
-    for (let x = 0; x < columns; x++) {
-      for (let y = 0; y < rows; y++) {
-        const level = intensity[x * rows + (rows - 1 - y)] / 255;
-        const i = (y * columns + x) * 4;
-        pixels.data[i] = 18 + 237 * level ** 1.8;
-        pixels.data[i + 1] = 12 + 218 * level ** 2.8;
-        pixels.data[i + 2] = 37 + 135 * level;
-        pixels.data[i + 3] = 255;
-      }
+    for (let index = 0; index < intensity.length; index++) {
+      const level = intensity[index] / 255;
+      const i = index * 4;
+      pixels.data[i] = 18 + 237 * level ** 1.8;
+      pixels.data[i + 1] = 12 + 218 * level ** 2.8;
+      pixels.data[i + 2] = 37 + 135 * level;
+      pixels.data[i + 3] = 255;
     }
     context.putImageData(pixels, 0, 0);
   }, [columns, rows, intensity]);
@@ -29,12 +26,12 @@ function Spectrogram({ spectrum }: { spectrum: AcousticSpectrogram }) {
     <figure className="space-y-2 text-xs text-on-surface-variant">
       <figcaption className="flex flex-wrap justify-between gap-x-3">
         <span className="font-semibold text-on-surface">2D STFT spectrogram</span>
-        <span>−90 to 0 dBFS</span>
+        <span>{minDb} to {maxDb} dBFS</span>
       </figcaption>
       <div className="flex gap-2">
         <div className="flex flex-col items-end justify-between tabular-nums" aria-hidden="true">
-          <span>{nyquistHz / 1000} kHz</span>
-          <span>0 Hz</span>
+          <span>{maxFreqHz / 1000} kHz</span>
+          <span>{minFreqHz} Hz</span>
         </div>
         <canvas
           ref={canvas}
@@ -42,7 +39,7 @@ function Spectrogram({ spectrum }: { spectrum: AcousticSpectrogram }) {
           height={rows}
           className="h-36 min-w-0 flex-1 rounded-lg [image-rendering:pixelated]"
           role="img"
-          aria-label={`Spectrogram from ${startSec} to ${endSec.toFixed(1)} seconds, 0 to ${nyquistHz / 1000} kHz, brighter colors indicate higher levels`}
+          aria-label={`Spectrogram from ${startSec} to ${endSec.toFixed(1)} seconds, ${minFreqHz} Hz to ${maxFreqHz / 1000} kHz, brighter colors indicate higher levels`}
         />
       </div>
       <div className="flex justify-between pl-12 tabular-nums" aria-hidden="true">
@@ -106,7 +103,7 @@ export default function AcousticAuditModal() {
           <div>
             <h2 id="audit-title" className="text-base font-bold text-on-surface flex items-center gap-2">
               <Activity size={18} className="text-primary" />
-              Acoustic Quality Auditor (FFT 4096)
+              Acoustic Quality Auditor
             </h2>
             <p className="text-xs text-on-surface-variant mt-0.5 truncate max-w-sm">
               {auditTarget.track?.title || 'Unknown Track'} — {auditTarget.track?.artist || 'Unknown Artist'}
