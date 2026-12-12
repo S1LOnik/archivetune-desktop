@@ -36,17 +36,17 @@ export const LEGACY_SHOW_MIXES_FOR_YOU_KEY = 'archivetune_show_mixes_for_you';
 export const LEGACY_SHOW_SPEED_DIAL_KEY = 'archivetune_show_speed_dial';
 
 export const HOME_SECTIONS: HomeSectionMeta[] = [
-  { id: 'mixesForYou', label: 'Миксы для вас', sub: 'Mixes for you · 30/60/90', icon: 'auto_awesome' },
-  { id: 'speedDial', label: 'Быстрый набор', sub: 'Speed dial', icon: 'bolt' },
-  { id: 'stations', label: 'Станции и сервисы', sub: 'Quick stations banner', icon: 'hub' },
-  { id: 'moodChips', label: 'Настроения', sub: 'Mood & activity chips', icon: 'mood' },
-  { id: 'quickPicks', label: 'Быстрый выбор', sub: 'Quick picks', icon: 'flash_on' },
-  { id: 'ytmShelves', label: 'YouTube Music', sub: 'Персональные полки', icon: 'smart_display' },
-  { id: 'mixes', label: 'Миксы', sub: 'Персональные миксы', icon: 'queue_music' },
-  { id: 'spotifyPlaylists', label: 'Spotify: плейлисты', sub: 'Daily mixes', icon: 'library_music' },
-  { id: 'spotifyTracks', label: 'Spotify: треки', sub: 'Избранное и тренды', icon: 'trending_up' },
-  { id: 'recent', label: 'Послушать ещё раз', sub: 'Recently played', icon: 'history' },
-  { id: 'collection', label: 'Из коллекции', sub: 'Forgotten favorites', icon: 'favorite' },
+  { id: 'mixesForYou', label: 'Mixes for You', sub: 'Mixes for you · 30/60/90', icon: 'auto_awesome' },
+  { id: 'speedDial', label: 'Speed Dial', sub: 'Quick access', icon: 'bolt' },
+  { id: 'stations', label: 'Stations & Services', sub: 'Quick stations banner', icon: 'hub' },
+  { id: 'moodChips', label: 'Moods', sub: 'Mood & activity chips', icon: 'mood' },
+  { id: 'quickPicks', label: 'Quick Picks', sub: 'Quick picks', icon: 'flash_on' },
+  { id: 'ytmShelves', label: 'YouTube Music', sub: 'Personalized shelves', icon: 'smart_display' },
+  { id: 'mixes', label: 'Mixes', sub: 'Personal mixes', icon: 'queue_music' },
+  { id: 'spotifyPlaylists', label: 'Spotify Playlists', sub: 'Daily mixes', icon: 'library_music' },
+  { id: 'spotifyTracks', label: 'Spotify Tracks', sub: 'Favorites & trending', icon: 'trending_up' },
+  { id: 'recent', label: 'Listen Again', sub: 'Recently played', icon: 'history' },
+  { id: 'collection', label: 'From Your Library', sub: 'Forgotten favorites', icon: 'favorite' },
 ];
 
 export const HOME_SECTION_MAP: Record<HomeSectionId, HomeSectionMeta> = HOME_SECTIONS.reduce(

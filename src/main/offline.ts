@@ -6,8 +6,20 @@ import { execFile } from 'child_process';
 import type { PersistedTrack } from './db';
 import { readArtwork } from './artwork';
 import { pathToFileURL } from 'url';
+import { downloadedAudio, saveResolvedAudio } from './downloadRouting';
+import type { SmartStreamResolution } from './providers';
+import type { DownloadedAudio } from '../shared/downloadAudio';
+import type { AcousticAuditVerdict } from '../shared/acousticAudit';
 
-export interface OfflineEntry { track: PersistedTrack; filePath: string; bytes: number; savedAt: number; lastAccessed?: number }
+export interface OfflineEntry {
+  track: PersistedTrack;
+  filePath: string;
+  bytes: number;
+  savedAt: number;
+  lastAccessed?: number;
+  acousticVerdict?: AcousticAuditVerdict;
+  attribution?: DownloadedAudio;
+}
 
 /** Only committed, complete files are visible. Explicit saves are never evicted automatically. */
 export class OfflineLibrary {
@@ -35,7 +47,21 @@ export class OfflineLibrary {
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
   }
-  async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal): Promise<OfflineEntry> {
+  recordAcousticVerdicts(updates: Map<OfflineEntry, AcousticAuditVerdict>): void {
+    const previous = new Map<OfflineEntry, AcousticAuditVerdict | undefined>();
+    for (const [entry, verdict] of updates) {
+      if (this.find(entry.track.id) !== entry || entry.acousticVerdict === verdict) continue;
+      previous.set(entry, entry.acousticVerdict);
+      entry.acousticVerdict = verdict;
+    }
+    if (!previous.size) return;
+    try { this.persist(); }
+    catch (error) {
+      for (const [entry, verdict] of previous) entry.acousticVerdict = verdict;
+      throw error;
+    }
+  }
+  async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal, attribution?: DownloadedAudio): Promise<OfflineEntry> {
     const existing = this.find(track.id);
     if (existing) return existing;
     const key = this.key(track.id);
@@ -46,19 +72,24 @@ export class OfflineLibrary {
       const temporary = path.join(this.root, key + '.part.mka');
       const coverPath = path.join(this.root, key + '.cover.png');
       try {
-        const args = ['-nostdin', '-v', 'error', '-y'];
+        const args = ['-nostdin', '-v', 'error', '-xerror', '-y'];
         if (headers && Object.keys(headers).length) args.push('-headers', Object.entries(headers).map(([k,v]) => `${k}: ${v}\r\n`).join(''));
         args.push('-i', url, '-map', '0:a:0', '-vn', '-c:a', 'copy', '-metadata', `title=${track.title}`, '-metadata', `artist=${track.artist}`, temporary);
-        await new Promise<void>((resolve, reject) => execFile('ffmpeg', args, { timeout: 180000, signal }, err => err ? reject(new Error('Не удалось сохранить аудио офлайн')) : resolve()));
+        await new Promise<void>((resolve, reject) => execFile('ffmpeg', args, { timeout: 180000, signal }, err => {
+          if (!err) resolve();
+          else if (err.code === 'ENOENT') reject(err);
+          else reject(new Error('Failed to save audio offline'));
+        }));
         let bytes = fs.statSync(temporary).size;
-        if (!bytes) throw new Error('Аудиофайл пуст');
+        if (!bytes) throw new Error('Audio file is empty');
         const cover = track.thumbnail ? await readArtwork(track.thumbnail, signal) : null;
-        if (signal?.aborted) throw new Error('Сохранение отменено');
+        if (signal?.aborted) throw new Error('Save cancelled');
         if (cover) { fs.writeFileSync(coverPath, cover); bytes += cover.length; }
         fs.renameSync(temporary, filePath);
         // Do not persist short-lived signed stream URLs or request headers.
-        const metadata: PersistedTrack = { id: track.id, title: track.title, artist: track.artist, album: track.album, duration: track.duration, source: track.source, thumbnail: cover ? pathToFileURL(coverPath).href : track.thumbnail };
-        const entry = { track: metadata, filePath, bytes, savedAt: Date.now() };
+        const { id, title, artist, album, duration, source, spotifyUri, isrc } = track;
+        const metadata: PersistedTrack = { id, title, artist, album, duration, source, spotifyUri, isrc, thumbnail: cover ? pathToFileURL(coverPath).href : track.thumbnail };
+        const entry = { track: metadata, filePath, bytes, savedAt: Date.now(), attribution };
         this.entries[key] = entry;
         try { this.persist(); } catch (error) { delete this.entries[key]; fs.rmSync(filePath, { force: true }); fs.rmSync(coverPath, { force: true }); throw error; }
         return entry;
@@ -78,7 +109,7 @@ export class OfflineLibrary {
   }
   remove(id: string): void {
     const key = this.key(id);
-    if (this.pending.has(key)) throw new Error('Дождитесь завершения сохранения');
+    if (this.pending.has(key)) throw new Error('Wait for the download to finish');
     const entry = this.entries[key];
     if (entry && path.dirname(entry.filePath) === this.root) fs.rmSync(entry.filePath, { force: true });
     fs.rmSync(path.join(this.root, key + '.cover.png'), { force: true });
@@ -89,7 +120,7 @@ export class OfflineLibrary {
 let instance: OfflineLibrary | undefined;
 export const getOfflineLibrary = () => instance ??= new OfflineLibrary(path.join(app.getPath('userData'), 'offline-audio'));
 
-export function setupOfflineIPC(resolve: (track: PersistedTrack) => Promise<{ streamUrl: string | null; headers?: Record<string,string> }>): void {
+export function setupOfflineIPC(resolve: (track: PersistedTrack, excludedSources: string[]) => Promise<SmartStreamResolution>): void {
   ipcMain.handle('offline:find', (_event, id: string) => getOfflineLibrary().find(id));
   ipcMain.handle('offline:list', () => getOfflineLibrary().list());
   ipcMain.handle('offline:remove', (_event, id: string) => {
@@ -100,9 +131,12 @@ export function setupOfflineIPC(resolve: (track: PersistedTrack) => Promise<{ st
       const library = getOfflineLibrary();
       const existing = library.find(track.id);
       if (existing) return { ok: true, entry: existing };
-      const stream = await resolve(track);
-      if (!stream.streamUrl) throw new Error('Не найден доступный аудиопоток');
-      return { ok: true, entry: await library.save(track, stream.streamUrl, stream.headers) };
+      const saved = await saveResolvedAudio(
+        excluded => resolve(track, excluded),
+        (url, headers, stream) => library.save(track, url, headers, undefined, downloadedAudio(stream, 'mka', stream.codec)),
+      );
+      if (!saved) throw new Error('No audio stream available');
+      return { ok: true, entry: saved.value };
     } catch (error: any) { return { ok: false, error: error.message }; }
   });
 }

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -94,7 +94,26 @@ function AppContent() {
     connectStatus.activeDeviceId !== connectStatus.deviceId &&
     connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
   const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
-  const spotifyLyricsId = useSpotifyLyricsId(currentTrack);
+  const [waybarLyricsActive, setWaybarLyricsActive] = useState(false);
+  const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? currentTrack : null);
+
+  useEffect(() => {
+    const desktop = window.electronAPI?.desktop;
+    if (!desktop) return;
+    let cancelled = false;
+    let receivedUpdate = false;
+    const unsubscribe = desktop.onLyricsDemand(active => {
+      receivedUpdate = true;
+      setWaybarLyricsActive(active);
+    });
+    void desktop.getLyricsDemand().then(active => {
+      if (!cancelled && !receivedUpdate) setWaybarLyricsActive(active);
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -117,16 +136,36 @@ function AppContent() {
   const thumbnail = currentTrack?.thumbnail;
 
   useEffect(() => {
-    if (!currentTrack || !window.electronAPI?.lyrics) return;
+    if (!waybarLyricsActive || !currentTrack || !window.electronAPI?.lyrics) return;
     let cancelled = false;
     const track = currentTrack;
-    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId).then(result => {
+    const unsubscribeAlign = window.electronAPI.lyrics.onAlignmentUpdated?.((payload) => {
+      if (!cancelled && payload.trackId === track.id && usePlayerStore.getState().currentTrack?.id === track.id) {
+        window.electronAPI.desktop.updateLyrics(payload.trackId, payload.synced || [], {
+          tempoRatio: payload.tempoRatio,
+          offsetMs: payload.offsetMs,
+          source: payload.alignmentSource,
+          confidence: payload.alignmentConfidence,
+          isTempoVariant: payload.isTempoVariant,
+        });
+      }
+    });
+    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId, track.isrc).then(result => {
       if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
-        window.electronAPI.desktop.updateLyrics(track.id, result.synced || []);
+        window.electronAPI.desktop.updateLyrics(track.id, result.synced || [], {
+          tempoRatio: result.tempoRatio,
+          offsetMs: result.offsetMs,
+          source: result.alignmentSource,
+          confidence: result.alignmentConfidence,
+          isTempoVariant: result.isTempoVariant,
+        });
       }
     }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId]);
+    return () => {
+      cancelled = true;
+      unsubscribeAlign?.();
+    };
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, waybarLyricsActive]);
 
   useEffect(() => {
     if (!dynamicColorFromArt) return;
@@ -161,7 +200,7 @@ function AppContent() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.14 } }}
           >
-            <Suspense fallback={<div className="p-6 text-on-surface-variant" role="status">Загрузка…</div>}>
+            <Suspense fallback={<div className="p-6 text-on-surface-variant" role="status">Loading…</div>}>
             <Routes location={location}>
               <Route path="/" element={<HomePage />} />
               <Route path="/home" element={<HomePage />} />

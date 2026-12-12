@@ -14,6 +14,7 @@
 import { BrowserWindow, ipcMain, session } from 'electron';
 import crypto from 'crypto';
 import https from 'https';
+import { parseAddedAt } from '../shared/libraryHelpers';
 import {
   getDb,
   saveDbImmediate,
@@ -129,7 +130,7 @@ export async function innerTubePost<T = any>(
     client: {
       clientName: 'WEB_REMIX',
       clientVersion: YTM_CLIENT_VERSION,
-      hl: 'ru',
+      hl: 'en',
       gl: 'US',
       ...(acc?.visitorData ? { visitorData: acc.visitorData } : {}),
     },
@@ -369,6 +370,10 @@ export async function fetchYouTubeLikedSongs(): Promise<PersistedTrack[]> {
     for (const r of renderers) {
       const t = parseMusicResponsiveItem(r);
       if (t && !seen.has(t.id)) {
+        // VLLM usually supplies only newest-first order. Leave missing dates
+        // unset so the database can reuse first-seen times or estimate by rank.
+        const ts = parseAddedAt(r.addedAt?.isoString ?? r.addedAt ?? r.added_at);
+        if (ts) t.addedAt = t.likedAt = ts;
         seen.add(t.id);
         tracks.push(t);
       }
@@ -612,7 +617,7 @@ export function setupYouTubeAuthIPC(): void {
       const authWin = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в YouTube Music — ArchiveTune Desktop',
+        title: 'Sign in to YouTube Music — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -752,7 +757,7 @@ export function setupYouTubeAuthIPC(): void {
         }
         if (!finished) {
           finished = true;
-          resolve({ ok: false, error: 'Окно входа YouTube Music было закрыто.' });
+          resolve({ ok: false, error: 'YouTube Music sign-in window was closed.' });
         }
       });
 

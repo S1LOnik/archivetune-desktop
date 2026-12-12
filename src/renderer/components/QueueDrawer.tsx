@@ -1,3 +1,4 @@
+import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -43,7 +44,7 @@ export default function QueueDrawer() {
 
   const handleSaveAsPlaylist = () => {
     if (queue.length === 0) return;
-    const name = `Очередь от ${new Date().toLocaleDateString('ru')}`;
+    const name = `Queue from ${new Date().toLocaleDateString(INTERFACE_LOCALE)}`;
     savePlaylist({
       id: `local:queue:${Date.now()}`,
       name,
@@ -54,7 +55,7 @@ export default function QueueDrawer() {
       thumbnail: currentTrack?.thumbnail || queue[0]?.thumbnail,
       updatedAt: Date.now(),
     });
-    pushToast(`Очередь сохранена в плейлист "${name}"`, 'info');
+    pushToast(`Queue saved to playlist "${name}"`, 'info');
   };
 
   return (
@@ -62,7 +63,7 @@ export default function QueueDrawer() {
       {queueDrawerOpen && (
         <motion.aside
           key="queue"
-          aria-label="Очередь"
+          aria-label="Queue"
           initial={reducedMotion ? false : { opacity: 0, x: 28 }}
           animate={{ opacity: 1, x: 0 }}
           exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 28 }}
@@ -73,26 +74,26 @@ export default function QueueDrawer() {
             <div className="flex items-center gap-2">
               <ListMusic size={17} className="text-primary" />
               <h3 className="text-sm font-bold text-on-surface">
-                Очередь ({queue.length})
+                Queue ({queue.length})
               </h3>
             </div>
             <div className="flex items-center gap-1">
               <button
                 onClick={handleSaveAsPlaylist}
-                title="Сохранить очередь как плейлист"
+                title="Save queue as playlist"
                 className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface"
               >
                 <Save size={14} />
               </button>
               <button
                 onClick={clearQueue}
-                title="Очистить очередь"
+                title="Clear queue"
                 className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-red-400"
               >
                 <Trash2 size={14} />
               </button>
               <button
-                aria-label="Закрыть очередь"
+                aria-label="Close queue"
                 onClick={() => setQueueDrawerOpen(false)}
                 className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant"
               >
@@ -108,14 +109,14 @@ export default function QueueDrawer() {
                 <span className="flex items-center gap-1.5">
                   <Disc3 size={14} /> Smart DJ AutoMix
                 </span>
-                <span>{Math.round(automixPlan.compatibilityScore * 100)}% совместимости</span>
+                <span>{Math.round(automixPlan.compatibilityScore * 100)}% compatibility</span>
               </div>
               <div className="text-[11px] text-on-surface flex items-center gap-1.5 flex-wrap">
                 <span className="px-1.5 py-0.5 rounded bg-primary/20 font-semibold">
                   {automixPlan.style.replace('_', ' ')}
                 </span>
-                <span>{(automixPlan.fadeMs / 1000).toFixed(1)} с перехода</span>
-                {automixPlan.bassSwap && <span>• Смена баса</span>}
+                <span>{(automixPlan.fadeMs / 1000).toFixed(1)}s crossfade</span>
+                {automixPlan.bassSwap && <span>• Bass Swap</span>}
                 {automixPlan.filterSweep && <span>• LPF/HPF Ride</span>}
               </div>
               <p className="text-[10px] text-on-surface-variant leading-snug">{automixPlan.reason}</p>
@@ -125,7 +126,7 @@ export default function QueueDrawer() {
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
             {queue.length === 0 ? (
               <div className="py-12 text-center text-xs text-on-surface-variant">
-                Очередь пуста. Выберите трек или запустите радио.
+                Queue is empty. Pick a track or start radio.
               </div>
             ) : (
               queue.map((track, idx) => {
@@ -191,7 +192,7 @@ export default function QueueDrawer() {
           {smartDjAutomix && queue[queueIndex + 1] && (
             <div className="px-3 py-2   text-[11px] text-on-surface-variant flex items-center gap-1.5">
               <Sparkles size={12} className="text-primary flex-shrink-0" />
-              <span className="truncate">Далее: {queue[queueIndex + 1].title}</span>
+              <span className="truncate">Up next: {queue[queueIndex + 1].title}</span>
             </div>
           )}
         </motion.aside>

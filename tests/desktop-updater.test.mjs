@@ -96,7 +96,7 @@ test('refuses a dirty checkout before fetching the release', async t => {
   const localFile = path.join(root, 'untracked.txt');
   await writeFile(localFile, 'local work');
   await assert.rejects(buildCheckoutUpdate(root, parseDesktopRelease(release), () => {}),
-    /локальные изменения/);
+    /uncommitted local changes/);
   assert.equal(await readFile(localFile, 'utf8'), 'local work');
 });
 
@@ -123,7 +123,7 @@ test('replaces an AppImage only after verifying the download', async t => {
   const details = mockDownload(t, appImage, Buffer.from('new AppImage'));
   await assert.rejects(
     installAppImage(image, { ...details, digest: 'sha256:' + '0'.repeat(64) }, 'ArchiveTune test', () => {}),
-    /Контрольная сумма/,
+    /checksum does not match/,
   );
   assert.equal(await readFile(image, 'utf8'), 'original');
   const progress = [];

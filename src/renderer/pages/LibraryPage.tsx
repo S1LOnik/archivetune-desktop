@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { formatCount, trackCount } from '../lib/interfaceText';
+import { sortLikedByAddedAt } from '../../shared/libraryHelpers';
 import React, { useCallback, useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -140,7 +141,7 @@ export default function LibraryPage() {
         setTracks(Array.from(mergedMap.values()));
       } catch (err) {
         console.error('Library scan failed', err);
-        pushToast('Не удалось прочитать папку с музыкой.', 'error');
+        pushToast('Failed to read music folder.', 'error');
       } finally {
         setScanning(false);
       }
@@ -219,7 +220,7 @@ export default function LibraryPage() {
       }
       setTracks(Array.from(merged.values()));
       if (results.some((result) => result.status === 'rejected')) {
-        pushToast('Не удалось обновить некоторые папки. Прежние треки сохранены.', 'error');
+        pushToast('Failed to refresh some folders. Previous tracks were kept.', 'error');
       }
     } finally {
       setScanning(false);
@@ -433,7 +434,7 @@ export default function LibraryPage() {
     if (activeTab === 'liked') {
       const bySource =
         likedSourceFilter === 'all'
-          ? likedSongs
+          ? sortLikedByAddedAt(likedSongs)
           : likedSongs.filter((t) => t.source === likedSourceFilter);
       return filterTracks(bySource);
     }
@@ -468,7 +469,7 @@ export default function LibraryPage() {
     setNewPlaylistTag('');
     setShowNewPlaylist(false);
     setSelectedPlaylistId(item.id);
-    pushToast(`Плейлист «${item.name}» создан`, 'success');
+    pushToast(`Playlist "${item.name}" created`, 'success');
   };
 
   const handleImportByUrl = async (e: React.FormEvent) => {
@@ -482,9 +483,9 @@ export default function LibraryPage() {
         setImportUrlValue('');
         setShowImportUrl(false);
         setSelectedPlaylistId(res.playlist.id);
-        pushToast(`Импортирован «${res.playlist.name}» (${res.playlist.tracks.length} треков)`, 'success');
+        pushToast(`Imported "${res.playlist.name}" (${trackCount(res.playlist.tracks.length)})`, 'success');
       } else {
-        pushToast(res?.error || 'Не удалось импортировать плейлист', 'error');
+        pushToast(res?.error || 'Failed to import playlist', 'error');
       }
     } finally {
       setImportLoading(false);
@@ -496,7 +497,7 @@ export default function LibraryPage() {
     if (res?.ok && res.playlist) {
       savePlaylist(res.playlist);
       setSelectedPlaylistId(res.playlist.id);
-      pushToast(`Импортирован «${res.playlist.name}»`, 'success');
+      pushToast(`Imported "${res.playlist.name}"`, 'success');
     } else if (res && !res.canceled && res.error) {
       pushToast(res.error, 'error');
     }
@@ -505,19 +506,19 @@ export default function LibraryPage() {
   const handleExportPlaylist = async (plId: string, format: 'm3u8' | 'json') => {
     const res = await window.electronAPI?.playlists?.export(plId, format);
     if (res?.ok) {
-      pushToast(`Экспортировано (${format.toUpperCase()})`, 'success');
+      pushToast(`Exported (${format.toUpperCase()})`, 'success');
     } else if (res?.error) {
       pushToast(res.error, 'error');
     }
   };
 
   const tabs: Array<{ id: MainTab; label: string; count?: number; badge?: string }> = [
-    { id: 'liked', label: 'Любимые', count: likedSongs.length },
-    { id: 'playlists', label: 'Плейлисты', count: playlists.length },
-    { id: 'local', label: 'На устройстве', count: tracks.length },
-    { id: 'offline', label: 'Загрузки' },
-    { id: 'history', label: 'История', count: history.length },
-    { id: 'blocked', label: 'Скрытые артисты', count: blockedArtists.length },
+    { id: 'liked', label: 'Liked', count: likedSongs.length },
+    { id: 'playlists', label: 'Playlists', count: playlists.length },
+    { id: 'local', label: 'On Device', count: tracks.length },
+    { id: 'offline', label: 'Downloads' },
+    { id: 'history', label: 'History', count: history.length },
+    { id: 'blocked', label: 'Hidden Artists', count: blockedArtists.length },
     { id: 'spotify', label: 'Spotify', badge: spotifyConnected ? 'ON' : undefined },
     { id: 'ytmusic', label: 'YouTube Music', badge: ytmConnected ? 'ON' : undefined },
     { id: 'soundcloud', label: 'SoundCloud', badge: scConnected ? 'ON' : undefined },
@@ -527,9 +528,9 @@ export default function LibraryPage() {
     <div className="screen">
       <header className="screen-header">
         <div>
-          <h1>Медиатека</h1>
+          <h1>Library</h1>
           <p className="screen-description">
-            {trackCount(likedSongs.length)} в любимых · {formatCount(playlists.length, 'плейлист', 'плейлиста', 'плейлистов')}
+            {trackCount(likedSongs.length)} liked · {formatCount(playlists.length, 'playlist', 'playlists')}
           </p>
         </div>
 
@@ -539,10 +540,10 @@ export default function LibraryPage() {
               onClick={() => void syncAllPlatforms(true)}
               disabled={syncingAll}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface text-xs font-bold transition disabled:opacity-50"
-              title="Синхронизировать любимые треки и плейлисты из Spotify, YouTube Music и SoundCloud"
+              title="Sync liked tracks and playlists from Spotify, YouTube Music, and SoundCloud"
             >
               <RefreshCw size={14} className={syncingAll ? 'animate-spin text-primary' : 'text-primary'} />
-              <span>{syncingAll ? 'Синхронизация…' : 'Синхронизировать всё'}</span>
+              <span>{syncingAll ? 'Syncing…' : 'Sync all'}</span>
             </button>
           )}
           {activeTrackList.length > 0 && (
@@ -550,7 +551,7 @@ export default function LibraryPage() {
               onClick={() => handlePlayList(activeTrackList)}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-on-primary hover:opacity-90 text-xs font-bold shadow-md shadow-primary/20"
             >
-              <Play size={14} fill="currentColor" /> Слушать ({activeTrackList.length})
+              <Play size={14} fill="currentColor" /> Play ({activeTrackList.length})
             </button>
           )}
           {activeTab === 'local' && (
@@ -561,20 +562,20 @@ export default function LibraryPage() {
                   disabled={scanning}
                   className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant hover:bg-surface-container-high text-xs font-semibold disabled:opacity-50"
                 >
-                  <RefreshCw size={14} className={scanning ? 'animate-spin' : ''} /> Пересканировать
+                  <RefreshCw size={14} className={scanning ? 'animate-spin' : ''} /> Rescan
                 </button>
               )}
               <button
                 onClick={handleAddFiles}
                 className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container text-on-surface hover:bg-surface-container-high text-xs font-semibold"
               >
-                <FileAudio size={14} /> Файлы
+                <FileAudio size={14} /> Files
               </button>
               <button
                 onClick={handleAddDirectory}
                 className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-container-highest text-xs font-semibold"
               >
-                <FolderOpen size={14} /> Папка
+                <FolderOpen size={14} /> Folder
               </button>
             </>
           )}
@@ -622,8 +623,8 @@ export default function LibraryPage() {
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            aria-label="Фильтр медиатеки"
-            placeholder="Фильтр по названию или артисту…"
+            aria-label="Filter library"
+            placeholder="Filter by title or artist…"
             className="search-input bg-transparent text-xs text-on-surface placeholder-on-surface-variant outline-none w-full"
           />
         </div>
@@ -633,7 +634,7 @@ export default function LibraryPage() {
       {scanning && (
         <div className="flex items-center gap-3 text-on-surface-variant bg-surface-container rounded-xl p-4">
           <RefreshCw size={16} className="animate-spin text-primary" />
-          <span className="text-sm">Ищем аудиофайлы и считываем теги…</span>
+          <span className="text-sm">Scanning audio files and reading tags…</span>
         </div>
       )}
 
@@ -645,7 +646,7 @@ export default function LibraryPage() {
           {activeTab === 'liked' && (
             <div className="flex items-center gap-1.5 flex-wrap">
               {[
-                { id: 'all', label: `Все платформы (${likedSongs.length})` },
+                { id: 'all', label: `All platforms (${likedSongs.length})` },
                 {
                   id: 'spotify',
                   label: `Spotify (${likedSongs.filter((t) => t.source === 'spotify').length})`,
@@ -660,7 +661,7 @@ export default function LibraryPage() {
                 },
                 {
                   id: 'local',
-                  label: `Локальные (${likedSongs.filter((t) => t.source === 'local').length})`,
+                  label: `Local (${likedSongs.filter((t) => t.source === 'local').length})`,
                 },
               ].map((pill) => (
                 <button
@@ -696,17 +697,17 @@ export default function LibraryPage() {
               <div className="text-center space-y-1">
                 <p className="text-base font-bold text-on-surface">
                   {activeTab === 'liked'
-                    ? 'Нет любимых треков'
+                    ? 'No liked tracks'
                     : activeTab === 'local'
-                      ? 'Локальные папки не добавлены'
-                      : 'История прослушивания пуста'}
+                      ? 'No local folders added'
+                      : 'Listening history is empty'}
                 </p>
                 <p className="text-xs max-w-sm">
                   {activeTab === 'liked'
-                    ? 'Ставьте ❤️ трекам или синхронизируйте Spotify / YouTube Music / SoundCloud.'
+                    ? 'Like tracks ❤️ or sync Spotify / YouTube Music / SoundCloud.'
                     : activeTab === 'local'
-                      ? 'Добавьте папку с MP3, FLAC, WAV, OPUS или M4A. Доступен встроенный редактор тегов.'
-                      : 'Включите любой трек, чтобы начать собирать историю.'}
+                      ? 'Add a folder with MP3, FLAC, WAV, OPUS, or M4A files. Built-in tag editor included.'
+                      : 'Play any track to start building your listening history.'}
                 </p>
               </div>
               {activeTab === 'local' && (
@@ -714,7 +715,7 @@ export default function LibraryPage() {
                   onClick={handleAddDirectory}
                   className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-on-primary text-xs font-bold"
                 >
-                  <FolderOpen size={15} /> Выбрать папку
+                  <FolderOpen size={15} /> Choose folder
                 </button>
               )}
             </div>
@@ -728,7 +729,7 @@ export default function LibraryPage() {
           {/* Source Filter Pills for Unified Playlists */}
           <div className="flex items-center gap-1.5 flex-wrap">
             {[
-              { id: 'all', label: `Все плейлисты (${playlists.length})` },
+              { id: 'all', label: `All playlists (${playlists.length})` },
               {
                 id: 'spotify',
                 label: `Spotify (${playlists.filter((p) => p.source === 'spotify').length})`,
@@ -743,7 +744,7 @@ export default function LibraryPage() {
               },
               {
                 id: 'local',
-                label: `Мои / Локальные (${playlists.filter((p) => p.source === 'local' || p.source === 'imported').length})`,
+                label: `Mine / Local (${playlists.filter((p) => p.source === 'local' || p.source === 'imported').length})`,
               },
             ].map((pill) => (
               <button
@@ -770,19 +771,19 @@ export default function LibraryPage() {
                 onClick={() => setShowNewPlaylist((v) => !v)}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
               >
-                <Plus size={14} /> Создать
+                <Plus size={14} /> Create
               </button>
               <button
                 onClick={() => setShowImportUrl((v) => !v)}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-semibold hover:bg-surface-container-highest"
               >
-                <Link2 size={14} /> Импорт по URL
+                <Link2 size={14} /> Import by URL
               </button>
               <button
                 onClick={handleImportFile}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-semibold hover:bg-surface-container-highest"
               >
-                <Upload size={14} /> Импорт M3U8 / JSON
+                <Upload size={14} /> Import M3U8 / JSON
               </button>
             </div>
 
@@ -794,7 +795,7 @@ export default function LibraryPage() {
                     selectedTag === 'all' ? 'bg-primary/20 text-primary' : 'bg-surface-container text-on-surface-variant'
                   }`}
                 >
-                  Все теги
+                  All tags
                 </button>
                 {allTags.map((tag) => (
                   <button
@@ -822,7 +823,7 @@ export default function LibraryPage() {
                 type="text"
                 value={newPlaylistName}
                 onChange={(e) => setNewPlaylistName(e.target.value)}
-                placeholder="Название плейлиста…"
+                placeholder="Playlist name…"
                 className="flex-1 min-w-[180px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                 autoFocus
               />
@@ -830,11 +831,11 @@ export default function LibraryPage() {
                 type="text"
                 value={newPlaylistTag}
                 onChange={(e) => setNewPlaylistTag(e.target.value)}
-                placeholder="Теги через запятую (phonk, night)…"
+                placeholder="Comma-separated tags (phonk, night)…"
                 className="flex-1 min-w-[180px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
               />
               <button type="submit" className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold">
-                Создать
+                Create
               </button>
             </form>
           )}
@@ -848,7 +849,7 @@ export default function LibraryPage() {
                 type="text"
                 value={importUrlValue}
                 onChange={(e) => setImportUrlValue(e.target.value)}
-                placeholder="Вставьте URL плейлиста Spotify, YouTube Music или SoundCloud…"
+                placeholder="Paste Spotify, YouTube Music, or SoundCloud playlist URL…"
                 className="flex-1 min-w-[260px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                 autoFocus
               />
@@ -857,7 +858,7 @@ export default function LibraryPage() {
                 disabled={importLoading}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold disabled:opacity-50"
               >
-                {importLoading && <Loader2 size={13} className="animate-spin" />} Импортировать
+                {importLoading && <Loader2 size={13} className="animate-spin" />} Import
               </button>
             </form>
           )}
@@ -870,11 +871,11 @@ export default function LibraryPage() {
                     onClick={() => setSelectedPlaylistId(null)}
                     className="text-xs text-primary font-semibold hover:underline mb-1"
                   >
-                    ← Все плейлисты
+                    ← All playlists
                   </button>
                   <h2 className="text-lg font-black text-on-surface">{selectedPlaylist.name}</h2>
                   <p className="text-xs text-on-surface-variant">
-                    {selectedPlaylist.tracks.length} треков • Источник: {selectedPlaylist.source}
+                    {trackCount(selectedPlaylist.tracks.length)} • Source: {selectedPlaylist.source}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -882,7 +883,7 @@ export default function LibraryPage() {
                     onClick={() => handlePlayList(selectedPlaylist.tracks)}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
                   >
-                    <Play size={14} fill="currentColor" /> Играть
+                    <Play size={14} fill="currentColor" /> Play
                   </button>
                   <button
                     onClick={() => void handleExportPlaylist(selectedPlaylist.id, 'm3u8')}
@@ -902,7 +903,7 @@ export default function LibraryPage() {
                       setSelectedPlaylistId(null);
                     }}
                     className="p-2 rounded-xl bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
-                    title="Удалить плейлист"
+                    title="Delete playlist"
                   >
                     <Trash2 size={14} />
                   </button>
@@ -912,7 +913,7 @@ export default function LibraryPage() {
               {selectedPlaylistLoading ? (
                 <div className="py-12 text-center text-sm text-on-surface-variant flex items-center justify-center gap-2">
                   <Loader2 size={18} className="animate-spin text-primary" />
-                  <span>Загрузка треков плейлиста из {selectedPlaylist.source.toUpperCase()}…</span>
+                  <span>Loading playlist tracks from {selectedPlaylist.source.toUpperCase()}…</span>
                 </div>
               ) : (
                 <LibraryTrackList key={selectedPlaylist.id} tracks={activeTrackList} />
@@ -937,7 +938,7 @@ export default function LibraryPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-on-surface truncate">{pl.name}</p>
                       <p className="text-[11px] text-on-surface-variant">
-                        {pl.tracks.length || pl.trackCount || 0} треков • {pl.source.toUpperCase()}
+                        {trackCount(pl.tracks.length || pl.trackCount || 0)} • {pl.source.toUpperCase()}
                       </p>
                       {pl.tags && pl.tags.length > 0 && (
                         <div className="flex gap-1 mt-1 flex-wrap">
@@ -960,8 +961,8 @@ export default function LibraryPage() {
           ) : (
             <div className="text-center py-16 text-on-surface-variant">
               <ListMusic size={40} className="mx-auto mb-3 text-primary/40" />
-              <p className="text-sm font-semibold">Плейлистов пока нет</p>
-              <p className="text-xs mt-1">Создайте плейлист или импортируйте его по ссылке.</p>
+              <p className="text-sm font-semibold">No playlists yet</p>
+              <p className="text-xs mt-1">Create a playlist or import one via URL.</p>
             </div>
           )}
         </div>
@@ -985,7 +986,7 @@ export default function LibraryPage() {
                     onClick={() => toggleBlockArtist(artist)}
                     className="px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-primary hover:text-on-primary text-xs font-bold transition-colors"
                   >
-                    Разблокировать
+                    Unhide
                   </button>
                 </div>
               ))}
@@ -993,8 +994,8 @@ export default function LibraryPage() {
           ) : (
             <div className="text-center py-16 text-on-surface-variant">
               <Ban size={40} className="mx-auto mb-3 text-primary/40" />
-              <p className="text-sm font-semibold">Скрытых артистов пока нет</p>
-              <p className="text-xs mt-1">Чтобы скрыть артиста, откройте меню его трека.</p>
+              <p className="text-sm font-semibold">No hidden artists yet</p>
+              <p className="text-xs mt-1">Open a track's menu to hide its artist.</p>
             </div>
           )}
         </div>
@@ -1007,16 +1008,16 @@ export default function LibraryPage() {
             <div className="p-10 rounded-3xl bg-surface-container/60 text-center space-y-4">
               <Disc3 size={44} className="mx-auto text-emerald-400" />
               <div>
-                <h2 className="text-lg font-black text-on-surface">Spotify не подключён</h2>
+                <h2 className="text-lg font-black text-on-surface">Spotify not connected</h2>
                 <p className="text-xs text-on-surface-variant mt-1">
-                  Авторизуйтесь через встроенный браузер или sp_dc, чтобы видеть Любимые, Плейлисты, Топ, Альбомы и Артистов.
+                  Sign in via built-in browser or sp_dc to view Liked, Playlists, Top Tracks, Albums, and Artists.
                 </p>
               </div>
               <button
                 onClick={() => navigate('/integrations')}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 text-black text-xs font-black"
               >
-                <PlugZap size={14} /> Подключить Spotify
+                <PlugZap size={14} /> Connect Spotify
               </button>
             </div>
           ) : (
@@ -1025,11 +1026,11 @@ export default function LibraryPage() {
                 <div className="flex items-center gap-2 flex-wrap">
                   {(
                     [
-                      { id: 'liked', label: 'Любимые' },
-                      { id: 'playlists', label: 'Плейлисты' },
-                      { id: 'top', label: 'Топ-треки' },
-                      { id: 'albums', label: 'Альбомы' },
-                      { id: 'artists', label: 'Исполнители' },
+                      { id: 'liked', label: 'Liked' },
+                      { id: 'playlists', label: 'Playlists' },
+                      { id: 'top', label: 'Top tracks' },
+                      { id: 'albums', label: 'Albums' },
+                      { id: 'artists', label: 'Artists' },
                     ] as const
                   ).map((sub) => (
                     <button
@@ -1053,18 +1054,18 @@ export default function LibraryPage() {
                   <button
                     onClick={() => {
                       upsertLikedSongs(spTracks);
-                      pushToast(`Синхронизировано ${spTracks.length} треков из Spotify в Единую библиотеку`, 'success');
+                      pushToast(`Synced ${trackCount(spTracks.length)} from Spotify to Unified Library`, 'success');
                     }}
                     className="px-3.5 py-1.5 rounded-xl bg-primary/15 text-primary text-xs font-bold"
                   >
-                    + В Единую библиотеку
+                    + To Unified Library
                   </button>
                 )}
               </div>
 
               {spLoading ? (
                 <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-                  <Loader2 size={18} className="animate-spin text-emerald-400" /> Загрузка библиотеки Spotify…
+                  <Loader2 size={18} className="animate-spin text-emerald-400" /> Loading Spotify library…
                 </div>
               ) : spSubTab === 'liked' ? (
                 <div className="space-y-1">
@@ -1086,13 +1087,13 @@ export default function LibraryPage() {
                         onClick={() => setSpSelectedPlTracks(null)}
                         className="text-xs font-bold text-emerald-400 hover:underline"
                       >
-                        ← Назад к плейлистам Spotify
+                        ← Back to Spotify playlists
                       </button>
                       <button
                         onClick={() => handlePlayList(spSelectedPlTracks.tracks)}
                         className="px-3.5 py-1.5 rounded-xl bg-emerald-500 text-black text-xs font-bold"
                       >
-                        Играть ({spSelectedPlTracks.tracks.length})
+                        Play ({spSelectedPlTracks.tracks.length})
                       </button>
                     </div>
                     <h3 className="text-base font-black text-on-surface">{spSelectedPlTracks.title}</h3>
@@ -1126,7 +1127,7 @@ export default function LibraryPage() {
                           )}
                         </div>
                         <p className="text-xs font-bold text-on-surface truncate">{pl.name}</p>
-                        <p className="text-[11px] text-on-surface-variant">{pl.trackCount || 0} треков</p>
+                        <p className="text-[11px] text-on-surface-variant">{trackCount(pl.trackCount || 0)}</p>
                       </button>
                     ))}
                   </div>
@@ -1183,16 +1184,16 @@ export default function LibraryPage() {
             <div className="p-10 rounded-3xl bg-surface-container/60 text-center space-y-4">
               <Radio size={44} className="mx-auto text-rose-400" />
               <div>
-                <h2 className="text-lg font-black text-on-surface">YouTube Music не подключён</h2>
+                <h2 className="text-lg font-black text-on-surface">YouTube Music not connected</h2>
                 <p className="text-xs text-on-surface-variant mt-1">
-                  Войдите в Google аккаунт (поддерживаются Brand-каналы и несколько профилей), чтобы синхронизировать Liked Music и подписки.
+                  Sign in with your Google account (supports Brand channels and multiple profiles) to sync Liked Music and subscriptions.
                 </p>
               </div>
               <button
                 onClick={() => navigate('/integrations')}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-500 text-white text-xs font-black"
               >
-                <PlugZap size={14} /> Подключить YouTube Music
+                <PlugZap size={14} /> Connect YouTube Music
               </button>
             </div>
           ) : (
@@ -1202,8 +1203,8 @@ export default function LibraryPage() {
                   {(
                     [
                       { id: 'liked', label: 'Liked Music' },
-                      { id: 'playlists', label: 'Плейлисты библиотеки' },
-                      { id: 'subscriptions', label: 'Подписки' },
+                      { id: 'playlists', label: 'Library playlists' },
+                      { id: 'subscriptions', label: 'Subscriptions' },
                     ] as const
                   ).map((sub) => (
                     <button
@@ -1224,18 +1225,18 @@ export default function LibraryPage() {
                   <button
                     onClick={() => {
                       upsertLikedSongs(ytmTracks);
-                      pushToast(`Синхронизировано ${ytmTracks.length} треков из YT Music`, 'success');
+                      pushToast(`Synced ${trackCount(ytmTracks.length)} from YT Music`, 'success');
                     }}
                     className="px-3.5 py-1.5 rounded-xl bg-primary/15 text-primary text-xs font-bold"
                   >
-                    + В Единую библиотеку
+                    + To Unified Library
                   </button>
                 )}
               </div>
 
               {ytmLoading ? (
                 <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-                  <Loader2 size={18} className="animate-spin text-rose-400" /> Загрузка YouTube Music…
+                  <Loader2 size={18} className="animate-spin text-rose-400" /> Loading YouTube Music…
                 </div>
               ) : ytmSubTab === 'liked' ? (
                 <div className="space-y-1">
@@ -1295,10 +1296,10 @@ export default function LibraryPage() {
             <div className="flex items-center gap-2 flex-wrap">
               {(
                 [
-                  { id: 'liked', label: 'Лайки' },
-                  { id: 'playlists', label: 'Плейлисты' },
-                  { id: 'feed', label: 'Лента подписок' },
-                  { id: 'charts', label: 'Чарты по жанрам' },
+                  { id: 'liked', label: 'Likes' },
+                  { id: 'playlists', label: 'Playlists' },
+                  { id: 'feed', label: 'Following feed' },
+                  { id: 'charts', label: 'Charts by genre' },
                 ] as const
               ).map((sub) => (
                 <button
@@ -1321,7 +1322,7 @@ export default function LibraryPage() {
                 onChange={(e) => setScGenre(e.target.value)}
                 className="bg-surface-container-high text-on-surface text-xs font-semibold px-3 py-1.5 rounded-xl outline-none"
               >
-                <option value="all-music">Все жанры</option>
+                <option value="all-music">All genres</option>
                 <option value="electronic">Electronic</option>
                 <option value="hiphoprap">Hip-Hop &amp; Rap</option>
                 <option value="pop">Pop</option>
@@ -1335,21 +1336,21 @@ export default function LibraryPage() {
             <div className="p-10 rounded-3xl bg-surface-container/60 text-center space-y-4">
               <Music2 size={44} className="mx-auto text-orange-400" />
               <div>
-                <h2 className="text-lg font-black text-on-surface">SoundCloud не подключён</h2>
+                <h2 className="text-lg font-black text-on-surface">SoundCloud not connected</h2>
                 <p className="text-xs text-on-surface-variant mt-1">
-                  Публичные чарты работают сразу, а для лайков, плейлистов и ленты подключите OAuth-токен.
+                  Public charts work out of the box; connect an OAuth token for likes, playlists, and your feed.
                 </p>
               </div>
               <button
                 onClick={() => navigate('/integrations')}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-500 text-black text-xs font-black"
               >
-                <PlugZap size={14} /> Подключить SoundCloud
+                <PlugZap size={14} /> Connect SoundCloud
               </button>
             </div>
           ) : scLoading ? (
             <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-              <Loader2 size={18} className="animate-spin text-orange-400" /> Загрузка SoundCloud…
+              <Loader2 size={18} className="animate-spin text-orange-400" /> Loading SoundCloud…
             </div>
           ) : scSubTab === 'playlists' ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">

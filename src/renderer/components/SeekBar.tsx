@@ -65,7 +65,7 @@ export default function SeekBar({
         step="any"
         value={value}
         disabled={!available}
-        aria-label="Перемотка трека"
+        aria-label="Seek track"
         onChange={(event) => {
           if (activePointer.current === null) void onSeek(event.currentTarget.valueAsNumber);
         }}
