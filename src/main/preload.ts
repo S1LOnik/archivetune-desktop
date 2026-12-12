@@ -167,6 +167,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   providers: {
     searchMulti: (query: string, source?: string) =>
       ipcRenderer.invoke('providers:searchMulti', query, source),
+    networkStatus: () => ipcRenderer.invoke('providers:networkStatus'),
     resolveUniversal: (track: object, forceSource?: string, options?: { priority?: 'playback' | 'prebuffer' }) =>
       ipcRenderer.invoke('providers:resolveUniversal', track, forceSource, options),
     findAlternatives: (track: object) => ipcRenderer.invoke('providers:findAlternatives', track),
@@ -295,6 +296,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Multi-Provider Lyrics & Motion Canvas
   lyrics: {
+    edit: (track: unknown, lines: unknown, action: string) => ipcRenderer.invoke('lyrics:edit', track, lines, action),
     get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string, isrc?: string) =>
       ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId, isrc),
     importArchive: () => ipcRenderer.invoke('lyrics:importArchive'),

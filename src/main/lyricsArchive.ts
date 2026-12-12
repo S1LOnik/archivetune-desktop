@@ -5,7 +5,9 @@ import { normalizeLyricsText } from '../shared/lyricsSearch';
 import { normalizeLyricsGithubRepo } from '../shared/lyricsArchiveConfig';
 import { parsePipelineLyrics, pipelineMetadataKeys, pipelineTrackPath, type PipelineLyricsRecord } from './pipelineLyrics';
 
-interface LyricsTrack {
+import { formatLrc, type EditorLine } from '../shared/lrcEditor';
+
+export interface LyricsTrack {
   id?: string;
   spotifyUri?: string;
   isrc?: string;
@@ -15,6 +17,7 @@ interface LyricsTrack {
 }
 
 export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUri'> {
+  edited?: boolean;
   yt?: string;
   sp?: string;
   syncedLyrics?: string;
@@ -100,7 +103,7 @@ function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
   if ((!syncedLyrics && !plainLyrics) || (!yt && !sp && !isrc && !item.artist.trim())) return undefined;
   if (item.title.length > 1024 || item.artist.length > 1024 ||
       (syncedLyrics?.length ?? 0) + (plainLyrics?.length ?? 0) > 256 * 1024) return undefined;
-  const record = { yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics,
+  const record = { edited: item.edited === true || undefined, yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics,
     pipeline: parsePipelineLyrics(item.pipeline) };
   if (!yt && !sp && !isrc && (record.duration <= 0 || !lyricsRecordKeys(record).length)) return undefined;
   return record;
@@ -145,6 +148,29 @@ function encodeRecords(records: readonly LyricsArchiveRecord[], format: 'json' |
     if (!pipeline) throw new Error(`“${record.title}” has no pipeline-compatible timed lyrics. Use JSON export to preserve it.`);
     return JSON.stringify(pipeline) + '\n';
   }).join('');
+}
+
+export function editedRecord(track: LyricsTrack, lines: EditorLine[]) {
+  const pipeline = parsePipelineLyrics({
+    schema_version: 1,
+    track: { title: track.title.trim(), artist: track.artist.trim(), duration_ms: Math.round(track.duration * 1000),
+      keys: lyricsArchiveKeys(track).filter(key => !key.startsWith('meta:')).sort() },
+    lrc: formatLrc(lines),
+    words: lines.flatMap(line => (line.words ?? []).filter(word => word.text.trim()).map(word => ({
+      start_ms: Math.round(word.startTime * 1000), end_ms: Math.round(word.endTime * 1000), text: word.text.trim(),
+    }))),
+  });
+  const record = fromPipeline(pipeline);
+  if (!record || !pipeline) throw new Error('Check track duration, lyric length and timing. Lines must fit within the song.');
+  return { ...record, pipeline, edited: true };
+}
+
+export function mirrorRecord(track: LyricsTrack, content: string) {
+  const records = parseLyricsArchive(content, 'jsonl');
+  for (const key of lyricsArchiveKeys(track)) {
+    const match = bestMatch(records, key, track.duration);
+    if (match) return match;
+  }
 }
 
 function identity(record: LyricsArchiveRecord): string {
@@ -209,7 +235,7 @@ export class LyricsArchive {
   private shards = new Map<string, { expiresAt: number; contents: Promise<Shard | null> }>();
   private canonical = new Map<string, { expiresAt: number; contents: Promise<unknown> }>();
 
-  constructor(private file: string, private request = fetchShard, private now = Date.now) {
+  constructor(private file: string, private request = fetchShard, private now = Date.now, private onCommit?: (content: string) => void) {
     try {
       for (const record of parseLyricsArchive(fs.readFileSync(file, 'utf8'), 'jsonl')) {
         this.records.set(identity(record), record);
@@ -242,6 +268,17 @@ export class LyricsArchive {
     }
     this.records = records;
     this.reindex();
+    this.onCommit?.(content);
+  }
+
+  publishSnapshot() {
+    if (this.records.size) this.onCommit?.(encodeRecords([...this.records.values()], 'jsonl'));
+  }
+
+  saveEdit(record: ReturnType<typeof editedRecord>) {
+    const records = new Map(this.records);
+    records.delete(identity(record));
+    this.commit(new Map([[identity(record), record], ...records]));
   }
 
   importFile(file: string, format: 'json' | 'jsonl'): number {
@@ -259,9 +296,20 @@ export class LyricsArchive {
   }
 
   lookupLocal(track: LyricsTrack, exactOnly = false): LyricsArchiveRecord | undefined {
+    const yt = youtubeId(track.id);
+    const sp = spotifyId(track.spotifyUri) || spotifyId(track.id);
+    const isrc = isrcId(track.isrc);
     for (const key of this.lookupKeys(track)) {
+      // An edit belongs to this recording, even when another version shares a linked URI.
+      const candidates = (this.byKey.get(key) ?? []).filter(record => !record.edited || !(
+        (yt && record.yt && yt !== record.yt) ||
+        (sp && record.sp && sp !== record.sp) ||
+        (isrc && record.isrc && isrc !== record.isrc)
+      ));
+      const edited = bestMatch(candidates.filter(record => record.edited), key, track.duration);
+      if (edited) return edited;
       if (exactOnly && !/^(?:yt|sp|isrc):/.test(key)) continue;
-      const record = bestMatch(this.byKey.get(key) ?? [], key, track.duration);
+      const record = bestMatch(candidates, key, track.duration);
       if (record) return record;
     }
     return undefined;
@@ -319,6 +367,8 @@ export class LyricsArchive {
   }
 
   private remember(record: LyricsArchiveRecord): LyricsArchiveRecord {
+    const existing = this.records.get(identity(record));
+    if (existing?.edited) return existing;
     try {
       this.commit(new Map(this.records).set(identity(record), record));
     } catch { /* The fetched lyrics remain usable if the local disk is unavailable. */ }

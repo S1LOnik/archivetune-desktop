@@ -4,6 +4,7 @@ import CacheSettings from '../components/CacheSettings';
 import DesktopUpdates from '../components/DesktopUpdates';
 import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import LyricsArchiveSettings from '../components/LyricsArchiveSettings';
+import StreamSettings from '../components/StreamSettings';
 import SmartDjBackgroundSetting from '../components/SmartDjBackgroundSetting';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
@@ -844,6 +845,7 @@ export default function SettingsPage() {
             </button>
 
             <SmartDjBackgroundSetting />
+            <StreamSettings />
 
             <button
               onClick={() => setAutoUpgradeLossless(!autoUpgradeLossless)}
@@ -851,7 +853,7 @@ export default function SettingsPage() {
             >
               <div>
                 <p className="text-xs font-bold text-on-surface">Smart Auto-Switch</p>
-                <p className="text-[11px] text-on-surface-variant">Switch to FLAC/Hi-Res</p>
+                <p className="text-[11px] text-on-surface-variant">Switch to FLAC/Hi-Res in Provider mode</p>
               </div>
               <span
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${

@@ -10,6 +10,7 @@
  * - Full Backup / Restore (.json) + SQLite mirror (archivetune.db)
  */
 
+import { streamDefaults, type StreamPreferences } from '../shared/streamPolicy';
 import { localDay, type ListeningStats } from '../shared/wrapped';
 export type { ListeningStats, TrackListenStat } from '../shared/wrapped';
 import { decodeHistory, encodeHistory } from './historyBackup';
@@ -97,7 +98,7 @@ export interface RecognitionHistoryItem {
   source: 'shazam';
 }
 
-export interface AppSettings {
+export interface AppSettings extends StreamPreferences {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
   dynamicColorFromArt: boolean;
@@ -263,6 +264,7 @@ export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  ...streamDefaults,
   theme: 'dark',
   seedColor: '#cbb9f5',
   dynamicColorFromArt: true,
@@ -860,13 +862,16 @@ export function deleteLyricsAlignment(trackId: string): boolean {
   return true;
 }
 
-export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void): void {
+export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void, onMirrorEnabled?: () => void): void {
   ipcMain.handle('db:getInitialState', () => {
     return getDb();
   });
 
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
-    return updateSettings(partial);
+    const previous = getDb().settings;
+    const saved = updateSettings(partial);
+    if (saved.mirrorEnabled && (!previous.mirrorEnabled || previous.mirrorUrl !== saved.mirrorUrl)) onMirrorEnabled?.();
+    return saved;
   });
 
   ipcMain.handle('db:saveQueueState', (_e, queueState: DatabaseSchema['queueState']) => {

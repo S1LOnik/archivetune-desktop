@@ -9,8 +9,8 @@ export async function saveResolvedAudio<T>(
   try {
     return await save(stream.streamUrl, stream.headers);
   } catch (error) {
-    if (stream.actualSource !== 'spotify' || (error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
-    const fallback = await resolve(['spotify']);
+    if (!['spotify', 'local'].includes(stream.actualSource) || (error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
+    const fallback = await resolve([stream.actualSource]);
     if (!fallback.streamUrl) return undefined;
     return save(fallback.streamUrl, fallback.headers);
   }

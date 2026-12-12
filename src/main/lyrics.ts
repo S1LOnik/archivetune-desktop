@@ -36,7 +36,10 @@ import {
   saveLyricsAlignment,
   type PersistedTrack,
 } from './db';
-import { LyricsArchive, type LyricsArchiveRecord } from './lyricsArchive';
+import { writeFile } from 'node:fs/promises';
+import { LanMirror } from './lanMirror';
+import type { EditorLine, EditAction } from '../shared/lrcEditor';
+import { editedRecord, mirrorRecord, type LyricsTrack, LyricsArchive, type LyricsArchiveRecord } from './lyricsArchive';
 import { recordingVersionTokens } from '../shared/recordingVersion';
 import { decodePcmSegment } from './automix';
 import { playerInstance } from './player';
@@ -92,13 +95,53 @@ const lyricsCache = new Map<string, { result: LyricsResult; expiresAt: number }>
 const lyricsInFlight = new Map<string, Promise<LyricsResult>>();
 
 let lyricsArchive: LyricsArchive | undefined;
-const getLyricsArchive = () => lyricsArchive ??= new LyricsArchive(path.join(app.getPath('userData'), 'lyrics-archive.jsonl'));
+// Coalesce repeated archive writes while a slow NAS is still accepting a snapshot.
+let pendingSnapshot: { mirrorUrl: string; content: string } | undefined;
+let publishing = false;
+async function publishPending() {
+  if (publishing) return;
+  publishing = true;
+  try {
+    while (pendingSnapshot) {
+      const { mirrorUrl, content } = pendingSnapshot;
+      pendingSnapshot = undefined;
+      const settings = getDb().settings;
+      if (settings.mirrorUrl === mirrorUrl) await new LanMirror(settings).uploadLyrics(content);
+    }
+  } finally { publishing = false; }
+}
+
+export function mirrorLyricsSnapshot() {
+  getLyricsArchive().publishSnapshot();
+}
+const getLyricsArchive = () => lyricsArchive ??= new LyricsArchive(path.join(app.getPath('userData'), 'lyrics-archive.jsonl'),
+  undefined, undefined, content => {
+    const { mirrorEnabled, mirrorUrl } = getDb().settings;
+    if (!mirrorEnabled) return;
+    pendingSnapshot = { mirrorUrl, content };
+    void publishPending().catch(() => {});
+  });
+
+async function lookupArchive(track: LyricsTrack, repo?: string) {
+  const archive = getLyricsArchive();
+  const local = archive.lookupLocal(track, !!repo);
+  if (local) return local;
+  const content = track.id && await new LanMirror(getDb().settings).lyrics(track.id);
+  if (content) {
+    try {
+      const match = mirrorRecord(track, content);
+      if (match) return match;
+    } catch { /* Invalid mirror record. Continue with the configured archive. */ }
+  }
+  return archive.lookup(track, repo);
+}
+
 export function prefetchLyricsArchive(track: PersistedTrack): Promise<LyricsArchiveRecord | undefined> {
   const { lyricsGithubEnabled, lyricsGithubRepo } = getDb().settings;
-  if (!lyricsGithubEnabled) return Promise.resolve(undefined);
+  if (!lyricsGithubEnabled && !getDb().settings.mirrorEnabled) return Promise.resolve(undefined);
   const reference = track.source !== 'spotify' && recordingVersionTokens(track).length
     ? { ...track, spotifyUri: undefined } : track;
-  return getLyricsArchive().lookup(reference, lyricsGithubRepo);
+  return lookupArchive(reference, lyricsGithubEnabled ? lyricsGithubRepo : undefined);
 }
 
 function archiveLyrics(record: LyricsArchiveRecord): LyricsResult {
@@ -1168,6 +1211,27 @@ function updateSurfaceDemand(): void {
 
 export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayload) => void): void {
   onLocalAlignment = onAlignment;
+  ipcMain.handle('lyrics:edit', async (_event, track: LyricsTrack, lines: EditorLine[], action: EditAction) => {
+    try {
+      const record = editedRecord(track, lines);
+      const jsonl = JSON.stringify(record.pipeline) + '\n';
+      if (action === 'save') {
+        getLyricsArchive().saveEdit(record);
+        lyricsCache.clear();
+        if (track.id) {
+          deleteLyricsAlignment(track.id);
+          void new LanMirror(getDb().settings).uploadLyrics(jsonl, track.id);
+        }
+      } else {
+        if (action !== 'lrc' && action !== 'jsonl') throw new Error('Unknown export format');
+        const result = await dialog.showSaveDialog({ title: 'Export lyrics', defaultPath: 'lyrics.' + action,
+          filters: [{ name: action.toUpperCase(), extensions: [action] }] });
+        if (result.canceled || !result.filePath) return { canceled: true };
+        await writeFile(result.filePath, action === 'lrc' ? record.pipeline.lrc : jsonl);
+      }
+      return { ok: true };
+    } catch (error) { return { error: (error as Error).message }; }
+  });
   if (!waybarDemandUnsub) {
     waybarDemandUnsub = onWaybarLyricsDemand(active => {
       updateSurfaceDemand();
@@ -1286,7 +1350,7 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
       const isSpotifyTrack = /^(spotify:|https:\/\/open\.spotify\.com\/)/.test(trackId || '');
       const track = { id: trackId, title, artist, duration, isrc, spotifyUri: spotifyId };
       const localRecord = archive.lookupLocal(track, settings.lyricsGithubEnabled);
-      const archiveLookup = archive.lookup(track, settings.lyricsGithubEnabled ? settings.lyricsGithubRepo : undefined)
+      const archiveLookup = lookupArchive(track, settings.lyricsGithubEnabled ? settings.lyricsGithubRepo : undefined)
         .catch(() => undefined);
 
       const finalizeResult = (base: LyricsResult): LyricsResult => {

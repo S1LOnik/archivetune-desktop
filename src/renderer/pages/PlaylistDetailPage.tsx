@@ -69,7 +69,7 @@ export default function PlaylistDetailPage() {
         <ArrowLeft size={15} /> Back
       </button>
 
-      <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container rounded-3xl p-6  ">
+      <div className="playlist-hero flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container rounded-3xl p-6  ">
         <div className="w-40 h-40 rounded-2xl overflow-hidden bg-surface-container-high shadow-xl flex-shrink-0">
           {thumbnail ? (
             <img src={thumbnail} alt={title} className="w-full h-full object-cover" />
@@ -81,7 +81,7 @@ export default function PlaylistDetailPage() {
           <span className="text-[11px] font-bold uppercase tracking-widest text-primary">
             Playlist
           </span>
-          <h1 className="text-2xl sm:text-3xl font-black text-on-surface">{title}</h1>
+          <h1 className="break-words tracking-tight text-2xl sm:text-3xl font-black text-on-surface">{title}</h1>
           <p className="text-xs text-on-surface-variant">
             {subtitle ? `${subtitle} • ` : ''}
             {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}

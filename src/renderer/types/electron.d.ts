@@ -191,7 +191,8 @@ export interface LyricsFetchResult {
   variantHint?: 'sped_up' | 'slowed' | 'duration_mismatch' | 'none';
 }
 
-export interface AppSettings {
+import type { StreamPreferences, NetworkStatus } from '../../shared/streamPolicy';
+export interface AppSettings extends StreamPreferences {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
   dynamicColorFromArt: boolean;
@@ -416,6 +417,7 @@ declare global {
       };
       providers: {
         searchMulti: (query: string, source?: string) => Promise<MultiTrackCandidate[]>;
+        networkStatus: () => Promise<NetworkStatus>;
         resolveUniversal: (track: object, forceSource?: AudioSourceId, options?: { priority?: 'playback' | 'prebuffer' }) => Promise<SmartStreamResolution>;
         findAlternatives: (track: object) => Promise<MultiTrackCandidate[]>;
         checkLatencies: () => Promise<ProviderLatencyInfo[]>;
@@ -504,6 +506,9 @@ declare global {
         getMetadata: (filePath: string) => Promise<Track | null>;
       };
       lyrics: {
+        edit: (track: { id: string; title: string; artist: string; duration: number; spotifyUri?: string; isrc?: string },
+          lines: import('../../shared/lrcEditor').EditorLine[], action: import('../../shared/lrcEditor').EditAction)
+          => Promise<{ ok?: boolean; canceled?: boolean; error?: string }>;
         get: (
           title: string,
           artist: string,

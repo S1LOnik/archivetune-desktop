@@ -3,7 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
-import type { PersistedTrack } from './db';
+import { LanMirror } from './lanMirror';
+import { getDb, type PersistedTrack } from './db';
 import { readArtwork } from './artwork';
 import { pathToFileURL } from 'url';
 import { saveResolvedAudio } from './downloadRouting';
@@ -107,6 +108,7 @@ export class OfflineLibrary {
         const entry = { track: metadata, filePath, bytes, savedAt: Date.now() };
         this.entries[key] = entry;
         try { this.persist(); } catch (error) { delete this.entries[key]; fs.rmSync(filePath, { force: true }); fs.rmSync(coverPath, { force: true }); throw error; }
+        void new LanMirror(getDb().settings).uploadAudio(id, filePath);
         return entry;
       } catch (error) {
         fs.rmSync(filePath, { force: true });
@@ -153,6 +155,7 @@ export class OfflineLibrary {
           throw error;
         }
         fs.rmSync(backup, { force: true });
+        void new LanMirror(getDb().settings).uploadAudio(id, file);
         return true;
       }
       return false;

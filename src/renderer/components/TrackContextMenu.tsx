@@ -104,7 +104,7 @@ export default function TrackContextMenu() {
       tabIndex={-1}
       role="group"
       aria-label="Track actions"
-      className="fixed z-[130] w-[min(21rem,calc(100vw-16px))] max-h-[calc(100vh-16px)] overflow-y-auto rounded-2xl border border-outline-variant/30 bg-surface-container-high shadow-2xl p-2 text-xs text-on-surface outline-none"
+      className="track-context-menu fixed z-[130] w-[min(21rem,calc(100vw-16px))] max-h-[calc(100vh-16px)] overflow-y-auto rounded-2xl border border-outline-variant/30 bg-surface-container-high shadow-2xl p-2 text-xs text-on-surface outline-none"
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex items-center gap-3 p-2 pb-3">

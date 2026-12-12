@@ -6,6 +6,8 @@
  * JioSaavn & SoundCloud into an intelligent parallel routing engine.
  */
 
+import { network, allowAutoUpgrade } from './adaptiveQuality';
+import { LanMirror } from './lanMirror';
 import { ipcMain } from 'electron';
 import https from 'https';
 import http from 'http';
@@ -289,9 +291,9 @@ export async function searchQobuz(query: string, limit = 8): Promise<MultiTrackC
   return [];
 }
 
-export async function resolveQobuzStream(trackId: string, hiRes = false): Promise<string | null> {
+export async function resolveQobuzStream(trackId: string, hiRes = false, requested?: string): Promise<string | null> {
   const cleanId = trackId.replace(/^qobuz:/, '');
-  const qSetting = hiRes ? 'HI_RES_192' : getDb().settings.qobuzQuality || 'LOSSLESS';
+  const qSetting = hiRes ? 'HI_RES_192' : requested || getDb().settings.qobuzQuality || 'LOSSLESS';
   const qualityCode = qSetting === 'HI_RES_192' ? '27' : qSetting === 'LOSSLESS' ? '6' : '5';
 
   for (const base of QOBUZ_ENDPOINTS) {
@@ -625,18 +627,18 @@ async function resolveBySourceId(
       const match = pickBest(await searchTidal(query, 6));
       if (match) {
         const url = await resolveTidalStream(match.id, settings.tidalQuality, losslessOnly);
-        if (url) return { url, qualityLabel: match.qualityLabel, lossless: true };
+        if (url) return { url, qualityLabel: settings.tidalQuality === 'LOSSLESS' ? 'Tidal FLAC' : match.qualityLabel, lossless: true };
       }
     }
   } else if (source === 'qobuz') {
     if (track.id.startsWith('qobuz:')) {
-      const url = await resolveQobuzStream(track.id);
+      const url = await resolveQobuzStream(track.id, false, settings.qobuzQuality);
       if (url) return { url, qualityLabel: 'Qobuz FLAC', lossless: true };
     } else {
       const match = pickBest(await searchQobuz(query, 5));
       if (match) {
-        const url = await resolveQobuzStream(match.id);
-        if (url) return { url, qualityLabel: match.qualityLabel, lossless: true };
+        const url = await resolveQobuzStream(match.id, false, settings.qobuzQuality);
+        if (url) return { url, qualityLabel: settings.qobuzQuality === 'LOSSLESS' ? 'Qobuz FLAC' : match.qualityLabel, lossless: true };
       }
     }
   } else if (source === 'deezer') {
@@ -647,7 +649,7 @@ async function resolveBySourceId(
       const match = pickBest(await searchDeezer(query, 5));
       if (match) {
         const url = await resolveDeezerStream(match.id, losslessOnly);
-        if (url) return { url, qualityLabel: match.qualityLabel, lossless: Boolean(match.lossless) };
+        if (url) return { url, qualityLabel: losslessOnly ? 'Deezer FLAC' : match.qualityLabel, lossless: losslessOnly || Boolean(match.lossless) };
       }
     }
   } else if (source === 'jiosaavn') {
@@ -839,7 +841,24 @@ export async function resolveUniversalStream(
     };
   }
 
-  const { settings, likedSongs } = getDb();
+  const { settings: saved, likedSongs } = getDb();
+  if (!forceSource && !excludedSources.length && saved.mirrorEnabled) {
+    const url = await new LanMirror(saved).audio(track.id, externalSignal);
+    if (url && !externalSignal?.aborted) {
+      releaseOwned();
+      return { streamUrl: url, actualSource: 'local', originalSource: track.source,
+        qualityLabel: 'LAN Mirror FLAC', lossless: true, switched: false };
+    }
+  }
+  const settings = { ...saved };
+  const tier = forceSource ? undefined : saved.qualityMode === 'auto' ? network.current()
+    : saved.qualityMode === 'max' ? 'hires' : undefined;
+  if (tier) {
+    const heavy = allowAutoUpgrade(tier);
+    settings.tidalQuality = heavy ? 'HI_RES_LOSSLESS' : 'LOSSLESS';
+    settings.qobuzQuality = heavy ? 'HI_RES_192' : 'LOSSLESS';
+    settings.deezerQuality = 'FLAC';
+  }
   const normalizedTrack = matchingTrack(track);
   // Treat soundcloud: / soundcloud:tracks: URNs as native SoundCloud tracks even if synced with source='youtube'.
   const isSoundCloudTrack = normalizedTrack.source === 'soundcloud' || isSoundCloudTrackId(track.id);
@@ -849,8 +868,8 @@ export async function resolveUniversalStream(
     ? findSpotifyLibraryId(normalizedTrack, likedSongs)
     : undefined);
   const routeTrack = spotifyId && !linkedId ? { ...normalizedTrack, spotifyUri: spotifyId } : normalizedTrack;
-  const preferred = settings.preferredAudioSource;
-  const autoLosslessSources: AudioSourceId[] = preferred === 'auto' && settings.autoUpgradeLossless &&
+  const preferred = tier ? 'auto' : settings.preferredAudioSource;
+  const autoLosslessSources: AudioSourceId[] = preferred === 'auto' && (tier ? tier === 'hires' || tier === 'cd' : settings.autoUpgradeLossless) &&
     !guardedYouTube
     ? settings.sourceOrder.filter(source => (source === 'tidal' && settings.tidalQuality !== 'HIGH') ||
       (source === 'qobuz' && settings.qobuzQuality !== 'MP3_320') ||
@@ -859,6 +878,7 @@ export async function resolveUniversalStream(
   const chain = (forceSource ? [forceSource] : [
     ...new Set<AudioSourceId>([
       ...autoLosslessSources,
+      ...(tier === 'saver' ? ['youtube' as const] : tier && !guardedYouTube ? ['spotify' as const] : []),
       ...(preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube) ? [preferred] : []),
       ...(isSoundCloudTrack && !spotifyId && preferred !== 'spotify' ? ['soundcloud' as const] : []),
       'spotify', 'youtube',
@@ -875,11 +895,11 @@ export async function resolveUniversalStream(
 
   // A URL resolved under a different source preference cannot short-circuit the
   // current primary provider. The native bridge owns the lifetime of Spotify URLs.
-  const cacheKey = JSON.stringify([chain, preferred, track.source, track.id, track.title, track.artist,
+  const cacheKey = JSON.stringify([tier, chain, preferred, track.source, track.id, track.title, track.artist,
     track.album, track.duration, spotifyId, settings.tidalQuality, settings.deezerQuality, settings.qobuzQuality]);
   if (!forceSource && excludedSources.length === 0 && priority !== 'download') {
     const warmed = getWarmedStreamCache().get(track);
-    if (warmed?.result.streamUrl && warmed.result.actualSource === chain[0] &&
+    if (!tier && warmed?.result.streamUrl && warmed.result.actualSource === chain[0] &&
       warmed.result.actualSource !== 'spotify' && !guardedYouTube) {
       releaseOwned();
       return warmed.result as SmartStreamResolution;
@@ -1014,6 +1034,10 @@ export async function resolveUniversalStream(
 }
 
 export function setupProvidersIPC(): void {
+  ipcMain.handle('providers:networkStatus', () => {
+    const { qualityMode, mirrorEnabled, mirrorUrl } = getDb().settings;
+    return { qualityMode, mirrorEnabled, mirrorUrl, ...network.status() };
+  });
   ipcMain.handle(
     'providers:searchMulti',
     async (_e, query: string, source: 'all' | AudioSourceId = 'all') => {

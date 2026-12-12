@@ -922,10 +922,10 @@ export default function LibraryPage() {
           ) : filteredPlaylists.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filteredPlaylists.map((pl) => (
-                <div
+                <button
                   key={pl.id}
                   onClick={() => setSelectedPlaylistId(pl.id)}
-                  className="p-4 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer transition-all flex items-center justify-between gap-3"
+                  className="media-tile text-left min-w-0 p-4 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer transition-all flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-12 h-12 rounded-xl bg-surface-container-highest overflow-hidden shrink-0 flex items-center justify-center">
@@ -955,7 +955,7 @@ export default function LibraryPage() {
                     </div>
                   </div>
                   <ChevronRight size={16} className="text-on-surface-variant shrink-0" />
-                </div>
+                </button>
               ))}
             </div>
           ) : (

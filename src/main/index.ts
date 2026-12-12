@@ -9,7 +9,7 @@ import { stopLocalAudioAnalysis } from './localAudioAnalysis';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
-import { applyLiveLyricsSync, notifyLyricsTrackReady, prefetchLyricsArchive, readLiveLyricsSync, setupLyricsIPC } from './lyrics';
+import { applyLiveLyricsSync, notifyLyricsTrackReady, prefetchLyricsArchive, readLiveLyricsSync, mirrorLyricsSnapshot, setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
 import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC, getValidSpotifyTokenOrNull } from './spotify';
@@ -221,7 +221,7 @@ app.whenReady().then(async () => {
   trayService.start();
 
   // Register all IPC subsystems
-  setupDatabaseIPC(track => { void prefetchLyricsArchive(track).catch(() => {}); });
+  setupDatabaseIPC(track => { void prefetchLyricsArchive(track).catch(() => {}); }, mirrorLyricsSnapshot);
   setupPlayerIPC(mainWindow ?? undefined, {
     onTrackStart: (meta) => {
       const track = {

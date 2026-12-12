@@ -342,7 +342,7 @@ export default function SearchPage() {
                   <button
                     key={`art-${art.id}-${idx}`}
                     onClick={() => navigate(`/artist/${encodeURIComponent(art.id)}`)}
-                    className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center transition-all flex flex-col items-center gap-2"
+                    className="media-tile group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center transition-all flex flex-col items-center gap-2"
                   >
                     <div className="w-20 h-20 rounded-full overflow-hidden bg-surface-container-highest shadow">
                       {art.thumbnail ? (
@@ -378,7 +378,7 @@ export default function SearchPage() {
                   <button
                     key={`alb-${alb.id}-${idx}`}
                     onClick={() => navigate(`/album/${encodeURIComponent(alb.id)}`)}
-                    className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
+                    className="media-tile group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">
                       {alb.thumbnail ? (
@@ -412,7 +412,7 @@ export default function SearchPage() {
                   <button
                     key={`pl-${pl.id}-${idx}`}
                     onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`)}
-                    className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
+                    className="media-tile group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">
                       {pl.thumbnail ? (

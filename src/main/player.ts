@@ -20,6 +20,8 @@ import {
   analyzeAudioForAutomix,
   auditTrackAcousticQuality,
 } from './automix';
+import { network, probeStream } from './adaptiveQuality';
+import { LanMirror } from './lanMirror';
 import { getDb, updateSettings } from './db';
 import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
 import { ytmusicInvalidateStreamCache } from './ytmusic';
@@ -196,7 +198,7 @@ class DualDeckMpvPlayer {
   private async recoverStream(revision: number, position: number): Promise<{ ok: boolean; error?: string }> {
     const meta = this.activeMeta;
     const trackId = meta?.id;
-    if (!meta || !meta.title || !meta.artist || meta.source === 'local' || meta.strictSource || this.recoveryRevision === revision) {
+    if (!meta || !meta.title || !meta.artist || (meta.source === 'local' && (!meta.originalSource || meta.originalSource === 'local')) || meta.strictSource || this.recoveryRevision === revision) {
       if (revision === this.playbackRevision && this.recoveryRevision !== revision) {
         this.notifyRecovery(revision, trackId, { loading: false, error: 'Audio stream unavailable' });
       }
@@ -651,6 +653,7 @@ class DualDeckMpvPlayer {
       active.bassCut = false;
       active.lowpassHz = undefined;
       this.activeMeta = meta;
+      this.appliedTier = getDb().settings.qualityMode === 'auto' ? network.current() : undefined;
 
       // Pipeline deck properties without sequential awaiting
       void this.sendDeckCommand(active, ['set_property', 'volume', this.mpvVolume()]);
@@ -816,11 +819,58 @@ class DualDeckMpvPlayer {
     }
   }
 
+  private appliedTier?: ReturnType<typeof network.current>;
+  private nextProbeAt = 0;
+  private probing = false;
+
+  private async adaptQuality(deck: DeckInstance) {
+    const meta = this.activeMeta;
+    const url = deck.currentUrl;
+    if (!url || !meta?.title || !meta.artist || meta.strictSource || meta.source === 'local' ||
+        getDb().settings.qualityMode !== 'auto') return;
+    const revision = this.playbackRevision;
+    const current = () => revision === this.playbackRevision && this.activeMeta === meta &&
+      !deck.paused && !deck.pendingLoad && !this.isAutomixing && this.recoveryRevision === null &&
+      (!deck.duration || deck.duration - deck.position > 12) && getDb().settings.qualityMode === 'auto';
+    if (!current()) return;
+    await probeStream(url);
+    const target = network.current();
+    if (!current() || this.appliedTier === target) return;
+    const next = await resolveUniversalStream({
+      id: meta.id, title: meta.title, artist: meta.artist, album: meta.album, duration: meta.duration,
+      source: meta.originalSource || meta.source || 'youtube', spotifyUri: meta.spotifyUri,
+    }, undefined, [...this.failedSources]);
+    if (!current() || !next.streamUrl) return;
+    this.appliedTier = target;
+    if (next.streamUrl === url ||
+        (next.actualSource === meta.source && !['tidal', 'qobuz'].includes(next.actualSource))) return;
+    const prepared = this.nextPrepared;
+    const position = deck.position;
+    const replacement = { ...meta, source: next.actualSource, headers: next.headers,
+      spotifyId: next.spotifyId, startSec: position, autoPlay: true };
+    const result = await this.play(next.streamUrl, replacement);
+    if (revision + 1 !== this.playbackRevision) return;
+    if (!result.ok) {
+      await this.play(url, { ...meta, startSec: position });
+      return;
+    }
+    if (this.activeMeta === replacement) {
+      this.notifyRecovery(this.playbackRevision, meta.id, { loading: false, source: next.actualSource,
+        badge: next.qualityLabel, lossless: next.lossless, spotifyId: next.spotifyId });
+    }
+    if (prepared && !this.nextPrepared) void this.prebufferNext(prepared);
+  }
+
   private startProgressPolling(): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(async () => {
       const deck = this.getActiveDeck();
       if (!deck.proc || !deck.currentTrackId || deck.paused || deck.pendingLoad || this.pollingProgress) return;
+      if (!this.probing && Date.now() >= this.nextProbeAt) {
+        this.nextProbeAt = Date.now() + 15000;
+        this.probing = true;
+        void this.adaptQuality(deck).catch(() => {}).finally(() => { this.probing = false; });
+      }
 
       const revision = this.playbackRevision;
       const trackId = deck.currentTrackId;
@@ -1014,6 +1064,7 @@ class DualDeckMpvPlayer {
           this.cancelAutomix();
           this.activeDeckId = inDeck.id;
           this.activeMeta = inData.meta;
+          this.appliedTier = getDb().settings.qualityMode === 'auto' ? network.current() : undefined;
           this.currentAnalysis = this.nextAnalysis;
           this.nextPrepared = null;
           this.nextAnalysis = null;
@@ -1396,6 +1447,7 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
       }
       if (!(await fs.promises.stat(audio)).size) return { ok: false, error: 'Downloaded audio file is empty' };
       await fs.promises.rename(audio, filePath);
+      if (format === 'flac') void new LanMirror(settings).uploadAudio(track.id, filePath);
       if (track.lrc && settings.embedMetadataAndLyrics) {
         try {
           await fs.promises.writeFile(path.join(directory, `${name}.lrc`), track.lrc, 'utf8');

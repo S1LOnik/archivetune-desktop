@@ -1,3 +1,5 @@
+import VisualLrcEditor, { GlowLine } from './VisualLrcEditor';
+import { AutoBadge } from './StreamSettings';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   X,
@@ -197,6 +199,8 @@ export default function NowPlayingOverlay() {
     transferToPc,
   } = useEffectivePlayback();
 
+  const [editorTrack, setEditorTrack] = useState<string>();
+  const [editVersion, setEditVersion] = useState(0);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState('');
   const [lyricsSource, setLyricsSource] = useState('');
@@ -303,7 +307,7 @@ export default function NowPlayingOverlay() {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, effectiveTrack?.duration, effectiveTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, effectiveTrack?.duration, effectiveTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue, editVersion]);
 
   useEffect(() => {
     if (!effectiveTrack || !canvasEnabled || reducedMotion) {
@@ -351,6 +355,11 @@ export default function NowPlayingOverlay() {
   }, [showShareModal, showDspModal, showQueue, setShowNowPlaying]);
 
   if (!effectiveTrack) return null;
+  const activeLyric = lyrics[activeIndex]
+    ? <GlowLine line={lyrics[activeIndex]} position={effectivePosition} words={lyricsWordByWord} />
+    : effectiveTrack.title;
+  const editButton = <button className="rounded-lg bg-surface-container-high px-2.5 py-1 text-[11px] font-bold hover:text-primary"
+    onClick={() => setEditorTrack(effectiveTrack.id)}>Edit lyrics</button>;
 
   const liked = isTrackLiked(effectiveTrack);
   const coverCompressed = !effectiveIsPlaying || scrubPosition !== null;
@@ -1114,6 +1123,7 @@ export default function NowPlayingOverlay() {
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            {editButton}
             {hasWordSync && (
               <button
                 onClick={() => setLyricsWordByWord(!lyricsWordByWord)}
@@ -1137,7 +1147,7 @@ export default function NowPlayingOverlay() {
               Romanize
             </button>
             <button
-              onClick={() => setLyricsTranslate(!lyricsTranslate)}
+              aria-pressed={lyricsTranslate} onClick={() => setLyricsTranslate(!lyricsTranslate)}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
                 lyricsTranslate
                   ? 'bg-primary text-on-primary'
@@ -1145,7 +1155,7 @@ export default function NowPlayingOverlay() {
               }`}
             >
               <Languages size={12} />
-              <span>Translate</span>
+              <span>Translation</span>
             </button>
             <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
               <button
@@ -1333,33 +1343,7 @@ export default function NowPlayingOverlay() {
                       </span>
                     )}
                     <span className="flex-1">
-                      {isActive && lyricsWordByWord && line.words && line.words.length > 0 ? (
-                        <span className="flex flex-wrap gap-x-1.5 gap-y-1">
-                          {line.words.map((w, wIdx) => {
-                            const wordActive =
-                              effectivePosition >= w.startTime && effectivePosition <= w.endTime;
-                            const wordDone = effectivePosition > w.endTime;
-                            return (
-                              <span
-                                key={wIdx}
-                                className={`inline-block transition-all duration-150 ${
-                                  wordActive
-                                    ? 'text-primary -translate-y-0.5 drop-shadow-[0_0_12px_var(--md-primary)]'
-                                    : wordDone
-                                      ? 'text-primary/95'
-                                      : 'text-on-surface/45'
-                                }`}
-                              >
-                                {w.text}
-                              </span>
-                            );
-                          })}
-                        </span>
-                      ) : (
-                        <span className={isActive && variant === 'default' ? 'text-primary' : ''}>
-                          {line.text}
-                        </span>
-                      )}
+                      {isActive ? <GlowLine line={line} position={effectivePosition} words={lyricsWordByWord} /> : line.text}
 
                       {lyricsRomanize && line.romanized && (
                         <span className="block text-xs font-medium text-primary/75 mt-1 tracking-wide">
@@ -1485,6 +1469,7 @@ export default function NowPlayingOverlay() {
                 </button>
               )
             )}
+            {!isRemoteControl && <AutoBadge />}
             {!isRemoteControl && loading && (
               <span
                 role={loadingStage === 'slow' ? 'status' : undefined}
@@ -1635,6 +1620,11 @@ export default function NowPlayingOverlay() {
         {/* STYLE 1: V8/V9 IMMERSIVE (Full-Bleed Cinema Backdrop + Floating Lyrics + Bottom Glass Deck) */}
         {playerStyle === 'v8_immersive' && (
           <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between px-10 py-6 overflow-hidden">
+            {!showQueue && !showDspModal && <div className="flex justify-center gap-2">
+              {editButton}
+              <button aria-pressed={lyricsTranslate} onClick={() => setLyricsTranslate(!lyricsTranslate)}
+                className="rounded-lg px-2.5 py-1 text-xs font-bold bg-surface-container-high aria-pressed:text-primary">Translation</button>
+            </div>}
             {/* Upper Cinema Stage: Floating Centered Karaoke Lyrics */}
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-6">
               {showDspModal || showQueue ? (
@@ -1653,7 +1643,7 @@ export default function NowPlayingOverlay() {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     className="text-3xl md:text-5xl font-black text-white drop-shadow-[0_4px_30px_rgba(0,0,0,0.9)] leading-tight"
                   >
-                    {lyrics[activeIndex]?.text || effectiveTrack.title}
+                    {activeLyric}
                   </motion.p>
                   {lyricsTranslate && lyrics[activeIndex]?.translation && (
                     <p className="text-lg font-semibold text-primary drop-shadow">
@@ -1750,7 +1740,7 @@ export default function NowPlayingOverlay() {
                   title="Click for full lyrics"
                 >
                   <p className="text-base font-extrabold text-on-surface truncate">
-                    ♪ {lyrics[activeIndex]?.text || lyrics[0]?.text}
+                    ♪ {activeLyric}
                   </p>
                   {activeIndex + 1 < lyrics.length && (
                     <p className="text-xs text-on-surface-variant truncate mt-0.5">
@@ -2019,7 +2009,7 @@ export default function NowPlayingOverlay() {
                 {lyrics.length > 0 && (
                   <div className="bg-black/55 backdrop-blur-md rounded-2xl p-4  ">
                     <p className="text-lg font-black text-white drop-shadow">
-                      {lyrics[activeIndex]?.text || effectiveTrack.title}
+                      {activeLyric}
                     </p>
                     {activeIndex + 1 < lyrics.length && (
                       <p className="text-xs font-semibold text-white/65 mt-1">
@@ -2165,6 +2155,14 @@ export default function NowPlayingOverlay() {
             </div>
           </div>
         )}
+
+        {editorTrack === effectiveTrack.id && <VisualLrcEditor
+          track={{ id: effectiveTrack.id, title: effectiveTrack.title, artist: effectiveTrack.artist,
+            duration: effectiveTrack.duration, isrc: effectiveTrack.isrc, spotifyUri: spotifyLyricsId }}
+          initial={lyrics} plain={plainLyrics} close={saved => {
+            setEditorTrack(undefined);
+            if (saved) setEditVersion(version => version + 1);
+          }} />}
 
         {/* Lyrics share card dialog */}
         {showShareModal && (
