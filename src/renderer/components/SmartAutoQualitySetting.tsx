@@ -1,7 +1,9 @@
+import { usePlayerStore } from '../store';
 import React, { useEffect, useState } from 'react';
 import type { QualityMode, QualityStatus } from '../../shared/smartAutoQuality';
 
 export default function SmartAutoQualitySetting() {
+  const mode = usePlayerStore(state => state.audioQualityMode);
   const [status, setStatus] = useState<QualityStatus>();
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -23,6 +25,7 @@ export default function SmartAutoQualitySetting() {
     setError(false);
     try {
       await window.electronAPI.db.updateSettings({ audioQualityMode: mode });
+      usePlayerStore.setState({ audioQualityMode: mode });
       setStatus((await window.electronAPI.player.getStatus()).quality);
     } catch {
       setError(true);
@@ -34,14 +37,15 @@ export default function SmartAutoQualitySetting() {
   return (
     <div className="space-y-2 text-xs text-on-surface-variant">
       <label htmlFor="audio-quality" className="block font-semibold">Streaming quality</label>
-      <select id="audio-quality" disabled={!status} value={status?.mode ?? 'manual'}
+      <select id="audio-quality" disabled={!status} value={mode}
         onChange={event => void change(event.target.value as QualityMode)}
         className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 font-semibold text-on-surface">
         <option value="manual">Manual · provider preferences</option>
         <option value="auto">Smart Auto · adapt to connection</option>
+        <option value="saver">Data Saver · low bitrate</option>
         <option value="max">Max · highest available</option>
       </select>
-      {status && <p>Next stream tier: <strong>{status.tier}</strong> · {speed} · Stalls: {status.stalls} · {status.reason}</p>}
+      {status?.mode === mode && <p>Next stream tier: <strong>{status.tier}</strong> · {speed} · Stalls: {status.stalls} · {status.reason}</p>}
       {error && <p role="alert">Could not update streaming quality.</p>}
     </div>
   );

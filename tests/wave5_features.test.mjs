@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
@@ -439,6 +439,31 @@ test('Smart DJ analyzes a local file with unknown duration and stores BPM, Camel
   assert.equal(analysis.durationMs, 13_000);
   assert.equal(hasLocalAutomixAnalysis('test-local-c-major', localAudioIdentity(file)), true);
   assert.equal(hasLocalAutomixAnalysis('test-local-c-major', 'file-replaced'), false);
+});
+
+test('health IPC checks saved local paths and invalidates analysis for changed files', async t => {
+  setupLocalAudioAnalysisIPC(() => false);
+  const db = getDb();
+  const previous = db.localTracks;
+  t.after(() => { db.localTracks = previous; stopLocalAudioAnalysis(); });
+  const file = path.join(root, 'health.wav');
+  const local = { ...track, id: file, path: file, source: 'local' };
+  db.localTracks = [local];
+  const scan = () => handlers.get('library:health')(null, [local]);
+  const baseline = await scan();
+  assert.ok(!baseline.eligible.includes(file));
+  await writeFile(file, 'audio fixture');
+  assert.ok((await scan()).eligible.includes(file));
+  const cached = { trackId: file, localFileIdentity: localAudioIdentity(file), energyCurve: [],
+    bpm: 120, firstDownbeatMs: 200, outroCueMs: 12000, camelotKey: '8B' };
+  const dir = path.join(root, 'automix_analysis');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'v3-' + createHash('md5').update(file).digest('hex') + '.json'), JSON.stringify(cached));
+  const ready = await scan();
+  assert.equal(ready.analyzed, baseline.analyzed + 1);
+  assert.ok(!ready.eligible.includes(file));
+  await writeFile(file, 'replacement audio fixture');
+  assert.ok((await scan()).eligible.includes(file));
 });
 
 test('GitHub canonical fallback strips edge tags and checks duration across bucket boundaries', async () => {

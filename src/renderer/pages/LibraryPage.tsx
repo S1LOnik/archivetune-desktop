@@ -1,3 +1,4 @@
+import LibraryHealth from '../components/LibraryHealth';
 import { useShallow } from 'zustand/react/shallow';
 import { formatCount, trackCount } from '../lib/interfaceText';
 import { sortLikedByAddedAt } from '../../shared/libraryHelpers';
@@ -54,7 +55,7 @@ type MainTab =
 
 export default function LibraryPage() {
   const navigate = useNavigate();
-  const { tracks, directories, scanning, addDirectory, setTracks, setScanning } = useLibraryStore();
+  const { tracks, savedTracks, directories, scanning, addDirectory, setTracks, setScanning } = useLibraryStore();
   const {
     likedSongs,
     playlists,
@@ -117,6 +118,11 @@ export default function LibraryPage() {
   const [scCharts, setScCharts] = useState<Track[]>([]);
   const [scGenre, setScGenre] = useState('all-music');
   const [scLoading, setScLoading] = useState(false);
+
+  const healthTracks = useMemo(() => [
+    ...likedSongs, ...tracks, ...savedTracks, ...playlists.flatMap(p => p.tracks ?? []),
+    ...spTracks, ...ytmTracks, ...scTracks, ...(spSelectedPlTracks?.tracks ?? []),
+  ], [likedSongs, tracks, savedTracks, playlists, spTracks, ytmTracks, scTracks, spSelectedPlTracks]);
 
   const scanDirectory = useCallback(
     async (dirPath: string) => {
@@ -581,6 +587,8 @@ export default function LibraryPage() {
           )}
         </div>
       </header>
+
+      <LibraryHealth tracks={healthTracks} />
 
       {/* Main Navigation Tabs (Unified + Spotify + YTM + SC) + Filter */}
       <div className="flex items-center justify-between gap-3 flex-wrap">

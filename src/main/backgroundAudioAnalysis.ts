@@ -250,6 +250,8 @@ export class SmartDjPreAnalyzer {
   private running?: AbortController;
   private timer?: ReturnType<typeof setTimeout>;
   private enabled = false;
+  private continuous = false;
+  private requested?: Iterable<SmartDjSource>;
   private pauses = 0;
   private releaseManualPause?: () => void;
   private cursor?: Iterator<SmartDjSource>;
@@ -268,7 +270,10 @@ export class SmartDjPreAnalyzer {
   }) {}
 
   getStatus(): SmartDjBackgroundStatus {
-    return this.releaseManualPause ? { ...this.status, manuallyPaused: true } : { ...this.status };
+    const status = { ...this.status };
+    if (this.releaseManualPause) status.manuallyPaused = true;
+    if (this.enabled && !this.continuous) status.oneShot = true;
+    return status;
   }
 
   setPaused(paused: boolean): SmartDjBackgroundStatus {
@@ -281,6 +286,21 @@ export class SmartDjPreAnalyzer {
   }
 
   setEnabled(enabled: boolean): SmartDjBackgroundStatus {
+    this.continuous = enabled;
+    if (!enabled) this.requested = undefined;
+    return this.activate(enabled);
+  }
+
+  runOnce(sources: Iterable<SmartDjSource>): SmartDjBackgroundStatus {
+    this.requested = sources;
+    this.activate(true);
+    this.clearTimer();
+    if (!this.pauses && !this.running) this.status.phase = 'waiting';
+    this.schedule(0);
+    return this.getStatus();
+  }
+
+  private activate(enabled: boolean): SmartDjBackgroundStatus {
     if (enabled === this.enabled) return this.getStatus();
     this.enabled = enabled;
     this.clearTimer();
@@ -336,6 +356,16 @@ export class SmartDjPreAnalyzer {
     this.running = controller;
     let delay: number | undefined;
     try {
+      // Switch passes only between jobs, preserving the single-worker limit and audit pauses.
+      if (this.requested) {
+        this.cursor = this.requested[Symbol.iterator]();
+        this.requested = undefined;
+        this.current = undefined;
+        this.seen.clear();
+        this.previousFailures.clear();
+        this.failures.clear();
+        this.status = { phase: 'waiting', total: 0, analyzed: 0, failed: 0 };
+      }
       if (!this.cursor) {
         this.cursor = this.options.list()[Symbol.iterator]();
         this.status = { phase: 'waiting', total: 0, analyzed: 0, failed: 0 };
@@ -398,7 +428,8 @@ export class SmartDjPreAnalyzer {
       delay = this.options.rescanDelay ?? 15000;
     } finally {
       this.running = undefined;
-      this.schedule(delay);
+      if (!this.cursor && !this.requested && !this.continuous) this.activate(false);
+      else this.schedule(this.requested ? 0 : delay);
     }
   }
 }

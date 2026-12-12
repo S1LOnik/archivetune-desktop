@@ -1,3 +1,6 @@
+import { isAbsolute } from 'node:path';
+import { cachedLyricsLookup } from './lyrics';
+import { libraryHealth, uniqueTracks, type AuditedTrack, type HealthTrack } from '../shared/libraryHealth';
 import { runAudioDsp } from './audioDspClient';
 import { ipcMain } from 'electron';
 import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjSource } from './backgroundAudioAnalysis';
@@ -14,6 +17,38 @@ function* listCandidates(): Iterable<SmartDjSource> {
       yield { trackId: track.id, filePath, duration: track.duration };
     }
   }
+}
+
+function availableSources() {
+  const sources = new Map<string, SmartDjSource>();
+  // Folder imports use paths as IDs, individually added files use hashed IDs.
+  for (const track of getDb().localTracks) {
+    if (track.source === 'local' && track.path && isAbsolute(track.path)) {
+      sources.set(track.id, { trackId: track.id, filePath: track.path, duration: track.duration });
+    }
+  }
+  for (const entry of listCandidates()) {
+    if (!sources.has(entry.trackId)) sources.set(entry.trackId, entry);
+  }
+  return sources;
+}
+
+async function auditLibrary(loaded: HealthTrack[]) {
+  const tracks = uniqueTracks([...loaded, ...getOfflineLibrary().list().map(({ track }) => track)]);
+  const sources = availableSources();
+  const hasLyrics = cachedLyricsLookup();
+  const audited: AuditedTrack[] = [];
+  for (let i = 0; i < tracks.length; i += 8) {
+    audited.push(...await Promise.all(tracks.slice(i, i + 8).map(async track => {
+      const file = sources.get(track.id);
+      const identity = file && await readLocalIdentity(file.filePath);
+      return {
+        ...track, available: !!identity, lyricsCached: hasLyrics(track),
+        analyzed: await hasBackgroundAnalysis(track.id, identity),
+      };
+    })));
+  }
+  return libraryHealth(audited);
 }
 
 export const smartDjPreAnalyzer = new SmartDjPreAnalyzer({
@@ -46,6 +81,12 @@ export function setupLocalAudioAnalysisIPC(readPlaying: () => boolean): void {
   );
   ipcMain.handle('offline:startAudit', () => downloadAudit.start());
   ipcMain.handle('offline:cancelAudit', () => downloadAudit.cancel());
+  ipcMain.handle('library:health', (_event, tracks: HealthTrack[]) => auditLibrary(tracks));
+  ipcMain.handle('smartDjBackground:preAnalyze', (_event, ids: string[]) => {
+    const wanted = new Set(ids);
+    const entries = [...availableSources().values()].filter(entry => wanted.has(entry.trackId));
+    return smartDjPreAnalyzer.runOnce(entries);
+  });
   ipcMain.handle('smartDjBackground:status', () => smartDjPreAnalyzer.getStatus());
   ipcMain.handle('smartDjBackground:setPaused', (_event, paused: boolean) => {
     if (typeof paused !== 'boolean') throw new Error('Invalid background pause setting');

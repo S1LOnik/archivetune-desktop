@@ -13,7 +13,8 @@ export default function SmartDjBackgroundSetting() {
   const [status, setStatus] = useState<SmartDjBackgroundStatus | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
-  const enabled = !!status && status.phase !== 'off';
+  const activeJob = !!status && status.phase !== 'off';
+  const enabled = activeJob && !status.oneShot;
 
   useEffect(() => {
     if (pending) return;
@@ -27,16 +28,16 @@ export default function SmartDjBackgroundSetting() {
       }
     };
     void refresh();
-    const timer = enabled ? setInterval(() => void refresh(), 1200) : undefined;
+    const timer = activeJob ? setInterval(() => void refresh(), 1200) : undefined;
     return () => { active = false; clearInterval(timer); };
-  }, [enabled, pending]);
+  }, [activeJob, pending]);
 
-  const update = async (action: 'toggle' | 'pause') => {
+  const update = async (action: 'toggle' | 'pause' | 'cancel') => {
     setPending(true);
     setError(false);
     try {
       const api = window.electronAPI.smartDjBackground;
-      setStatus(await (action === 'toggle' ? api.setEnabled(!enabled) : api.setPaused(!status?.manuallyPaused)));
+      setStatus(await (action === 'toggle' ? api.setEnabled(action === 'toggle' && !enabled) : api.setPaused(!status?.manuallyPaused)));
     }
     catch { setError(true); }
     finally { setPending(false); }
@@ -54,15 +55,16 @@ export default function SmartDjBackgroundSetting() {
         {enabled ? 'On' : 'Off'}
       </span>
     </button>
-    {status && enabled && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
+    {status && activeJob && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
       <span role="status" className="rounded-full bg-surface-container-highest px-2 py-1">
+        {status.oneShot && 'Library Health · '}
         {status.manuallyPaused ? 'Paused' : status.phase === 'complete' && status.failed ? 'Finished with failures' : phaseLabel[status.phase]}
         {' · '}{status.analyzed} analyzed{status.failed ? ` · ${status.failed} failed` : ''}
       </span>
       <button type="button" disabled={pending} className="font-bold text-primary" onClick={() => void update('pause')}>
         {status.manuallyPaused ? 'Resume' : 'Pause'}
       </button>
-      <button type="button" disabled={pending} className="font-bold" onClick={() => void update('toggle')}>Cancel</button>
+      <button type="button" disabled={pending} className="font-bold" onClick={() => void update('cancel')}>Cancel</button>
     </div>}
     {error && <p className="mt-2 text-[11px] text-error" role="alert">Could not update background analysis.</p>}
   </div>;

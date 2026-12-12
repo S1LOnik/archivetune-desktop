@@ -152,8 +152,9 @@ async function readBackgroundAnalysis(trackId: string): Promise<AutoMixAnalysis 
   } catch { /* Missing or incomplete cache. */ }
 }
 
-export async function hasBackgroundAnalysis(trackId: string, identity: string): Promise<boolean> {
-  return (await readBackgroundAnalysis(trackId))?.localFileIdentity === identity;
+export async function hasBackgroundAnalysis(trackId: string, identity?: string): Promise<boolean> {
+  const analysis = await readBackgroundAnalysis(trackId);
+  return !!analysis && analysis.localFileIdentity === identity;
 }
 
 function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {

@@ -88,7 +88,7 @@ export interface LyricsAlignmentUpdatePayload {
   synced: LyricLine[];
 }
 
-const lyricsCache = new Map<string, { result: LyricsResult; expiresAt: number }>();
+const lyricsCache = new Map<string, { result: LyricsResult; trackId?: string; expiresAt: number }>();
 const lyricsInFlight = new Map<string, Promise<LyricsResult>>();
 
 let lyricsArchive: LyricsArchive | undefined;
@@ -121,13 +121,27 @@ function archiveLyrics(record: LyricsArchiveRecord): LyricsResult {
     providerDurationSec: record.duration || undefined,
   };
 }
-function cacheLyrics(key: string, res: LyricsResult, spotifyId?: string): void {
+export function cachedLyricsLookup() {
+  const ids = new Set<string>();
+  for (const { trackId, result, expiresAt } of lyricsCache.values()) {
+    if (trackId && expiresAt > Date.now() && (result.synced.length || result.plain.trim())) ids.add(trackId);
+  }
+  const exactOnly = getDb().settings.lyricsGithubEnabled;
+  return (track: import('../shared/libraryHealth').HealthTrack) => {
+    if (ids.has(track.id)) return true;
+    const reference = track.source !== 'spotify' && recordingVersionTokens(track).length
+      ? { ...track, spotifyUri: undefined } : track;
+    return !!getLyricsArchive().lookupLocal(reference, exactOnly);
+  };
+}
+
+function cacheLyrics(key: string, res: LyricsResult, spotifyId?: string, trackId?: string): void {
   if (lyricsCache.size >= 100) {
     lyricsCache.delete(lyricsCache.keys().next().value!);
   }
   // Recheck incomplete results so a temporary Spotify failure or a new login can recover.
   const ttl = !res.synced.length || (spotifyId && res.source !== 'Spotify Synced') ? 60_000 : 30 * 60_000;
-  lyricsCache.set(key, { result: res, expiresAt: Date.now() + ttl });
+  lyricsCache.set(key, { result: res, trackId, expiresAt: Date.now() + ttl });
 }
 
 function fetchUrl(urlStr: string, timeoutMs = 8000): Promise<string> {
@@ -1308,7 +1322,7 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
             : null;
           if (spotify?.synced.length) {
             const enriched = await enrichLyricsWithRomanizationAndTranslation(spotify);
-            cacheLyrics(cacheKey, enriched, spotifyId);
+            cacheLyrics(cacheKey, enriched, spotifyId, trackId);
             return enriched;
           }
           // Waterfall: YouLyPlus (Word-Sync) -> BetterLyrics (TTML Word-Sync) -> Paxsenix (Word-Sync) -> LRCLib -> SimpMusic -> NetEase
@@ -1330,7 +1344,7 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
             if (res && res.synced.length > 0) {
               if (res.hasWordSync || isTempoVariantTitle) {
                 const enriched = await enrichLyricsWithRomanizationAndTranslation(res);
-                cacheLyrics(cacheKey, enriched, spotifyId);
+                cacheLyrics(cacheKey, enriched, spotifyId, trackId);
                 return enriched;
               }
               if (!fallbackSynced || fallbackSynced.synced.length === 0) fallbackSynced = res;
@@ -1341,7 +1355,7 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
 
           if (fallbackSynced) {
             const enriched = await enrichLyricsWithRomanizationAndTranslation(fallbackSynced);
-            cacheLyrics(cacheKey, enriched, spotifyId);
+            cacheLyrics(cacheKey, enriched, spotifyId, trackId);
             return enriched;
           }
         } catch (err) {

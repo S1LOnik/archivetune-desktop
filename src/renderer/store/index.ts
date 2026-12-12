@@ -98,6 +98,7 @@ interface PlayerState {
   silenceSkip: boolean;
   audioDevice: string;
   crossfade: number;
+  audioQualityMode: AppSettings['audioQualityMode'];
   smartDjAutomix: boolean;
   prebufferNextTrack: boolean;
   autoRadioOnQueueEnd: boolean;
@@ -229,6 +230,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   silenceSkip: false,
   audioDevice: 'auto',
   crossfade: 6,
+  audioQualityMode: 'manual',
   smartDjAutomix: true,
   prebufferNextTrack: true,
   autoRadioOnQueueEnd: true,
@@ -1397,6 +1399,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       silenceSkip: s.silenceSkip ?? false,
       audioDevice: s.audioDevice ?? 'auto',
       crossfade: s.crossfade ?? 6,
+      audioQualityMode: s.audioQualityMode ?? 'manual',
       smartDjAutomix: s.smartDjAutomix ?? true,
       prebufferNextTrack: s.prebufferNextTrack ?? true,
       autoRadioOnQueueEnd: s.autoRadioOnQueueEnd ?? true,

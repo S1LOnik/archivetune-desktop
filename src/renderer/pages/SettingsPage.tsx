@@ -48,6 +48,7 @@ import { useConnectStore } from '../store/connectStore';
 import { usePlayer } from '../lib/usePlayer';
 import QrCodeSvg from '../components/QrCodeSvg';
 import {
+  PLAYBACK_PRESETS, detectPlaybackPreset, playbackPresetPatch, type PlaybackPreset,
   SETTINGS_PRESETS,
   SettingsPresetId,
   detectActiveSettingsPreset,
@@ -56,7 +57,7 @@ import {
 import {
   ADVANCED_GROUP_COUNT,
   ADVANCED_ITEM_COUNT,
-  searchSettings,
+  SETTINGS_SEARCH_REGISTRY, searchSettings,
 } from '../../shared/settingsSearch';
 
 const EQ_LABELS = ['31Hz', '62Hz', '125Hz', '250Hz', '500Hz', '1kHz', '2kHz', '4kHz', '8kHz', '16kHz'];
@@ -69,6 +70,8 @@ const EQ_PRESET_MAP: Record<string, number[]> = {
   Rock: [4.5, 3, 1.5, -1, -1.5, 1, 3, 4, 4.5, 4],
   Acoustic: [3, 3, 2, 1, 2, 2, 3, 3, 2, 2],
 };
+
+const settingsById = new Map(SETTINGS_SEARCH_REGISTRY.map(item => [item.id, item]));
 
 const SEED_COLORS = [
   { name: 'Lavender', hex: '#cbb9f5' },
@@ -179,6 +182,7 @@ export default function SettingsPage() {
     bassBoost,
     stereoWidener,
     silenceSkip,
+    audioQualityMode,
     audioDevice,
     speed,
     crossfade,
@@ -225,6 +229,7 @@ export default function SettingsPage() {
     bassBoost: state.bassBoost,
     stereoWidener: state.stereoWidener,
     silenceSkip: state.silenceSkip,
+    audioQualityMode: state.audioQualityMode,
     audioDevice: state.audioDevice,
     speed: state.speed,
     crossfade: state.crossfade,
@@ -481,14 +486,44 @@ export default function SettingsPage() {
     pushToast(`Applied "${preset.label}" profile`, 'success');
   };
 
+  const playbackPreset = detectPlaybackPreset({
+    audioQualityMode, autoUpgradeLossless, prebufferNextTrack, smartDjAutomix, automixMode, gaplessAlbum, crossfade,
+  });
+  const [applying, setApplying] = useState(false);
+  const applyPlaybackPreset = async (label: PlaybackPreset) => {
+    const patch = playbackPresetPatch(label);
+    setApplying(true);
+    try {
+      await window.electronAPI.db.updateSettings(patch);
+      usePlayerStore.setState(patch);
+      const { crossfade, smartDjAutomix, gaplessAlbum, automixMode } = patch;
+      await window.electronAPI.player.setAutomixConfig({ crossfade, smartDjAutomix, gaplessAlbum, automixMode });
+    } catch {
+      pushToast('Could not apply all playback settings', 'error');
+    } finally {
+      setApplying(false);
+    }
+  };
+
   const searchResult = useMemo(() => searchSettings(searchQuery), [searchQuery]);
   const isSearching = searchResult.isSearching;
   const showGroup = (group: Parameters<typeof searchResult.matchedGroups.has>[0]) =>
     !isSearching || searchResult.matchedGroups.has(group);
+  const results = isSearching ? Array.from(searchResult.matchedIds, id => settingsById.get(id)!) : [];
+  const jumpTo = (id: string) => {
+    const target = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(id)}"]`);
+    if (!target) return;
+    if (target.tabIndex < 0) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
+    target.animate([{ outline: '3px solid currentColor', outlineOffset: '4px' },
+      { outline: '3px solid transparent', outlineOffset: '4px' }], reducedMotion ? 500 : 1600);
+  };
   const showAdvancedSection =
     advancedExpanded || (isSearching && searchResult.matchedAdvancedGroups.size > 0);
 
   const openHomeCustomization = () => {
+    setSearchQuery('');
     setAdvancedExpanded(true);
     setTimeout(() => {
       homeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -520,6 +555,9 @@ export default function SettingsPage() {
           aria-label="Search settings"
           placeholder="Search settings (equalizer, dsp, smart dj, cache, theme, home, tray…)"
           value={searchQuery}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && isSearching && results.length) jumpTo(results[0].id);
+          }}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="w-full rounded-2xl bg-surface-container-high pl-10 pr-24 py-3 text-sm text-on-surface placeholder:text-on-surface-variant/75 border border-outline-variant/20 focus:outline-none focus:ring-2 focus:ring-primary/50"
         />
@@ -540,9 +578,34 @@ export default function SettingsPage() {
         )}
       </div>
 
-      {/* Top 3 One-Tap Profile Presets */}
-      {!isSearching && (
-        <section aria-label="Settings profiles" className="settings-section p-5 space-y-3.5">
+      {isSearching && results.length > 0 && (
+        <nav aria-label="Matching settings" className="flex flex-wrap gap-2">
+          {results.map(item => (
+            <button key={item.id} onClick={() => jumpTo(item.id)} title={item.description}
+              className="rounded-full bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20">
+              {item.title}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {showGroup('playback_presets') && (
+        <section data-setting="playback" aria-label="Playback presets"
+          className="settings-section flex flex-wrap items-center gap-2 p-3 text-xs">
+          <h2 className="mr-auto px-2 font-bold">Playback {playbackPreset === 'Custom' && <span className="text-primary">· Custom</span>}</h2>
+          {PLAYBACK_PRESETS.map(({ label, hint }) => (
+            <button key={label} disabled={applying} title={hint} aria-pressed={playbackPreset === label}
+              onClick={() => void applyPlaybackPreset(label)}
+              className={`rounded-full px-3 py-2 font-bold ${playbackPreset === label
+                ? 'bg-primary text-on-primary' : 'bg-surface-container-high hover:bg-surface-container-highest'}`}>
+              {label}
+            </button>
+          ))}
+        </section>
+      )}
+
+      {showGroup('profiles') && (
+        <section data-setting="profiles" aria-label="Settings profiles" className="settings-section p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-on-surface">Quick Profiles</h2>
@@ -624,7 +687,7 @@ export default function SettingsPage() {
                 </p>
               </div>
             </div>
-            <button
+            <button data-setting="home_shortcut"
               type="button"
               onClick={openHomeCustomization}
               className="inline-flex items-center gap-1.5 rounded-xl bg-surface-container-high px-3.5 py-2 text-xs font-bold text-on-surface hover:bg-surface-container-highest"
@@ -634,7 +697,7 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div data-setting="theme" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Theme</label>
               <div className="flex gap-2">
@@ -656,7 +719,7 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-2">
+              <div data-setting="scale" className="flex items-center justify-between mb-2">
                 <label className="text-xs font-semibold text-on-surface-variant">Interface scale</label>
                 <span className="text-xs font-bold text-primary tabular-nums">{Math.round(uiScale * 100)}%</span>
               </div>
@@ -674,7 +737,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
-            <div>
+            <div data-setting="dynamic">
               <span className="text-sm font-semibold text-on-surface">Colors from artwork</span>
               <p className="text-xs text-on-surface-variant">Updates UI accent color when tracks change</p>
             </div>
@@ -689,7 +752,7 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          <div>
+          <div data-setting="seed">
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Seed color</label>
             <div className="flex flex-wrap gap-3">
               {SEED_COLORS.map((c) => (
@@ -714,7 +777,7 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div>
+          <div data-setting="player_style">
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Fullscreen player style</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {PLAYER_STYLES.map((st) => {
@@ -760,7 +823,7 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          <div>
+          <div data-setting="audio_device">
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
               Output device
             </label>
@@ -778,9 +841,9 @@ export default function SettingsPage() {
             </select>
           </div>
 
-          <SmartAutoQualitySetting />
+          <div data-setting="quality"><SmartAutoQualitySetting /></div>
 
-          <div>
+          <div data-setting="preferred_source">
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
               Preferred audio source
             </label>
@@ -812,7 +875,7 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div data-setting="crossfade_smart_dj" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
               <div className="flex justify-between text-xs font-bold">
                 <span>Crossfade</span>
@@ -846,9 +909,9 @@ export default function SettingsPage() {
               </span>
             </button>
 
-            <SmartDjBackgroundSetting />
+            <div data-setting="smart_dj_background"><SmartDjBackgroundSetting /></div>
 
-            <button
+            <button data-setting="upgrade"
               onClick={() => setAutoUpgradeLossless(!autoUpgradeLossless)}
               className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
             >
@@ -870,7 +933,7 @@ export default function SettingsPage() {
 
       {/* DAILY SURFACE 3: ArchiveTune Connect */}
       {showGroup('daily_connect') && (
-        <section className="settings-section p-5 space-y-5">
+        <section data-setting="connect_hub" className="settings-section p-5 space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <Wifi className="text-[#1DB954]" size={22} />
@@ -1085,7 +1148,7 @@ export default function SettingsPage() {
       )}
 
       {/* DAILY SURFACE 4: Updates */}
-      {showGroup('daily_updates') && <DesktopUpdates />}
+      {showGroup('daily_updates') && <div data-setting="desktop_updates"><DesktopUpdates /></div>}
 
       {/* Collapsible Advanced section */}
       {(!isSearching || searchResult.matchedAdvancedGroups.size > 0) && (
@@ -1124,7 +1187,7 @@ export default function SettingsPage() {
             <div className="space-y-5" data-testid="advanced-settings-body">
               {/* ADV 1: Fine Appearance, Glass, Visualizer & Animations */}
               {showGroup('adv_appearance') && (
-                <section className="settings-section p-5 space-y-5">
+                <section data-setting="adv_glass_visualizer" className="settings-section p-5 space-y-5">
                   <div className="flex items-center gap-3">
                     <Palette className="text-primary" size={22} />
                     <div>
@@ -1155,7 +1218,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between flex-wrap gap-3 p-3 rounded-xl bg-surface-container-high">
+                  <div data-setting="visualizer" className="flex items-center justify-between flex-wrap gap-3 p-3 rounded-xl bg-surface-container-high">
                     <div className="flex items-center gap-2.5">
                       <Activity size={18} className="text-primary" />
                       <div>
@@ -1190,7 +1253,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <section aria-labelledby="motion-preset-heading" className="rounded-2xl bg-surface-container-high/70 p-4 space-y-3">
+                  <section data-setting="adv_motion_presets" aria-labelledby="motion-preset-heading" className="rounded-2xl bg-surface-container-high/70 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <h3 id="motion-preset-heading" className="text-sm font-bold">Interface animations</h3>
                       <button
@@ -1244,7 +1307,7 @@ export default function SettingsPage() {
                   </section>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-                    <button
+                    <button data-setting="blur"
                       onClick={() => setAppearance({ ambientBackgroundBlur: !ambientBackgroundBlur })}
                       className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                     >
@@ -1256,7 +1319,7 @@ export default function SettingsPage() {
                         {ambientBackgroundBlur ? 'On' : 'Off'}
                       </span>
                     </button>
-                    <button
+                    <button data-setting="reduce"
                       aria-pressed={reduceInterfaceMotion}
                       onClick={() => setAppearance({ reduceInterfaceMotion: !reduceInterfaceMotion })}
                       className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-container-high text-left"
@@ -1269,7 +1332,7 @@ export default function SettingsPage() {
                         reduceInterfaceMotion ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                       }`}>{reduceInterfaceMotion ? 'On' : 'Off'}</span>
                     </button>
-                    <button
+                    <button data-setting="compact"
                       onClick={() => setAppearance({ compactTrackRows: !compactTrackRows })}
                       className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                     >
@@ -1287,7 +1350,7 @@ export default function SettingsPage() {
 
               {/* ADV 2: Home Sections & Order */}
               {showGroup('adv_home') && (
-                <section ref={homeSectionRef} id="settings-adv-home" className="settings-section p-5 space-y-4">
+                <section data-setting="adv_home_sections" ref={homeSectionRef} id="settings-adv-home" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <SlidersHorizontal className="text-primary" size={22} />
                     <div>
@@ -1303,7 +1366,7 @@ export default function SettingsPage() {
 
               {/* ADV 3: Recommendations & Source Blend */}
               {showGroup('adv_recommendations') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_source_blend" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <SlidersHorizontal className="text-primary" size={22} />
                     <div>
@@ -1367,7 +1430,7 @@ export default function SettingsPage() {
 
               {/* ADV 4: Fine Smart DJ & DSP Parameters */}
               {showGroup('adv_dsp') && (
-                <section className="settings-section p-5 space-y-5">
+                <section data-setting="adv_dsp_automix" className="settings-section p-5 space-y-5">
                   <div className="flex items-center gap-3">
                     <Volume2 className="text-primary" size={22} />
                     <div>
@@ -1399,7 +1462,7 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="speed" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Playback speed</span>
                         <span className="text-primary">{speed.toFixed(2)}x</span>
@@ -1415,7 +1478,7 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="pitch" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Pitch shift</span>
                         <span className="text-primary">{pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st</span>
@@ -1431,7 +1494,7 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="bass" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Bass Boost (+60Hz)</span>
                         <span className="text-primary">+{bassBoost} dB</span>
@@ -1447,7 +1510,7 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="stereo" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Stereo Widener (Soundstage)</span>
                         <span className="text-primary">{Math.round(stereoWidener * 100)}%</span>
@@ -1475,7 +1538,7 @@ export default function SettingsPage() {
                       { label: 'Prebuffer next track (Deck B)', desc: 'Instant start from memory', val: prebufferNextTrack, fn: () => setDspOption({ prebufferNextTrack: !prebufferNextTrack }) },
                     ].map((item) => (
                       <button
-                        key={item.label}
+                        key={item.label} data-setting={item.label}
                         onClick={item.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                       >
@@ -1498,7 +1561,7 @@ export default function SettingsPage() {
 
               {/* ADV 5: 10-Band Parametric Equalizer */}
               {showGroup('adv_eq') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_eq" className="settings-section p-5 space-y-4">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-3">
                       <Sliders size={18} className="text-primary" />
@@ -1560,7 +1623,7 @@ export default function SettingsPage() {
 
               {/* ADV 6: Source Routing & Unified Library Sync */}
               {showGroup('adv_sources') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_source_routing" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <Radio className="text-primary" size={22} />
                     <div>
@@ -1581,7 +1644,7 @@ export default function SettingsPage() {
                       },
                     ].map((b) => (
                       <button
-                        key={b.label}
+                        key={b.label} data-setting={b.label}
                         onClick={b.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                       >
@@ -1596,7 +1659,7 @@ export default function SettingsPage() {
                     ))}
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-surface-container-high space-y-2">
+                  <div data-setting="threshold" className="p-3.5 rounded-xl bg-surface-container-high space-y-2">
                     <div className="flex justify-between text-xs font-bold">
                       <span>Auto-switch match threshold (Smart Match)</span>
                       <span className="text-primary">{extSettings.autoSwitchThreshold}% match</span>
@@ -1615,7 +1678,7 @@ export default function SettingsPage() {
                     </p>
                   </div>
 
-                  <div className="space-y-2">
+                  <div data-setting="providers" className="space-y-2">
                     <label className="text-xs font-bold text-on-surface-variant block">
                       Enabled audio providers (toggle any source):
                     </label>
@@ -1639,7 +1702,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="pt-2 space-y-2.5">
+                  <div data-setting="sync" className="pt-2 space-y-2.5">
                     <p className="text-xs font-bold text-on-surface">
                       Unified library (auto-merge Liked Songs and Playlists across platforms):
                     </p>
@@ -1667,7 +1730,7 @@ export default function SettingsPage() {
 
               {/* ADV 7: Lyrics, Canvas & AI Content Filter */}
               {showGroup('adv_lyrics') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_lyrics_canvas" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <Sparkles className="text-primary" size={22} />
                     <div>
@@ -1686,7 +1749,7 @@ export default function SettingsPage() {
                       { label: 'Hide AI-generated content', val: aiContentFilter, fn: () => setDspOption({ aiContentFilter: !aiContentFilter }) },
                     ].map((it) => (
                       <button
-                        key={it.label}
+                        key={it.label} data-setting={it.label}
                         onClick={it.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-xs font-bold"
                       >
@@ -1699,7 +1762,7 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-1">
+                    <div data-setting="font" className="p-3 rounded-xl bg-surface-container-high space-y-1">
                       <label className="text-[11px] font-bold text-on-surface-variant">Lyrics font size</label>
                       <div className="flex gap-1.5 pt-1">
                         {(['small', 'medium', 'large'] as const).map((sz) => (
@@ -1716,7 +1779,7 @@ export default function SettingsPage() {
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-1">
+                    <div data-setting="language" className="p-3 rounded-xl bg-surface-container-high space-y-1">
                       <label className="text-[11px] font-bold text-on-surface-variant">Translation language</label>
                       <input
                         type="text"
@@ -1726,7 +1789,7 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-1">
+                    <div data-setting="timing" className="p-3 rounded-xl bg-surface-container-high space-y-1">
                       <div className="flex justify-between text-[11px] font-bold">
                         <span className="text-on-surface-variant">Timing offset</span>
                         <span className="text-primary">{lyricsOffset} ms</span>
@@ -1742,13 +1805,13 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
-                  <LyricsArchiveSettings />
+                  <div data-setting="archive"><LyricsArchiveSettings /></div>
                 </section>
               )}
 
               {/* ADV 8: SponsorBlock */}
               {showGroup('adv_sponsorblock') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_sponsorblock" className="settings-section p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <Shield className="text-primary" size={22} />
@@ -1788,11 +1851,11 @@ export default function SettingsPage() {
               )}
 
               {/* ADV 9: Cache Internals */}
-              {showGroup('adv_cache') && <CacheSettings />}
+              {showGroup('adv_cache') && <div data-setting="adv_cache"><CacheSettings /></div>}
 
               {/* ADV 10: System Integration, Scrobbling & Waybar */}
               {showGroup('adv_system') && (
-                <section className="settings-section p-5 space-y-5">
+                <section data-setting="adv_system_scrobble" className="settings-section p-5 space-y-5">
                   <div className="flex items-center gap-3">
                     <Monitor className="text-primary" size={22} />
                     <div>
@@ -1811,7 +1874,7 @@ export default function SettingsPage() {
                       { label: 'ListenBrainz Scrobbling', val: listenBrainzEnabled, fn: () => setDesktopSetting({ listenBrainzEnabled: !listenBrainzEnabled }) },
                     ].map((it) => (
                       <button
-                        key={it.label}
+                        key={it.label} data-setting={it.label}
                         onClick={it.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-xs font-bold"
                       >
@@ -1823,7 +1886,7 @@ export default function SettingsPage() {
                     ))}
                   </div>
 
-                  <form onSubmit={handleSaveScrobble} className="space-y-3 pt-2">
+                  <form data-setting="scrobble" onSubmit={handleSaveScrobble} className="space-y-3 pt-2">
                     <p className="text-xs font-bold text-on-surface-variant">Last.fm &amp; ListenBrainz API</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
@@ -1863,7 +1926,7 @@ export default function SettingsPage() {
                     </button>
                   </form>
 
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
+                  <div data-setting="waybar" className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
                     <div className="min-w-0 pr-3">
                       <span className="text-sm font-medium text-on-surface">Waybar / Hyprland Live JSON &amp; Lyrics</span>
                       <p className="text-xs text-on-surface-variant truncate">
@@ -1891,7 +1954,7 @@ export default function SettingsPage() {
 
               {/* ADV 11: Downloads, Backup & Shortcuts */}
               {showGroup('adv_downloads') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_downloads_backup" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <Download className="text-primary" size={22} />
                     <div>
@@ -1924,7 +1987,7 @@ export default function SettingsPage() {
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-3 pt-2">
+                  <div data-setting="backup" className="flex items-center gap-3 pt-2">
                     <button
                       onClick={handleExportBackup}
                       className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary text-xs font-bold hover:bg-primary/25"
@@ -1939,7 +2002,7 @@ export default function SettingsPage() {
                     </button>
                   </div>
 
-                  <div className="pt-3 space-y-2">
+                  <div data-setting="shortcuts" className="pt-3 space-y-2">
                     <p className="text-xs font-bold text-on-surface">Player shortcuts:</p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-on-surface-variant">
                       <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Space</strong> — Play / Pause</div>

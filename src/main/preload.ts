@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
   },
   smartDjBackground: {
+    preAnalyze: (ids: string[]) => ipcRenderer.invoke('smartDjBackground:preAnalyze', ids),
     setPaused: (paused: boolean) => ipcRenderer.invoke('smartDjBackground:setPaused', paused),
     status: () => ipcRenderer.invoke('smartDjBackground:status'),
     setEnabled: (enabled: boolean) => ipcRenderer.invoke('smartDjBackground:setEnabled', enabled),
@@ -286,6 +287,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Local library
   library: {
+    health: (tracks: import('../shared/libraryHealth').HealthTrack[]) => ipcRenderer.invoke('library:health', tracks),
     scan: (dir: string) => ipcRenderer.invoke('library:scan', dir),
     addDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
     addFiles: () => ipcRenderer.invoke('dialog:openFiles'),

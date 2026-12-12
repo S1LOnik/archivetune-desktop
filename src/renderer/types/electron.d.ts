@@ -223,7 +223,7 @@ export interface AppSettings {
   sourceOrder: AudioSourceId[];
   enabledSources: Record<AudioSourceId, boolean>;
   universalFallback: boolean;
-  audioQualityMode: 'manual' | 'max' | 'auto';
+  audioQualityMode: import('../../shared/smartAutoQuality').QualityMode;
   autoUpgradeLossless: boolean;
   tidalQuality: 'HI_RES_LOSSLESS' | 'LOSSLESS' | 'HIGH';
   qobuzQuality: 'HI_RES_192' | 'LOSSLESS' | 'MP3_320';
@@ -373,6 +373,7 @@ declare global {
         cancelAudit: () => Promise<DownloadAuditStatus>;
       };
       smartDjBackground: {
+        preAnalyze: (ids: string[]) => Promise<SmartDjBackgroundStatus>;
         setPaused: (paused: boolean) => Promise<SmartDjBackgroundStatus>;
         status: () => Promise<SmartDjBackgroundStatus>;
         setEnabled: (enabled: boolean) => Promise<SmartDjBackgroundStatus>;
@@ -510,6 +511,7 @@ declare global {
         write: (filePath: string, tags: object) => Promise<{ ok: boolean; error?: string }>;
       };
       library: {
+        health: (tracks: import('../../shared/libraryHealth').HealthTrack[]) => Promise<import('../../shared/libraryHealth').LibraryHealthReport>;
         scan: (dir: string) => Promise<Track[]>;
         addDirectory: () => Promise<string | null>;
         addFiles: () => Promise<string[]>;

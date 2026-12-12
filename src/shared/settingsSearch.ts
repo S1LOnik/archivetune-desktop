@@ -1,6 +1,10 @@
+import { HOME_SECTIONS } from './homeSections';
+
 export type SettingsSurface = 'daily' | 'advanced';
 
 export type SettingsGroupId =
+  | 'profiles'
+  | 'playback_presets'
   | 'daily_appearance'
   | 'daily_audio_sources'
   | 'daily_connect'
@@ -26,7 +30,61 @@ export interface SettingsSearchItem {
   keywords: string[];
 }
 
+const options: [SettingsGroupId, string, string, string][] = [
+  ['daily_appearance', 'seed', 'Seed Color', 'custom lavender sakura pink ocean cyan mint green amber gold ruby red violet dark sky blue'],
+  ['daily_appearance', 'dynamic', 'Colors from artwork', 'automatic manual accent dynamic cover art'],
+  ['daily_appearance', 'scale', 'Interface Scale', 'ui zoom'],
+  ['daily_audio_sources', 'quality', 'Streaming Quality', 'smart auto quality bitrate adaptive bandwidth manual max data saver kbps stalls connection'],
+  ['playback_presets', 'playback', 'Playback Presets', 'audio smart auto audiophile data saver dj mix custom'],
+  ['profiles', 'profiles', 'Quick Profiles', 'minimal balanced max features presets'],
+  ['daily_audio_sources', 'upgrade', 'Smart Auto-Switch', 'lossless upgrade flac hi res'],
+  ['adv_appearance', 'blur', 'Blurred background cover', 'ambient glow artwork'],
+  ['adv_appearance', 'reduce', 'Reduce animation', 'reduced motion'],
+  ['adv_appearance', 'compact', 'Compact track rows', 'spacing list density'],
+  ['adv_appearance', 'visualizer', 'Visualizer', 'wave bars circular spectrum'],
+  ['adv_dsp', 'speed', 'Playback Speed', 'tempo nightcore slowed sped up'],
+  ['adv_dsp', 'pitch', 'Pitch Shift', 'nightcore semitones'],
+  ['adv_dsp', 'bass', 'Bass Boost', '60hz'],
+  ['adv_dsp', 'stereo', 'Stereo Widener', 'soundstage'],
+  ['adv_sources', 'threshold', 'Auto-switch Match Threshold', 'smart match'],
+  ['adv_sources', 'providers', 'Enabled Audio Providers', 'integrations mirrors jiosaavn spotify youtube soundcloud tidal qobuz deezer'],
+  ['adv_sources', 'sync', 'Unified Library Sync', 'auto merge liked songs playlists spotify youtube music soundcloud'],
+  ['adv_lyrics', 'archive', 'Lyrics Archive', 'github repository database import export jsonl'],
+  ['adv_lyrics', 'font', 'Lyrics Font Size', 'small medium large'],
+  ['adv_lyrics', 'language', 'Translation Language', 'lyrics translate'],
+  ['adv_lyrics', 'timing', 'Lyrics Timing Offset', 'delay ms'],
+  ['adv_system', 'scrobble', 'Scrobbling Keys', 'last.fm lastfm listenbrainz token api secret session'],
+  ['adv_system', 'waybar', 'Waybar Live Lyrics', 'hyprland json'],
+  ['adv_downloads', 'backup', 'Backups', 'export import restore json'],
+  ['adv_downloads', 'shortcuts', 'Player Shortcuts', 'keyboard hotkeys space pause next previous'],
+  ['adv_dsp', 'Gapless album playback', 'Gapless album playback', ''],
+  ['adv_dsp', 'Normalization (dynaudnorm)', 'Normalization (dynaudnorm)', ''],
+  ['adv_dsp', 'Audio compressor', 'Audio compressor', ''],
+  ['adv_dsp', 'Smooth volume curve', 'Smooth volume curve', ''],
+  ['adv_dsp', 'Skip silence', 'Skip silence', ''],
+  ['adv_dsp', 'Auto-radio after queue ends', 'Auto-radio after queue ends', 'autoplay'],
+  ['adv_dsp', 'Prebuffer next track (Deck B)', 'Prebuffer next track (Deck B)', 'prebuffering'],
+  ['adv_sources', 'Prefer Lossless over 100% match', 'Prefer Lossless over 100% match', ''],
+  ['adv_sources', 'Universal Fallback', 'Universal Fallback', ''],
+  ['adv_sources', 'Smart Switch notifications (Toasts)', 'Smart Switch notifications (Toasts)', ''],
+  ['adv_lyrics', 'Word-by-Word karaoke', 'Word-by-Word karaoke', ''],
+  ['adv_lyrics', 'Audio-guided lyrics alignment (Rust)', 'Audio-guided lyrics alignment (Rust)', ''],
+  ['adv_lyrics', 'Transliteration (Romaji/Romaja)', 'Transliteration (Romaji/Romaja)', ''],
+  ['adv_lyrics', 'Auto-translate lyrics', 'Auto-translate lyrics', ''],
+  ['adv_lyrics', 'Motion Canvas / Video backgrounds', 'Motion Canvas / Video backgrounds', ''],
+  ['adv_lyrics', 'Hide AI-generated content', 'Hide AI-generated content', ''],
+  ['adv_system', 'Minimize to tray on close', 'Minimize to tray on close', ''],
+  ['adv_system', 'Linux MPRIS2 media controls', 'Linux MPRIS2 media controls', ''],
+  ['adv_system', 'Discord Rich Presence', 'Discord Rich Presence', 'rpc'],
+  ['adv_system', 'Local HTTP API (127.0.0.1:26538)', 'Local HTTP API (127.0.0.1:26538)', ''],
+  ['adv_system', 'GPU hardware acceleration (restart required)', 'GPU hardware acceleration (restart required)', ''],
+  ['adv_system', 'ListenBrainz Scrobbling', 'ListenBrainz Scrobbling', ''],
+];
+
 export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
+  ...options.map(([group, id, title, description]): SettingsSearchItem => ({
+    group, id, title, description, keywords: [], surface: group.startsWith('adv_') ? 'advanced' : 'daily',
+  })),
   // --- Daily Surface ---
   {
     id: 'theme',
@@ -42,7 +100,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'daily',
     title: 'Full-Screen Player Style',
     description: 'Flamingo, V8 Immersive, V10 Expressive, BitChord, SimpMusic, SpatialFlow, TikTok, Classic',
-    keywords: ['player style', 'player', 'fullscreen', 'flamingo', 'bitchord', 'immersive', 'expressive', 'appearance', 'layout'],
+    keywords: ['apple music extended vertical', 'player style', 'player', 'fullscreen', 'flamingo', 'bitchord', 'immersive', 'expressive', 'appearance', 'layout'],
   },
   {
     id: 'home_shortcut',
@@ -66,7 +124,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'daily',
     title: 'Audio Sources & Quality',
     description: 'Auto, Spotify, Tidal FLAC, Qobuz Hi-Res, YouTube Music, Deezer, SoundCloud',
-    keywords: ['sources', 'preferred source', 'tidal', 'qobuz', 'flac', 'hires', 'lossless', 'spotify', 'youtube', 'deezer', 'soundcloud', 'quality'],
+    keywords: ['playback integrations mirrors jiosaavn', 'sources', 'preferred source', 'tidal', 'qobuz', 'flac', 'hires', 'lossless', 'spotify', 'youtube', 'deezer', 'soundcloud', 'quality'],
   },
   {
     id: 'crossfade_smart_dj',
@@ -108,7 +166,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'advanced',
     title: 'Frosted Glass, Blur & Visualizer',
     description: 'Glassmorphism opacity, cover blur intensity, and live spectrum visualizer',
-    keywords: ['glass', 'blur', 'backdrop', 'visualizer', 'spectrum', 'background', 'appearance'],
+    keywords: ['no blur soft strong', 'glass', 'blur', 'backdrop', 'visualizer', 'spectrum', 'background', 'appearance'],
   },
   {
     id: 'adv_motion_presets',
@@ -116,7 +174,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'advanced',
     title: 'Interface Motion & Compact Lists',
     description: 'Spring presets, motion lab preview, reduced motion, and row density',
-    keywords: ['animation', 'motion', 'spring', 'reduced motion', 'compact', 'density', 'lists'],
+    keywords: ['soft snappy bouncy smooth', 'animation', 'motion', 'spring', 'reduced motion', 'compact', 'density', 'lists'],
   },
   {
     id: 'adv_home_sections',
@@ -124,7 +182,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'advanced',
     title: 'Home: Sections, Order & Density',
     description: 'Show/hide and reorder all 11 Home sections, and adjust card density',
-    keywords: ['home', 'sections', 'order', 'density', 'cards', 'layout'],
+    keywords: ['home', 'sections', 'order', 'density', 'cards', 'layout', ...HOME_SECTIONS.map(s => s.label)],
   },
   {
     id: 'adv_source_blend',
@@ -141,7 +199,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     title: 'Smart DJ & DSP Fine-Tuning',
     description: 'AutoMix mode, playback speed, Pitch Shift, Bass Boost, Stereo Widener, normalization, compressor, silence skip, prebuffering',
     keywords: [
-      'dsp', 'smart dj', 'automix', 'speed', 'tempo', 'pitch', 'tone',
+      'smart auto filter ride equal power dj blend limiter leveling autoplay', 'dsp', 'smart dj', 'automix', 'speed', 'tempo', 'pitch', 'tone',
       'bass', 'stereo', 'widener', 'normalization', 'dynaudnorm',
       'compressor', 'volume', 'exponential', 'silence',
       'gapless', 'auto radio', 'prebuffer',
@@ -177,7 +235,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'advanced',
     title: 'SponsorBlock (YouTube Music)',
     description: 'Auto-skip sponsor segments, intros, outros, and non-music sections',
-    keywords: ['sponsorblock', 'sponsor', 'intro', 'outro', 'ads', 'youtube', 'skip'],
+    keywords: ['intermission credits self promotion subscribe reminders', 'sponsorblock', 'sponsor', 'intro', 'outro', 'ads', 'youtube', 'skip'],
   },
   {
     id: 'adv_cache',
@@ -227,8 +285,12 @@ export interface SettingsSearchResult {
 }
 
 function normalizeText(value: string): string {
-  return value.toLowerCase().trim();
+  return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
+
+const index = SETTINGS_SEARCH_REGISTRY.map(item => ({
+  item, title: normalizeText(item.title), text: normalizeText([item.title, item.description, ...item.keywords].join(' ')),
+}));
 
 export function searchSettings(rawQuery: string): SettingsSearchResult {
   const normalized = normalizeText(rawQuery);
@@ -248,18 +310,13 @@ export function searchSettings(rawQuery: string): SettingsSearchResult {
   const matchedGroups = new Set<SettingsGroupId>();
   const matchedAdvancedGroups = new Set<SettingsGroupId>();
 
-  for (const item of SETTINGS_SEARCH_REGISTRY) {
-    const haystack = normalizeText(
-      `${item.title} ${item.description} ${item.keywords.join(' ')}`
-    );
-    const allMatch = tokens.every((token) => haystack.includes(token));
-    if (allMatch) {
-      matchedIds.add(item.id);
-      matchedGroups.add(item.group);
-      if (item.surface === 'advanced') {
-        matchedAdvancedGroups.add(item.group);
-      }
-    }
+  const matches = index.filter(entry => tokens.every(token => entry.text.includes(token)));
+  const rank = (entry: typeof index[number]) =>
+    entry.title.includes(normalized) ? 0 : entry.text.includes(normalized) ? 1 : 2;
+  for (const { item } of matches.sort((a, b) => rank(a) - rank(b))) {
+    matchedIds.add(item.id);
+    matchedGroups.add(item.group);
+    if (item.surface === 'advanced') matchedAdvancedGroups.add(item.group);
   }
 
   return {

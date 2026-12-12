@@ -1,4 +1,4 @@
-export type QualityMode = 'manual' | 'max' | 'auto';
+export type QualityMode = 'manual' | 'max' | 'auto' | 'saver';
 export type QualityTier = 'low' | 'standard' | 'high';
 export interface QualityStatus {
   mode: QualityMode;
@@ -80,8 +80,8 @@ export function SmartAutoQuality(previous: State, event: Observation): State {
 export function qualityStatus(state: State, mode: QualityMode): QualityStatus {
   return {
     mode, kbps: state.kbps, stalls: state.stalls,
-    tier: mode === 'auto' ? state.tier : mode,
-    reason: mode === 'auto' ? state.reason : mode === 'max' ? 'Maximum quality selected' : 'Using provider preferences',
+    tier: mode === 'saver' ? 'low' : mode === 'auto' ? state.tier : mode,
+    reason: mode === 'saver' ? 'Data Saver selected' : mode === 'auto' ? state.reason : mode === 'max' ? 'Maximum quality selected' : 'Using provider preferences',
   };
 }
 

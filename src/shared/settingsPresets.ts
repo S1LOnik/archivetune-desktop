@@ -199,3 +199,42 @@ export function detectActiveSettingsPreset(snapshot: SettingsPresetSnapshot): Ac
   }
   return 'custom';
 }
+
+export interface PlaybackSettings {
+  audioQualityMode: import('./smartAutoQuality').QualityMode;
+  autoUpgradeLossless: boolean;
+  prebufferNextTrack: boolean;
+  smartDjAutomix: boolean;
+  automixMode: PresetAutomixMode;
+  gaplessAlbum: boolean;
+  crossfade: number;
+}
+
+const adaptive: PlaybackSettings = {
+  audioQualityMode: 'auto', autoUpgradeLossless: false, prebufferNextTrack: true,
+  smartDjAutomix: true, automixMode: 'auto', gaplessAlbum: true, crossfade: 6,
+};
+const uninterrupted: PlaybackSettings = {
+  ...adaptive, smartDjAutomix: false, automixMode: 'gapless', crossfade: 0,
+};
+
+export const PLAYBACK_PRESETS = [
+  { label: 'Smart Auto', hint: 'Adaptive streaming and automatic transitions', values: adaptive },
+  { label: 'Audiophile', hint: 'Maximum quality, lossless upgrades and gapless playback',
+    values: { ...uninterrupted, audioQualityMode: 'max', autoUpgradeLossless: true } },
+  { label: 'Data Saver', hint: 'Low bitrate without next-track prebuffering',
+    values: { ...uninterrupted, audioQualityMode: 'saver', prebufferNextTrack: false } },
+  { label: 'DJ Mix', hint: 'Adaptive streaming with an eight-second DJ blend',
+    values: { ...adaptive, automixMode: 'dj_blend', gaplessAlbum: false, crossfade: 8 } },
+] as const satisfies readonly { label: string; hint: string; values: PlaybackSettings }[];
+
+export type PlaybackPreset = typeof PLAYBACK_PRESETS[number]['label'];
+
+export function playbackPresetPatch(label: PlaybackPreset): PlaybackSettings {
+  return { ...PLAYBACK_PRESETS.find(p => p.label === label)!.values };
+}
+
+export function detectPlaybackPreset(settings: PlaybackSettings): PlaybackPreset | 'Custom' {
+  const keys = Object.keys(adaptive) as (keyof PlaybackSettings)[];
+  return PLAYBACK_PRESETS.find(p => keys.every(key => p.values[key] === settings[key]))?.label ?? 'Custom';
+}
