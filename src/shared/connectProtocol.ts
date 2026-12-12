@@ -43,6 +43,7 @@ export interface PairResponse {
 }
 
 export interface ConnectTrack {
+  sha256?: string;
   id: string;
   title: string;
   artist: string;
@@ -86,7 +87,7 @@ export interface WsHelloMessage {
   deviceName: string;
   platform: DevicePlatform;
   state: PlaybackState;
-  capabilities?: { liveSync?: boolean };
+  capabilities?: { liveSync?: boolean; transactionalHandoff?: boolean };
 }
 
 export interface LiveLyricsSync {
@@ -226,7 +227,17 @@ export interface WsErrorMessage {
   refId?: string | null;
 }
 
+export interface HandoffReply {
+  type: 'ready' | 'started' | 'failed';
+  transferId: string;
+  sha256?: string;
+}
+
 export type WsWireMessage =
+  | HandoffReply
+  | { type: 'prepare'; transferId: string; snapshot: PlaybackState; playImmediately: boolean }
+  | { type: 'commit'; transferId: string; playAtMs: number; leaseUntilMs: number; positionMs: number }
+  | { type: 'rollback' | 'confirmed'; transferId: string }
   | WsHelloMessage
   | WsWelcomeMessage
   | WsPingMessage
@@ -371,6 +382,7 @@ export interface ConnectCapabilities {
   scheduledHandoff: boolean;
   cacheServe: boolean;
   liveSync?: boolean;
+  transactionalHandoff?: boolean;
 }
 
 export interface ConnectInfoV2Response {

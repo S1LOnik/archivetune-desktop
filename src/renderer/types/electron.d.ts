@@ -206,6 +206,7 @@ export interface AppSettings {
   pitchSemitones: number;
   repeat: 'none' | 'one' | 'all';
   shuffle: boolean;
+  bitPerfect?: boolean;
   normalization: boolean;
   bassBoost: number;
   stereoWidener: number;
@@ -350,6 +351,9 @@ declare global {
         deleteLyricsAlignment: (trackId: string) => Promise<{ ok: boolean }>;
       };
       playbackCache: {
+        isPinned: (id: string) => Promise<boolean>;
+        pinMix: (id: string, tracks: string[]) => Promise<void>;
+        previewTrip: (request: import('../../main/tripPack').TripRequest) => Promise<ReturnType<typeof import('../../main/tripPack').previewTripPack>>;
         info: () => Promise<{ bytes: number; count: number; limitMB: number }>;
         configure: (limitMB: number) => Promise<{ bytes: number; count: number; limitMB: number }>;
         clear: () => Promise<{ bytes: number; count: number; limitMB: number }>;
@@ -447,6 +451,7 @@ declare global {
         createRoom: (displayName: string, port?: number) => Promise<TogetherState>;
         joinRoom: (url: string, displayName: string, code: string) => Promise<{ ok: boolean; error?: string; state?: TogetherState }>;
         leaveRoom: () => Promise<{ ok: boolean }>;
+        ready: (revision: number) => Promise<boolean | null>;
         syncHostState: (update: object) => Promise<void>;
         sendChat: (text: string, senderName?: string) => Promise<void>;
         onState: (cb: (state: TogetherState) => void) => () => void;

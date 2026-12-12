@@ -406,7 +406,7 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     'connect:transferPlayback',
     (_e, targetDeviceId: string, playImmediately = true) =>
-      connectServer?.transferFromDesktop(targetDeviceId, playImmediately) ?? {
+      connectServer?.awaitDesktopTransfer(targetDeviceId, playImmediately) ?? {
         ok: false,
         error: 'NOT_READY',
       }

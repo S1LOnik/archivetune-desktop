@@ -961,6 +961,7 @@ export function usePlayerEvents() {
         usePlayerStore.setState({ queueIndex: idx, currentTrack: nextT, position: 0, duration: nextT.duration || 0, playbackError: null, automixPlan: null });
         store.setResolvedStreamMeta(badge ?? 'Audio', source ?? null, Boolean(lossless), spotifyId);
         store.addToHistory(nextT);
+        void api.together?.syncHostState({ track: nextT, position: 0, isPlaying: true }).catch(() => {});
         api.desktop?.updatePresence({
           id: nextT.id,
           title: nextT.title,
@@ -1006,17 +1007,12 @@ export function usePlayerEvents() {
       useAccountsStore.getState().setTogetherState(st);
     });
 
-    const unsubTogetherSync = api.together?.onSyncPlayback?.((payload) => {
-      const store = usePlayerStore.getState();
-      if (payload.track && store.currentTrack?.id !== payload.track.id) {
-        void playTrack(payload.track);
-      } else if (typeof payload.position === 'number' && Math.abs(payload.position - store.position) > 2.2) {
-        void seek(payload.position);
+    const unsubTogetherSync = api.together?.onSyncPlayback?.(async (payload) => {
+      if (payload.track && usePlayerStore.getState().currentTrack?.id !== payload.track.id) {
+        await playTrack(payload.track, { autoPlay: false, startPositionSec: payload.positionSec });
       }
-      if (typeof payload.isPlaying === 'boolean') {
-        if (payload.isPlaying && !store.isPlaying) void resume();
-        else if (!payload.isPlaying && store.isPlaying) void pause();
-      }
+      const playing = await api.together.ready(payload.revision);
+      if (playing !== null) usePlayerStore.setState({ isPlaying: playing });
     });
 
     const unsubPlaylists = api.playlists?.onUpdated?.((playlists) => {

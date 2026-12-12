@@ -90,6 +90,7 @@ interface PlayerState {
   playbackStartAt: number;
   speed: number;
   pitchSemitones: number;
+  bitPerfect: boolean;
   normalization: boolean;
   audioCompressor: boolean;
   exponentialVolume: boolean;
@@ -222,6 +223,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playbackStartAt: 0,
   speed: 1.0,
   pitchSemitones: 0,
+  bitPerfect: false,
   normalization: false,
   audioCompressor: false,
   exponentialVolume: true,
@@ -1391,6 +1393,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       pitchSemitones: s.pitchSemitones ?? 0,
       repeat: s.repeat ?? 'none',
       shuffle: s.shuffle ?? false,
+      bitPerfect: s.bitPerfect ?? false,
       normalization: s.normalization ?? false,
       audioCompressor: s.audioCompressor ?? false,
       exponentialVolume: s.exponentialVolume ?? true,

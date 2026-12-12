@@ -157,11 +157,67 @@ export default function PlaylistDetailPage() {
         </div>
       </div>
 
+      {tracks.length > 0 && <TripPreview key={decodedId} id={decodedId} tracks={tracks} />}
       <div className="space-y-1">
         {tracks.map((t, i) => (
           <TrackRow key={`${t.id}_${i}`} track={t} index={i} showIndex queue={tracks} />
         ))}
       </div>
     </div>
+  );
+}
+
+function TripPreview({ id, tracks }: { id: string; tracks: Track[] }) {
+  const cache = window.electronAPI?.playbackCache;
+  const [minutes, setMinutes] = useState(45);
+  const [budget, setBudget] = useState(500);
+  const [pinned, setPinned] = useState<boolean>();
+  const [plan, setPlan] = useState<ReturnType<typeof import('../../main/tripPack').previewTripPack>>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    void cache?.isPinned(id).then(setPinned).catch(() => setError('Could not read mix pins.'));
+  }, [cache, id]);
+  if (!cache) return null;
+  const titles = new Map(tracks.map(track => [track.id, track.title]));
+  const pin = async () => {
+    try {
+      await cache.pinMix(id, pinned ? [] : tracks.map(track => track.id));
+      setPinned(!pinned);
+      setError('');
+    } catch { setError('Could not change mix pins.'); }
+  };
+  return (
+    <details className="mb-4 rounded-xl bg-surface-container-high p-4 text-xs">
+      <summary className="cursor-pointer font-semibold">Offline Trip Pack{pinned ? ' · Pinned mix' : ''}</summary>
+      <p className="my-3">Pin this mix to keep cached tracks through cleanup. Preview estimates missing copies at the listed bitrate or 256 kbps. Manual downloads use no temporary space.</p>
+      <form className="flex flex-wrap gap-4 items-center" onSubmit={async event => {
+        event.preventDefault();
+        try {
+          setPlan(await cache.previewTrip({
+            targetMinutes: minutes, byteCap: budget * 1024 ** 2,
+            tracks: tracks.map((track, i) => ({
+              id: track.id, duration: track.duration, priority: -i,
+              bytes: Math.ceil(track.duration * (track.bitrate || 256) * 125),
+            })),
+          }));
+          setError('');
+        } catch { setError('Could not preview this budget.'); }
+      }}>
+        <label>Minutes <input className="w-20 rounded bg-surface p-2" type="number" required min={1} value={minutes}
+          onChange={event => { setMinutes(Number(event.target.value)); setPlan(undefined); }} /></label>
+        <label>MiB <input className="w-20 rounded bg-surface p-2" type="number" required min={0} value={budget}
+          onChange={event => { setBudget(Number(event.target.value)); setPlan(undefined); }} /></label>
+        <button className="font-bold text-primary">Preview</button>
+        <button type="button" className="font-bold text-primary" disabled={pinned === undefined} onClick={pin}>
+          {pinned ? 'Unpin mix' : 'Pin mix'}
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {plan && <>
+        <p className="my-3 font-semibold">{plan.readyMinutes.toFixed(1)} min ready · {plan.minutes.toFixed(1)} min planned · {(plan.bytes / 1024 ** 2).toFixed(1)} MiB temporary · {plan.downloads.length} downloads needed</p>
+        <ul className="max-h-52 overflow-auto">{plan.rows.map((row, i) =>
+          <li className="py-1" key={i}>{titles.get(row.id)} · {row.included ? 'Include' : 'Skip'} · {row.reason.replaceAll('-', ' ')}</li>)}</ul>
+      </>}
+    </details>
   );
 }

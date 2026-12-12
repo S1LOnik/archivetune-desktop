@@ -271,6 +271,7 @@ export default function SettingsPage() {
   })));
 
   const { syncingAll, syncAllPlatforms } = useAccountsStore();
+  const bitPerfect = usePlayerStore(state => state.bitPerfect);
   const { changeSpeed, toggleNormalization } = usePlayer();
 
   const [extSettings, setExtSettings] = useState({
@@ -1530,7 +1531,8 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
                       { label: 'Gapless album playback', desc: 'Seamless transitions', val: gaplessAlbum, fn: () => setGaplessAlbum(!gaplessAlbum) },
-                      { label: 'Normalization (dynaudnorm)', desc: 'Volume leveling', val: normalization, fn: () => void toggleNormalization(!normalization) },
+                      { label: 'Bit-perfect bypass', desc: 'Bypass DSP, speed changes and crossfades', val: bitPerfect, fn: () => usePlayerStore.getState().setDspOption({ bitPerfect: !bitPerfect }) },
+                      { label: 'Normalization', desc: 'Album R128 or ReplayGain when available', val: normalization, fn: () => void toggleNormalization(!normalization) },
                       { label: 'Audio compressor', desc: 'Soft peak limiter', val: audioCompressor, fn: () => setDspOption({ audioCompressor: !audioCompressor }) },
                       { label: 'Smooth volume curve', desc: 'Finer control at low volume', val: exponentialVolume, fn: () => setDspOption({ exponentialVolume: !exponentialVolume }) },
                       { label: 'Skip silence', desc: 'Trim quiet pauses at start and end', val: silenceSkip, fn: () => setDspOption({ silenceSkip: !silenceSkip }) },

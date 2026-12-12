@@ -80,6 +80,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Dual-Deck mpv Audio Player, Smart Automix, SponsorBlock & DSP
   playbackCache: {
+    isPinned: (id: string) => ipcRenderer.invoke('cache:isPinned', id),
+    pinMix: (id: string, tracks: string[]) => ipcRenderer.invoke('cache:pinMix', id, tracks),
+    previewTrip: (request: unknown) => ipcRenderer.invoke('cache:previewTrip', request),
     info: () => ipcRenderer.invoke('cache:info'),
     configure: (limitMB: number) => ipcRenderer.invoke('cache:configure', limitMB),
     clear: () => ipcRenderer.invoke('cache:clear'),
@@ -194,6 +197,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     joinRoom: (url: string, displayName: string, code: string) =>
       ipcRenderer.invoke('together:joinRoom', url, displayName, code),
     leaveRoom: () => ipcRenderer.invoke('together:leaveRoom'),
+    ready: (revision: number) => ipcRenderer.invoke('together:ready', revision),
     syncHostState: (update: object) => ipcRenderer.invoke('together:syncHostState', update),
     sendChat: (text: string, senderName?: string) =>
       ipcRenderer.invoke('together:sendChat', text, senderName),

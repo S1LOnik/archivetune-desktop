@@ -288,10 +288,10 @@ export const AutoMixPlanner = {
         blocked: false,
         reason: opts.gaplessAlbum ? 'Gapless Album Sequence' : 'Gapless Transition',
         style: 'GAPLESS',
-        transitionStartMs: Math.max(0, opts.outDurationMs - 150),
+        transitionStartMs: Math.max(0, opts.outDurationMs),
         transitionEndMs: opts.outDurationMs,
         fadeMs: 0,
-        incomingCueMs: opts.next?.onsetMs ?? 0,
+        incomingCueMs: 0,
         incomingPlaybackRate: 1.0,
         bassSwap: false,
         bassSwapFraction: 0.5,
@@ -890,4 +890,52 @@ export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?
     if (native) return native;
     throw error;
   }
+}
+
+import type { TrackLevels } from './db';
+
+export function readLevels(metadata: import('music-metadata').IAudioMetadata): TrackLevels | undefined {
+  const tags = new Map(Object.values(metadata.native).flat().map(t => [t.id.toUpperCase().replace(/^TXXX:/, ''), t.value]));
+  const read = (scope: 'album' | 'track') => {
+    const prefix = 'R128_' + scope.toUpperCase();
+    const raw = Number(tags.get(prefix + '_GAIN'));
+    const peak = parseFloat(String(tags.get(prefix + '_TRUE_PEAK')));
+    const gain = metadata.common[`replaygain_${scope}_gain`]?.dB;
+    const samplePeak = metadata.common[`replaygain_${scope}_peak`]?.ratio;
+    // Opus/Vorbis R128 gain uses signed Q7.8 dB relative to -23 LUFS.
+    const lufs = Number.isInteger(raw) && raw >= -32768 && raw <= 32767 ? -23 - raw / 256 : undefined;
+    if (lufs === undefined && !Number.isFinite(gain)) return undefined;
+    return { lufs, replayGainDb: gain, samplePeak, truePeakDb: Number.isFinite(peak) ? peak : undefined };
+  };
+  const album = read('album'), track = read('track');
+  return album || track ? { album, track } : undefined;
+}
+
+export function normalizationFilter(levels?: TrackLevels, bypass = false): string {
+  if (bypass) return '';
+  for (const level of [levels?.album, levels?.track]) {
+    if (!level) continue;
+    const gain = Number.isFinite(level.lufs) ? -18 - level.lufs! : level.replayGainDb;
+    if (gain === undefined || !Number.isFinite(gain)) continue;
+    const measured = Number.isFinite(level.truePeakDb);
+    const peak = measured ? level.truePeakDb! : level.samplePeak && level.samplePeak > 0
+      ? 20 * Math.log10(level.samplePeak) : -Infinity;
+    const db = Math.floor(Math.min(gain, -1 - peak, 30) * 10000) / 10000;
+    // A sample peak alone cannot bound intersample overs. Disable limiter auto-makeup.
+    const guard = measured ? '' : ',aresample=192000,alimiter=limit=0.88:level=false:latency=true';
+    return `lavfi=[volume=${db}dB${guard}]`;
+  }
+  return 'lavfi=[dynaudnorm=f=150:g=15:p=0.88,aresample=192000,alimiter=limit=0.88:level=false:latency=true]';
+}
+
+// Both envelopes use the same PCM grid. afade indexes samples by frame PTS.
+export function sampleRamps(startSec: number, cueSec: number, fadeMs: number, rate = 1) {
+  const frames = Math.max(1, Math.round(fadeMs * 48));
+  const ramp = (direction: string, start: number, count: number) =>
+    `lavfi=[aresample=48000,afade=t=${direction}:ss=${Math.max(0, Math.round(start * 48000))}:ns=${count}:curve=qsin]`;
+  return {
+    outgoing: ramp('out', startSec, frames),
+    incoming: ramp('in', cueSec, Math.max(1, Math.round(frames * rate))),
+    endSec: startSec + frames / 48000,
+  };
 }

@@ -3,6 +3,7 @@
  *             SponsorBlock, Audio Device Picker, Sleep Timer & FFmpeg Audio Tagger
  */
 
+import { driftCorrection } from './roomClock';
 import { observeStream, streamQuality } from './streamQuality';
 import { ipcMain, BrowserWindow, app } from 'electron';
 import { spawn, execFile, ChildProcess } from 'child_process';
@@ -14,6 +15,7 @@ import https from 'https';
 import { promisify } from 'util';
 import { shouldEmitPlayerEnded } from '../shared/playerHelpers';
 import {
+  normalizationFilter, sampleRamps,
   AutoMixAnalysis,
   AutoMixPlan,
   AutoMixPlanner,
@@ -266,6 +268,8 @@ class DualDeckMpvPlayer {
   private nextPrepared: NextQueueTrackData | null = null;
   private isAutomixing = false;
   private resumeAnalysisAfterAutomix?: () => void;
+  private queuedGapless = false;
+  private readonly ramps = new Map<DeckInstance, string>();
   private automixInterval: NodeJS.Timeout | null = null;
   private currentPlan: AutoMixPlan | null = null;
 
@@ -293,7 +297,7 @@ class DualDeckMpvPlayer {
   constructor() {
     const settings = getDb().settings;
     this.volume = Math.max(0, Math.min(1, settings.volume ?? 0.85));
-    this.currentSpeed = settings.speed ?? 1.0;
+    this.currentSpeed = settings.bitPerfect ? 1 : settings.speed ?? 1.0;
     this.pitchSemitones = settings.pitchSemitones ?? 0;
     this.normalizationEnabled = settings.normalization ?? false;
     this.bassBoostDb = settings.bassBoost ?? 0;
@@ -375,7 +379,21 @@ class DualDeckMpvPlayer {
               observation.dirty = true;
             }
             if (parsed.event === 'file-loaded') deck.pendingLoad?.();
-            if (parsed.event === 'end-file' && parsed.reason === 'eof') this.handleNaturalEnd(deck);
+            if (parsed.event === 'end-file' && parsed.reason === 'eof') {
+              if (deck === this.getActiveDeck() && this.queuedGapless && this.nextPrepared && this.activeMeta) {
+                this.queuedGapless = false;
+                const next = this.nextPrepared;
+                const previous = this.buildAudioFilterString(false, undefined, deck.currentTrackId);
+                deck.currentUrl = next.url;
+                deck.currentTrackId = next.meta.id;
+                deck.position = 0;
+                deck.duration = next.meta.duration || 0;
+                this.observations.delete(deck);
+                if (previous !== this.buildAudioFilterString(false, undefined, deck.currentTrackId))
+                  void this.applyFiltersToDeck(deck);
+                this.finishTransition(this.activeMeta, next, this.playbackRevision);
+              } else this.handleNaturalEnd(deck);
+            }
             if (parsed.event === 'end-file' && parsed.reason === 'error') {
               if (deck.pendingLoad) deck.pendingLoad(parsed.file_error || 'mpv could not open the audio stream');
               else if (deck === this.getActiveDeck() && !deck.paused && this.recoveryRevision !== this.playbackRevision) {
@@ -426,7 +444,7 @@ class DualDeckMpvPlayer {
   }
 
   private async sendDeckCommand(deck: DeckInstance, cmd: unknown[]): Promise<any> {
-    if (cmd[0] === 'loadfile') this.observations.delete(deck);
+    if (cmd[0] === 'loadfile' && cmd[2] !== 'append') this.observations.delete(deck);
     if (!deck.proc || deck.proc.killed) return null;
 
     if (!deck.persistentSocket || deck.persistentSocket.destroyed) {
@@ -480,7 +498,8 @@ class DualDeckMpvPlayer {
     });
   }
 
-  private buildAudioFilterString(bassCut = false, lowpassHz?: number): string {
+  private buildAudioFilterString(bassCut = false, lowpassHz?: number, id?: string | null): string {
+    if (getDb().settings.bitPerfect) return '';
     const filters: string[] = [];
 
     // 1. Pitch Shift without changing speed (or standard speed/pitch)
@@ -520,18 +539,19 @@ class DualDeckMpvPlayer {
     }
 
     // 7. Loudness Normalization & Audio Compressor (pear-desktop port)
-    if (this.normalizationEnabled) {
-      filters.push('lavfi=[dynaudnorm=f=150:g=15:p=0.95]');
-    }
     if (this.compressorEnabled) {
       filters.push('lavfi=[acompressor=threshold=-18dB:ratio=3:attack=20:release=250:makeup=2]');
     }
 
+    if (this.normalizationEnabled) {
+      filters.push(normalizationFilter(getDb().localTracks.find(track => track.id === id)?.levels));
+    }
     return filters.join(',');
   }
 
   private async applyFiltersToDeck(deck: DeckInstance): Promise<void> {
-    const afStr = this.buildAudioFilterString(deck.bassCut, deck.lowpassHz);
+    const afStr = [this.buildAudioFilterString(deck.bassCut, deck.lowpassHz, deck.currentTrackId),
+      this.ramps.get(deck)].filter(Boolean).join(',');
     await this.sendDeckCommand(deck, ['set_property', 'af', afStr]);
   }
 
@@ -543,7 +563,7 @@ class DualDeckMpvPlayer {
 
     const args = [
       '--no-video',
-      '--idle=yes',
+      '--idle=yes', '--gapless-audio=yes', '--prefetch-playlist=yes',
       `--input-ipc-server=${deck.ipcPath}`,
       `--volume=${this.mpvVolume()}`,
       `--speed=${this.currentSpeed}`,
@@ -639,6 +659,7 @@ class DualDeckMpvPlayer {
   private async playAttempt(url: string, meta: TrackPlayMeta): Promise<{ ok: boolean; error?: string }> {
     const revision = this.playbackRevision;
     try {
+      this.clearGapless();
       this.cancelAutomix();
       this.currentAnalysis = null;
       this.nextAnalysis = null;
@@ -751,12 +772,24 @@ class DualDeckMpvPlayer {
     const revision = ++this.prebufferRevision;
     this.prebufferAnalysisController?.abort();
     this.prebufferAnalysisController = null;
+    this.clearGapless();
     this.nextPrepared = nextData;
+    if (!nextData) this.currentPlan = null;
     this.nextAnalysis = null;
     const standby = this.getStandbyDeck();
     standby.prepared = false;
     if (!nextData || !getDb().settings.prebufferNextTrack) return { ok: true };
 
+    this.recomputePlan();
+    const active = this.getActiveDeck();
+    if (this.currentPlan?.style === 'GAPLESS' && !this.sleepAfterTrack && active.proc &&
+        !Object.keys(nextData.headers ?? {}).length && !Object.keys(this.activeMeta?.headers ?? {}).length) {
+      this.queuedGapless = true;
+      const result = await this.sendDeckCommand(active, ['loadfile', nextData.url, 'append']);
+      if (revision !== this.prebufferRevision) return { ok: false };
+      if (result !== null) return { ok: true };
+      this.queuedGapless = false;
+    }
     await this.ensureDeckSpawned(standby);
     if (revision !== this.prebufferRevision || standby !== this.getStandbyDeck()) return { ok: false };
     standby.currentUrl = nextData.url;
@@ -815,6 +848,7 @@ class DualDeckMpvPlayer {
       next: this.nextAnalysis,
       outDurationMs: durMs,
       fallbackFadeMs: this.crossfadeDurationSec * 1000,
+      minFadeMs: this.smartDjEnabled ? 2500 : 0,
       gaplessAlbum: sameAlbum,
       preferredStyle: this.smartDjEnabled ? this.automixMode : 'equal_power',
     });
@@ -824,7 +858,13 @@ class DualDeckMpvPlayer {
     }
   }
 
+  private clearGapless(): void {
+    if (this.queuedGapless) void this.sendDeckCommand(this.getActiveDeck(), ['playlist-clear']);
+    this.queuedGapless = false;
+  }
+
   private handleNaturalEnd(deck: DeckInstance): void {
+    if (this.queuedGapless) return;
     if (deck !== this.getActiveDeck() || deck.paused || this.isAutomixing) return;
     deck.paused = true;
     const endedTrackId = deck.currentTrackId;
@@ -947,9 +987,9 @@ class DualDeckMpvPlayer {
         if (
           !this.isAutomixing &&
           this.nextPrepared &&
-          (effectiveFadeSec > 0.2 || this.currentPlan?.style === 'GAPLESS') &&
+          effectiveFadeSec > 0.2 && !getDb().settings.bitPerfect &&
           deck.duration > 8 &&
-          deck.position >= triggerPointSec
+          deck.position >= triggerPointSec - 0.65 * this.currentSpeed
         ) {
           void this.beginDualDeckAutomix().catch((error) => {
             if (isCurrent()) this.cancelAutomix();
@@ -989,112 +1029,98 @@ class DualDeckMpvPlayer {
 
     this.emitToast(`Automix: ${plan.reason}`, 'automix');
 
-    await this.ensureDeckSpawned(inDeck);
-    if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
-    if (inDeck.currentUrl !== inData.url) {
-      await this.sendDeckCommand(inDeck, ['loadfile', inData.url, 'replace']);
-      await new Promise((r) => setTimeout(r, 140));
-      if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
+    const valid = () => revision === this.playbackRevision && this.isAutomixing && this.nextPrepared === inData;
+    if (!inDeck.prepared || inDeck.currentUrl !== inData.url) {
+      this.cancelAutomix();
+      return;
     }
-
-    inDeck.bassCut = plan.bassSwap && plan.style !== 'GAPLESS';
-    inDeck.paused = false;
-    await this.applyFiltersToDeck(inDeck);
-    if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
-
-    const cueSec = plan.incomingCueMs / 1000;
-    if (cueSec > 0.1) await this.sendDeckCommand(inDeck, ['set_property', 'time-pos', cueSec]);
-    if (plan.style === 'DJ_BLEND') {
-      await this.sendDeckCommand(inDeck, ['set_property', 'speed', plan.incomingPlaybackRate]);
-    }
-    await this.sendDeckCommand(inDeck, ['set_property', 'volume', plan.style === 'GAPLESS' ? this.mpvVolume() : 0]);
-    await this.sendDeckCommand(inDeck, ['set_property', 'pause', false]);
-    if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
-
-    const fadeMs = Math.max(150, plan.fadeMs);
-    const startMs = Date.now();
-    const outRhythm = SmartDjAutomixManager.resolveRhythmSync(outMeta.id, outMeta.title, outMeta.artist, outMeta.bpm);
-    const inRhythm = SmartDjAutomixManager.resolveRhythmSync(inData.meta.id, inData.meta.title, inData.meta.artist, inData.meta.bpm);
-
-    let tickRunning = false;
-    const isCurrent = () => revision === this.playbackRevision && this.automixInterval === interval;
-    const interval = setInterval(async () => {
-      if (!isCurrent() || tickRunning) return;
-      tickRunning = true;
+    const now = await this.sendDeckCommand(outDeck, ['get_property', 'time-pos']);
+    if (!valid() || typeof now !== 'number') { this.cancelAutomix(); return; }
+    const start = Math.max(now, plan.transitionStartMs / 1000);
+    const cue = plan.incomingCueMs / 1000;
+    const rate = plan.incomingPlaybackRate;
+    const ramps = sampleRamps(start, cue, plan.fadeMs, rate);
+    this.ramps.set(outDeck, ramps.outgoing);
+    this.ramps.set(inDeck, ramps.incoming);
+    inDeck.bassCut = plan.bassSwap;
+    await Promise.all([
+      this.applyFiltersToDeck(outDeck), this.applyFiltersToDeck(inDeck),
+      this.sendDeckCommand(inDeck, ['set_property', 'speed', this.currentSpeed * rate]),
+      this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]),
+      this.sendDeckCommand(inDeck, ['set_property', 'time-pos', cue]),
+    ]);
+    if (!valid()) { this.cancelAutomix(); return; }
+    // Only transport and ownership depend on IPC. PCM gain never depends on timer ticks.
+    let busy = false;
+    let nextCheck = 0;
+    const tick = async () => {
+      if (busy || performance.now() < nextCheck || this.automixInterval !== interval) return;
+      if (!valid()) { this.cancelAutomix(); return; }
+      busy = true;
       try {
-        const elapsed = Date.now() - startMs;
-        const progress = Math.min(1, elapsed / fadeMs);
-        const gains = SmartDjAutomixManager.calculateAutomixGains(progress, plan.bassSwapFraction, plan.style);
-
-        await this.sendDeckCommand(outDeck, ['set_property', 'volume', this.mpvVolume(gains.outgoingGain)]);
-        await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume(gains.incomingGain)]);
-        if (!isCurrent()) return;
-
-        if (plan.style === 'DJ_BLEND' && this.smartDjEnabled) {
-          const warp = SmartDjAutomixManager.calculateTempoWarpParameters(progress, outRhythm.bpm, inRhythm.bpm);
-          await this.sendDeckCommand(outDeck, ['set_property', 'speed', warp.outgoingSpeed * this.currentSpeed]);
-          await this.sendDeckCommand(inDeck, ['set_property', 'speed', warp.incomingSpeed * this.currentSpeed]);
+        const pos = await this.sendDeckCommand(outDeck, ['get_property', 'time-pos']);
+        if (!valid()) return;
+        if (typeof pos === 'number') {
+          const remaining = (inDeck.paused ? start : ramps.endSec) - pos;
+          nextCheck = performance.now() + Math.min(100, remaining * 1000 / this.currentSpeed - 12);
+          if (pos < start) return;
         }
-
-        if (gains.outgoingBassCut !== outDeck.bassCut || gains.outgoingLowpassHz !== outDeck.lowpassHz) {
-          outDeck.bassCut = gains.outgoingBassCut;
-          outDeck.lowpassHz = gains.outgoingLowpassHz;
-          await this.applyFiltersToDeck(outDeck);
+        if (inDeck.paused) {
+          inDeck.paused = false;
+          await this.sendDeckCommand(inDeck, ['set_property', 'pause', false]);
         }
-        if (gains.incomingBassCut !== inDeck.bassCut) {
-          inDeck.bassCut = gains.incomingBassCut;
-          await this.applyFiltersToDeck(inDeck);
-        }
-
-        if (progress >= 1 && isCurrent()) {
-          await this.sendDeckCommand(outDeck, ['stop']);
-          outDeck.paused = true;
-          outDeck.bassCut = false;
-          outDeck.lowpassHz = undefined;
-
-          inDeck.bassCut = false;
-          await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]);
-          await this.sendDeckCommand(inDeck, ['set_property', 'speed', this.currentSpeed]);
-          await this.applyFiltersToDeck(inDeck);
-
-          if (!isCurrent()) return;
-          this.cancelAutomix();
-          this.activeDeckId = inDeck.id;
-          this.activeMeta = inData.meta;
-          this.failedSources.clear();
-          this.currentAnalysis = this.nextAnalysis;
-          this.nextPrepared = null;
-          this.nextAnalysis = null;
-          this.currentPlan = null;
-          this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
-
-          playerHooks.onTrackStart?.(inData.meta);
-          if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-            this.mainWindow.webContents.send('player:automixTransition', {
-              fromTrackId: outMeta.id,
-              nextTrackId: inData.meta.id,
-              spotifyId: inData.meta.spotifyId,
-              source: inData.meta.source,
-              badge: inData.meta.badge,
-              lossless: inData.meta.lossless,
-              revision,
-            });
-          }
-        }
-      } catch (error) {
-        if (isCurrent()) this.cancelAutomix();
-        console.warn('Automix fade failed:', error);
+        if (!valid() || (typeof pos === 'number' && pos < ramps.endSec)) return;
+        outDeck.paused = true;
+        inDeck.prepared = false;
+        this.activeDeckId = inDeck.id;
+        this.cancelAutomix();
+        this.finishTransition(outMeta, inData, revision);
       } finally {
-        tickRunning = false;
+        busy = false;
       }
-    }, 65);
+    };
+    const interval = setInterval(() => void tick().catch(() => this.cancelAutomix()), 4);
     this.automixInterval = interval;
+  }
+
+  private finishTransition(outMeta: TrackPlayMeta, inData: NextQueueTrackData, revision: number): void {
+    this.activeMeta = inData.meta;
+    this.failedSources.clear();
+    this.currentAnalysis = this.nextAnalysis;
+    this.nextPrepared = null;
+    this.nextAnalysis = null;
+    this.currentPlan = null;
+    this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
+
+    playerHooks.onTrackStart?.(inData.meta);
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send('player:automixTransition', {
+        fromTrackId: outMeta.id,
+        nextTrackId: inData.meta.id,
+        spotifyId: inData.meta.spotifyId,
+        source: inData.meta.source,
+        badge: inData.meta.badge,
+        lossless: inData.meta.lossless,
+        revision,
+      });
+    }
   }
 
   private cancelAutomix(): void {
     if (this.automixInterval) {
       clearInterval(this.automixInterval);
       this.automixInterval = null;
+    }
+    if (this.ramps.size) {
+      this.ramps.clear();
+      const standby = this.getStandbyDeck();
+      standby.paused = true;
+      standby.prepared = false;
+      void this.sendDeckCommand(standby, ['stop']);
+      const active = this.getActiveDeck();
+      active.bassCut = false;
+      void this.applyFiltersToDeck(active);
+      void this.sendDeckCommand(active, ['set_property', 'speed', this.currentSpeed]);
     }
     this.isAutomixing = false;
     this.resumeAnalysisAfterAutomix?.();
@@ -1125,6 +1151,7 @@ class DualDeckMpvPlayer {
     this.cancelAnalysis(true);
     cancelPrebufferResolution();
     this.cancelAutomix();
+    this.clearGapless();
     playerHooks.onTrackStop?.();
     this.nextPrepared = null;
     for (const id of ['A', 'B'] as const) {
@@ -1140,6 +1167,7 @@ class DualDeckMpvPlayer {
   }
 
   public async seek(sec: number): Promise<void> {
+    this.cancelAutomix();
     const d = this.getActiveDeck();
     d.position = Math.max(0, sec);
     if (d.pendingLoad) {
@@ -1158,7 +1186,8 @@ class DualDeckMpvPlayer {
   public async setVolume(vol0to1: number): Promise<void> {
     if (!Number.isFinite(vol0to1)) return;
     this.volume = Math.max(0, Math.min(1, vol0to1));
-    if (!this.isAutomixing) await this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'volume', this.mpvVolume()]);
+    if (this.isAutomixing) await this.sendDeckCommand(this.getStandbyDeck(), ['set_property', 'volume', this.mpvVolume()]);
+    await this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'volume', this.mpvVolume()]);
   }
 
   public setAbLoop(a: number | null, b: number | null): { a: number | null; b: number | null } {
@@ -1167,12 +1196,42 @@ class DualDeckMpvPlayer {
     return { a: this.abLoopA, b: this.abLoopB };
   }
 
+  public async roomPosition(id: string): Promise<number | null> {
+    const deck = this.getActiveDeck();
+    if (deck.currentTrackId !== id || deck.paused || deck.pendingLoad) return null;
+    const pos = await this.sendDeckCommand(deck, ['get_property', 'time-pos']);
+    return deck === this.getActiveDeck() && deck.currentTrackId === id && typeof pos === 'number' ? pos : null;
+  }
+
+  private correctionTimer?: NodeJS.Timeout;
+  public resetRoomSpeed(): void {
+    if (!this.correctionTimer) return;
+    clearTimeout(this.correctionTimer);
+    this.correctionTimer = undefined;
+    void this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'speed', this.currentSpeed]);
+  }
+
+  public correctRoomDrift(error: number, local: number): void {
+    if (!Number.isFinite(error) || this.isAutomixing) return;
+    const { seek, rate } = driftCorrection(error);
+    if (seek || rate === 1) this.resetRoomSpeed();
+    if (seek || getDb().settings.bitPerfect) {
+      if (seek) void this.seek(local + error);
+      return;
+    }
+    if (rate === 1) return;
+    clearTimeout(this.correctionTimer);
+    this.correctionTimer = setTimeout(() => this.resetRoomSpeed(), 1600);
+    void this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'speed', this.currentSpeed * rate]);
+  }
+
   public async setSpeed(speed: number): Promise<void> {
-    this.currentSpeed = Math.max(0.5, Math.min(2.0, speed));
+    this.currentSpeed = getDb().settings.bitPerfect ? 1 : Math.max(0.5, Math.min(2.0, speed));
     await this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'speed', this.currentSpeed]);
   }
 
   public async setDspOptions(opts: {
+    bitPerfect?: boolean;
     pitchSemitones?: number;
     bassBoost?: number;
     stereoWidener?: number;
@@ -1181,6 +1240,11 @@ class DualDeckMpvPlayer {
     audioCompressor?: boolean;
     exponentialVolume?: boolean;
   }): Promise<void> {
+    if (opts.bitPerfect !== undefined) {
+      this.cancelAutomix();
+      updateSettings({ bitPerfect: opts.bitPerfect });
+      await this.setSpeed(getDb().settings.speed ?? 1);
+    }
     if (opts.pitchSemitones !== undefined) this.pitchSemitones = opts.pitchSemitones;
     if (opts.bassBoost !== undefined) this.bassBoostDb = opts.bassBoost;
     if (opts.stereoWidener !== undefined) this.stereoWidener = opts.stereoWidener;
@@ -1248,6 +1312,7 @@ class DualDeckMpvPlayer {
       clearInterval(this.sleepInterval);
       this.sleepInterval = null;
     }
+    if (afterTrack) this.clearGapless();
     this.sleepAfterTrack = afterTrack;
     this.sleepTimerEndMs = minutes && minutes > 0 ? Date.now() + minutes * 60 * 1000 : null;
     this.emitSleepUpdate();

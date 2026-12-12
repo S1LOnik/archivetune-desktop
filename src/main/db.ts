@@ -52,7 +52,20 @@ export type AudioSourceId =
 
 export type AutomixMode = 'auto' | 'dj_blend' | 'filter_ride' | 'equal_power' | 'gapless';
 
+export interface Loudness {
+  lufs?: number;
+  replayGainDb?: number;
+  truePeakDb?: number;
+  samplePeak?: number;
+}
+
+export interface TrackLevels {
+  track?: Loudness;
+  album?: Loudness;
+}
+
 export interface PersistedTrack {
+  levels?: TrackLevels;
   id: string;
   title: string;
   artist: string;
@@ -130,6 +143,7 @@ export interface AppSettings {
   pitchSemitones: number; // -12 to +12
   repeat: 'none' | 'one' | 'all';
   shuffle: boolean;
+  bitPerfect?: boolean;
   normalization: boolean;
   bassBoost: number; // 0 to 12 dB
   stereoWidener: number; // 0 to 1.0
@@ -250,6 +264,7 @@ export interface DatabaseSchema {
   version: number;
   settings: AppSettings;
   directories: string[];
+  pinnedMixes: Record<string, string[]>;
   localTracks: PersistedTrack[];
   likedSongs: PersistedTrack[];
   playlists: PersistedPlaylist[];
@@ -402,6 +417,7 @@ const DEFAULT_DB: DatabaseSchema = {
   version: 3,
   settings: { ...DEFAULT_SETTINGS },
   directories: [],
+  pinnedMixes: {},
   localTracks: [],
   likedSongs: [],
   playlists: [],
@@ -640,6 +656,15 @@ function scheduleSaveDb(delayMs: number, updateSqlite = true): void {
     sqliteSavePending = false;
     persistDb(shouldUpdateSqlite);
   }, delayMs);
+}
+
+export function pinMix(id: string, tracks: string[]): void {
+  if (!id || !Array.isArray(tracks) || tracks.some(track => typeof track !== 'string' || !track))
+    throw new Error('Invalid mix');
+  const db = getDb();
+  db.pinnedMixes = { ...db.pinnedMixes, [id]: [...new Set(tracks)] };
+  if (!tracks.length) delete db.pinnedMixes[id];
+  scheduleSaveDb(200, false);
 }
 
 export function updateSettings(partial: Partial<AppSettings>): AppSettings {
