@@ -355,11 +355,19 @@ declare global {
       };
       offline: {
         find: (id: string) => Promise<{ filePath: string; track?: Track; attribution?: DownloadedAudio } | null>;
-        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; attribution?: DownloadedAudio; acousticVerdict?: AcousticAuditVerdict }>>;
+        list: () => Promise<Array<{
+          track: Track;
+          filePath: string;
+          bytes: number;
+          savedAt: number;
+          attribution?: DownloadedAudio;
+          acousticVerdict?: AcousticAuditVerdict;
+          acousticCutoffHz?: number;
+        }>>;
         save: (track: Track) => Promise<{ ok: boolean; error?: string; entry?: { attribution?: DownloadedAudio } }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
         auditStatus: () => Promise<DownloadAuditStatus>;
-        auditDownloadsBatch: (paths: string[], maxParallel: number) => Promise<DownloadAuditResult>;
+        auditDownloadsBatch: (paths: string[], maxParallel?: number, options?: { force?: boolean }) => Promise<DownloadAuditResult>;
         startAudit: () => Promise<DownloadAuditStatus>;
         cancelAudit: () => Promise<DownloadAuditStatus>;
       };

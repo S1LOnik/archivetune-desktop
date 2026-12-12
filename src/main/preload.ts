@@ -90,8 +90,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     save: (track: unknown) => ipcRenderer.invoke('offline:save', track),
     remove: (id: string) => ipcRenderer.invoke('offline:remove', id),
     auditStatus: () => ipcRenderer.invoke('offline:auditStatus'),
-    auditDownloadsBatch: (paths: string[], maxParallel: number) =>
-      ipcRenderer.invoke('offline:auditDownloadsBatch', paths, maxParallel),
+    auditDownloadsBatch: (paths: string[], maxParallel?: number, options?: { force?: boolean }) =>
+      ipcRenderer.invoke('offline:auditDownloadsBatch', paths, maxParallel, options),
     startAudit: () => ipcRenderer.invoke('offline:startAudit'),
     cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
   },

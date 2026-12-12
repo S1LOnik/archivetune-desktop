@@ -9,7 +9,7 @@ import { pathToFileURL } from 'url';
 import { downloadedAudio, saveResolvedAudio } from './downloadRouting';
 import type { SmartStreamResolution } from './providers';
 import type { DownloadedAudio } from '../shared/downloadAudio';
-import type { AcousticAuditVerdict } from '../shared/acousticAudit';
+import type { AcousticAuditResult, AcousticAuditVerdict } from '../shared/acousticAudit';
 
 export interface OfflineEntry {
   track: PersistedTrack;
@@ -18,7 +18,19 @@ export interface OfflineEntry {
   savedAt: number;
   lastAccessed?: number;
   acousticVerdict?: AcousticAuditVerdict;
+  acousticCutoffHz?: number;
+  acousticSampleRate?: number;
+  acousticBitDepth?: number;
+  acousticIdentity?: string;
   attribution?: DownloadedAudio;
+}
+
+export interface OfflineAcousticAuditSnapshot {
+  verdict: AcousticAuditVerdict;
+  cutoffHz?: number;
+  sampleRate?: number;
+  bitDepth?: number;
+  identity?: string;
 }
 
 /** Only committed, complete files are visible. Explicit saves are never evicted automatically. */
@@ -47,19 +59,55 @@ export class OfflineLibrary {
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
   }
-  recordAcousticVerdicts(updates: Map<OfflineEntry, AcousticAuditVerdict>): void {
-    const previous = new Map<OfflineEntry, AcousticAuditVerdict | undefined>();
-    for (const [entry, verdict] of updates) {
-      if (this.find(entry.track.id) !== entry || entry.acousticVerdict === verdict) continue;
-      previous.set(entry, entry.acousticVerdict);
-      entry.acousticVerdict = verdict;
+  recordAcousticVerdicts(updates: Map<OfflineEntry, AcousticAuditVerdict | OfflineAcousticAuditSnapshot>): void {
+    const previous = new Map<OfflineEntry, Pick<OfflineEntry, 'acousticVerdict' | 'acousticCutoffHz' | 'acousticSampleRate' | 'acousticBitDepth' | 'acousticIdentity'>>();
+    for (const [entry, update] of updates) {
+      if (this.find(entry.track.id) !== entry) continue;
+      const next: OfflineAcousticAuditSnapshot = typeof update === 'string' ? { verdict: update } : update;
+      const nextCutoff = typeof next.cutoffHz === 'number' && Number.isFinite(next.cutoffHz) ? next.cutoffHz : undefined;
+      const nextSampleRate = typeof next.sampleRate === 'number' && Number.isFinite(next.sampleRate) ? next.sampleRate : undefined;
+      const nextBitDepth = typeof next.bitDepth === 'number' && Number.isFinite(next.bitDepth) ? next.bitDepth : undefined;
+      if (
+        entry.acousticVerdict === next.verdict &&
+        entry.acousticCutoffHz === nextCutoff &&
+        entry.acousticSampleRate === nextSampleRate &&
+        entry.acousticBitDepth === nextBitDepth &&
+        entry.acousticIdentity === next.identity
+      ) {
+        continue;
+      }
+      previous.set(entry, {
+        acousticVerdict: entry.acousticVerdict,
+        acousticCutoffHz: entry.acousticCutoffHz,
+        acousticSampleRate: entry.acousticSampleRate,
+        acousticBitDepth: entry.acousticBitDepth,
+        acousticIdentity: entry.acousticIdentity,
+      });
+      entry.acousticVerdict = next.verdict;
+      entry.acousticCutoffHz = nextCutoff;
+      entry.acousticSampleRate = nextSampleRate;
+      entry.acousticBitDepth = nextBitDepth;
+      entry.acousticIdentity = next.identity;
     }
     if (!previous.size) return;
     try { this.persist(); }
     catch (error) {
-      for (const [entry, verdict] of previous) entry.acousticVerdict = verdict;
+      for (const [entry, snapshot] of previous) Object.assign(entry, snapshot);
       throw error;
     }
+  }
+  recordAcousticReportUpdates(updates: Map<OfflineEntry, { verdict: AcousticAuditVerdict; report: AcousticAuditResult; identity?: string }>): void {
+    const snapshots = new Map<OfflineEntry, OfflineAcousticAuditSnapshot>();
+    for (const [entry, { verdict, report, identity }] of updates) {
+      snapshots.set(entry, {
+        verdict,
+        cutoffHz: report.cutoffHz,
+        sampleRate: report.sampleRate,
+        bitDepth: report.bitDepth,
+        identity,
+      });
+    }
+    this.recordAcousticVerdicts(snapshots);
   }
   async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal, attribution?: DownloadedAudio): Promise<OfflineEntry> {
     const existing = this.find(track.id);

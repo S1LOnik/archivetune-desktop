@@ -20,7 +20,7 @@ test('cancelling an audit retains completed verdicts, discards late results, and
   const saved = new Map();
   const pause = t.mock.fn();
   const attempts = [];
-  const paths = ['first', 'second', 'third'];
+  const paths = ['first', 'second', 'third', 'fourth'];
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const batch = new DownloadAuditBatch({
     list: () => paths.map(filePath => ({ filePath })),
@@ -36,32 +36,44 @@ test('cancelling an audit retains completed verdicts, discards late results, and
     },
     pauseOtherAnalysis: () => pause,
   });
-  const first = batch.auditDownloadsBatch(paths, 1);
-  assert.deepEqual(batch.getStatus(), { phase: 'running', total: 3, scanned: 0, failed: 0 });
+  const first = batch.auditDownloadsBatch(paths, 2);
+  assert.deepEqual(batch.getStatus(), { phase: 'running', total: 4, scanned: 0, failed: 0 });
   assert.equal(batch.start().phase, 'running');
   await tick();
-  assert.equal(attempts.length, 1);
-  attempts[0].resolve('VERIFIED_LOSSLESS');
-  await tick();
-  assert.equal(attempts[1].entry, 'second');
-  assert.deepEqual(batch.cancel(), { phase: 'cancelled', total: 3, scanned: 1, failed: 0 });
-  assert.equal(attempts[1].signal.aborted, true);
-  attempts[1].resolve('HIGH_QUALITY_LOSSY');
-  assert.equal((await first).cancelled, true);
   assert.equal(attempts.length, 2);
-  assert.deepEqual([...saved], [['first', 'VERIFIED_LOSSLESS']]);
+  attempts[0].resolve('VERIFIED_LOSSLESS');
+  attempts[1].resolve('TRUE_LOSSLESS');
+  await tick();
+  assert.equal(attempts[2].entry, 'third');
+  assert.equal(attempts[3].entry, 'fourth');
+  assert.deepEqual(batch.cancel(), { phase: 'cancelled', total: 4, scanned: 2, failed: 0 });
+  assert.equal(attempts[2].signal.aborted, true);
+  assert.equal(attempts[3].signal.aborted, true);
+  attempts[2].resolve('HIGH_QUALITY_LOSSY');
+  attempts[3].resolve('SUSPECTED_TRANSCODE');
+  const cancelledResult = await first;
+  assert.equal(cancelledResult.cancelled, true);
+  assert.equal(cancelledResult.batchSummary.totalTracks, 2);
+  assert.equal(cancelledResult.batchSummary.authenticLossless, 2);
+  assert.equal(attempts.length, 4);
+  assert.deepEqual([...saved], [['first', 'VERIFIED_LOSSLESS'], ['second', 'TRUE_LOSSLESS']]);
   assert.equal(pause.mock.calls.length, 1);
 
-  const second = batch.auditDownloadsBatch(paths, 1);
+  const second = batch.auditDownloadsBatch(paths, 2);
   await tick();
-  attempts[2].resolve('VERIFIED_LOSSLESS');
+  attempts[4].resolve('VERIFIED_LOSSLESS');
+  attempts[5].resolve(undefined);
   await tick();
-  attempts[3].resolve(undefined);
-  await tick();
-  attempts[4].resolve('SUSPECTED_TRANSCODE');
+  attempts[6].resolve('SUSPECTED_TRANSCODE');
+  attempts[7].resolve('HIGH_QUALITY_LOSSY');
   await second;
-  assert.deepEqual(batch.getStatus(), { phase: 'completed', total: 3, scanned: 3, failed: 1 });
-  assert.deepEqual([...saved], [['first', 'VERIFIED_LOSSLESS'], ['third', 'SUSPECTED_TRANSCODE']]);
+  assert.deepEqual(batch.getStatus(), { phase: 'completed', total: 4, scanned: 4, failed: 1 });
+  assert.deepEqual([...saved], [
+    ['first', 'VERIFIED_LOSSLESS'],
+    ['second', 'TRUE_LOSSLESS'],
+    ['third', 'SUSPECTED_TRANSCODE'],
+    ['fourth', 'HIGH_QUALITY_LOSSY'],
+  ]);
   assert.equal(pause.mock.calls.length, 2);
 });
 

@@ -32,6 +32,7 @@ const downloadAudit = new DownloadAuditBatch<OfflineEntry>({
   native: (paths, maxParallel, signal) => runAudioDsp({ kind: 'audit-batch', paths, maxParallel }, signal),
   audit: auditTrackAcousticQuality,
   save: updates => getOfflineLibrary().recordAcousticVerdicts(updates),
+  saveDetails: updates => getOfflineLibrary().recordAcousticReportUpdates(updates),
   pauseOtherAnalysis: () => smartDjPreAnalyzer.pause(),
 });
 
@@ -39,8 +40,11 @@ export function setupLocalAudioAnalysisIPC(readPlaying: () => boolean): void {
   isPlaying = readPlaying;
   smartDjPreAnalyzer.setEnabled(getDb().settings.smartDjBackgroundAnalysis === true);
   ipcMain.handle('offline:auditStatus', () => downloadAudit.getStatus());
-  ipcMain.handle('offline:auditDownloadsBatch', (_event, paths: string[], maxParallel: number) =>
-    downloadAudit.auditDownloadsBatch(paths, maxParallel));
+  ipcMain.handle(
+    'offline:auditDownloadsBatch',
+    (_event, paths: string[], maxParallel?: number, options?: { force?: boolean }) =>
+      downloadAudit.auditDownloadsBatch(paths, maxParallel, options),
+  );
   ipcMain.handle('offline:startAudit', () => downloadAudit.start());
   ipcMain.handle('offline:cancelAudit', () => downloadAudit.cancel());
   ipcMain.handle('smartDjBackground:status', () => smartDjPreAnalyzer.getStatus());
