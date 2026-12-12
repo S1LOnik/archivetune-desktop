@@ -47,16 +47,19 @@ export class OfflineLibrary {
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
   }
-  recordAcousticVerdict(entry: OfflineEntry, verdict: AcousticAuditVerdict): boolean {
-    if (this.find(entry.track.id) !== entry) return false;
-    const previous = entry.acousticVerdict;
-    entry.acousticVerdict = verdict;
+  recordAcousticVerdicts(updates: Map<OfflineEntry, AcousticAuditVerdict>): void {
+    const previous = new Map<OfflineEntry, AcousticAuditVerdict | undefined>();
+    for (const [entry, verdict] of updates) {
+      if (this.find(entry.track.id) !== entry || entry.acousticVerdict === verdict) continue;
+      previous.set(entry, entry.acousticVerdict);
+      entry.acousticVerdict = verdict;
+    }
+    if (!previous.size) return;
     try { this.persist(); }
     catch (error) {
-      entry.acousticVerdict = previous;
+      for (const [entry, verdict] of previous) entry.acousticVerdict = verdict;
       throw error;
     }
-    return true;
   }
   async save(track: PersistedTrack, url: string, headers?: Record<string, string>, signal?: AbortSignal, attribution?: DownloadedAudio): Promise<OfflineEntry> {
     const existing = this.find(track.id);

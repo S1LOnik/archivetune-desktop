@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Download, HardDrive, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 import type { Track } from '../types/electron';
 import { acousticAuditCategory, acousticAuditFilters, matchesAcousticAuditFilter, type AcousticAuditFilter, type AcousticAuditVerdict } from '../../shared/acousticAudit';
-import type { DownloadAuditStatus } from '../../shared/localAudioAnalysis';
+import OfflineAudit from './OfflineAudit';
 
 type Entry = { track: Track; filePath: string; bytes: number; savedAt: number; acousticVerdict?: AcousticAuditVerdict };
 export default function OfflineLibrary({ query }: { query: string }) {
@@ -12,41 +12,12 @@ export default function OfflineLibrary({ query }: { query: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<AcousticAuditFilter>('All');
-  const [audit, setAudit] = useState<DownloadAuditStatus | null>(null);
-  const [auditPending, setAuditPending] = useState(false);
   const { playTrack } = usePlayer();
-  const load = async () => {
+  const load = useCallback(async () => {
     try { setEntries(await window.electronAPI.offline.list()); setError(''); }
     catch { setError('Failed to open saved music'); }
-  };
-  useEffect(() => { void load(); }, []);
-  const scanning = audit?.phase === 'running';
-  useEffect(() => {
-    if (auditPending) return;
-    let active = true;
-    const refresh = async () => {
-      try {
-        const status = await window.electronAPI.offline.auditStatus();
-        if (!active) return;
-        setAudit(status);
-        if (scanning) await load();
-      } catch {
-        if (active) setError('Failed to check the acoustic scan');
-      }
-    };
-    void refresh();
-    const timer = scanning ? setInterval(() => void refresh(), 750) : undefined;
-    return () => { active = false; clearInterval(timer); };
-  }, [scanning, auditPending]);
-  const updateAudit = async () => {
-    setAuditPending(true);
-    try {
-      const { cancelAudit, startAudit } = window.electronAPI.offline;
-      setAudit(await (scanning ? cancelAudit() : startAudit()));
-      await load();
-    } catch { setError('Failed to update the acoustic scan'); }
-    finally { setAuditPending(false); }
-  };
+  }, []);
+  useEffect(() => { void load(); }, [load]);
   const visible = entries.filter(e => matchesAcousticAuditFilter(filter, e.acousticVerdict)
     && `${e.track.title} ${e.track.artist}`.toLowerCase().includes(query.toLowerCase()));
   const local = (e: Entry): Track => ({ ...e.track, source: 'local', path: e.filePath });
@@ -72,16 +43,7 @@ export default function OfflineLibrary({ query }: { query: string }) {
       <button onClick={() => void load()} aria-label="Refresh saved tracks" className="p-3 rounded-full hover:bg-surface-container-high"><RefreshCw size={17} /></button>
     </div>
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <button onClick={() => void updateAudit()} disabled={auditPending || (!scanning && entries.length === 0)}
-          className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-40">
-          {scanning ? 'Cancel Scan' : 'Scan All Downloads'}
-        </button>
-        {audit && audit.phase !== 'idle' && <p role="status" className="text-sm text-on-surface-variant">
-          {audit.phase === 'cancelled' ? 'Scan cancelled · ' : ''}{audit.scanned} of {audit.total} scanned
-          {audit.failed > 0 ? ` · ${audit.failed} failed` : ''}
-        </p>}
-      </div>
+      <OfflineAudit entries={entries} reload={load} />
       <div className="flex flex-wrap gap-2" role="group" aria-label="Acoustic audit filters">
         {acousticAuditFilters.map(chip => <button key={chip} aria-pressed={filter === chip}
           onClick={() => setFilter(chip)}

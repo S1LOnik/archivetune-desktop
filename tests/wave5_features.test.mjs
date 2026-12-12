@@ -408,6 +408,20 @@ test('batch audit saves verdicts for downloads and restores the filter category 
   assert.equal(persisted.filter(entry => matchesAcousticAuditFilter('Lossy', entry.acousticVerdict)).length, 2);
 });
 
+test('offline batch IPC reports empty and corrupt saved files without losing previous verdicts', async () => {
+  const library = new OfflineLibrary(path.join(root, 'offline-audio'));
+  const paths = library.list().map(entry => entry.filePath).reverse();
+  await writeFile(paths[0], '');
+  await writeFile(paths[1], 'Corrupt offline audio');
+  const batch = handlers.get('offline:auditDownloadsBatch');
+  const result = await batch(null, paths, 2);
+  assert.deepEqual(result.results.map(file => file.path), paths);
+  assert.deepEqual(result.results.map(file => file.verdict), ['ERROR', 'ERROR']);
+  assert.equal(result.summary.errors, 2);
+  const persisted = new OfflineLibrary(path.join(root, 'offline-audio')).list();
+  assert.ok(persisted.every(entry => entry.acousticVerdict === 'HIGH_QUALITY_LOSSY'));
+});
+
 test('Smart DJ analyzes a local file with unknown duration and stores BPM, Camelot key, and cues', async () => {
   const file = path.join(root, 'smart-dj.wav');
   const chord = '0.25*(sin(2*PI*261.626*t)+0.7*sin(2*PI*329.628*t)+0.65*sin(2*PI*391.995*t))';

@@ -1,3 +1,4 @@
+import type { DownloadAuditResult } from '../../shared/downloadAudit';
 import type { DownloadFormat, DownloadedAudio } from '../../shared/downloadAudio';
 import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
@@ -358,6 +359,7 @@ declare global {
         save: (track: Track) => Promise<{ ok: boolean; error?: string; entry?: { attribution?: DownloadedAudio } }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
         auditStatus: () => Promise<DownloadAuditStatus>;
+        auditDownloadsBatch: (paths: string[], maxParallel: number) => Promise<DownloadAuditResult>;
         startAudit: () => Promise<DownloadAuditStatus>;
         cancelAudit: () => Promise<DownloadAuditStatus>;
       };

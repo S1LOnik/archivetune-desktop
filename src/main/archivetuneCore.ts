@@ -86,6 +86,9 @@ interface AtNapiAddon {
     trackDurationMs: number,
     initialTempoRatio?: number | null,
   ): LyricsAlignResult;
+  auditFilesBatch?(paths: string[], maxParallel: number): {
+    results: Array<{ path: string; report?: AcousticAuditResult; error?: string }>;
+  };
   auditAudioFile?(filePath: string): AcousticAuditResult;
   generateSpectrogram?(filePath: string, width: number, height: number, range: 'Full'): NativeSpectrogram;
   generateSpectrogramFromPcm?(

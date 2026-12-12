@@ -1,29 +1,40 @@
-import type { AcousticAuditVerdict } from '../shared/acousticAudit';
+import type { AcousticAuditResult, AcousticAuditVerdict } from '../shared/acousticAudit';
+import { auditCategory, type AuditFile, type DownloadAuditResult } from '../shared/downloadAudit';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../shared/localAudioAnalysis';
 
-export class DownloadAuditBatch<Entry> {
+export class DownloadAuditBatch<Entry extends { filePath: string }> {
   private status: DownloadAuditStatus = { phase: 'idle', total: 0, scanned: 0, failed: 0 };
   private controller?: AbortController;
 
   constructor(private options: {
     list: () => Entry[];
-    audit: (entry: Entry, signal: AbortSignal) => Promise<AcousticAuditVerdict | undefined>;
-    save: (entry: Entry, verdict: AcousticAuditVerdict) => boolean;
+    identity: (path: string) => string | undefined;
+    native: (paths: string[], limit: number, signal: AbortSignal) => Promise<(AcousticAuditResult | null)[] | null>;
+    audit: (path: string, signal: AbortSignal) => Promise<AcousticAuditResult | null>;
+    save: (updates: Map<Entry, AcousticAuditVerdict>) => void;
     pauseOtherAnalysis?: () => () => void;
   }) {}
 
   getStatus(): DownloadAuditStatus { return { ...this.status }; }
 
   start(): DownloadAuditStatus {
-    if (this.controller) return this.getStatus();
-    const entries = this.options.list();
-    this.status = { phase: entries.length ? 'running' : 'completed', total: entries.length, scanned: 0, failed: 0 };
-    if (entries.length) {
-      const controller = new AbortController();
-      this.controller = controller;
-      void this.scan(entries, controller.signal);
+    if (!this.controller) {
+      void this.scan(this.options.list(), 2).catch(() => { this.status.phase = 'cancelled'; });
     }
     return this.getStatus();
+  }
+
+  auditDownloadsBatch(paths: string[], maxParallel = 2): Promise<DownloadAuditResult> {
+    if (this.controller) throw new Error('An offline audit is already running');
+    if (!Array.isArray(paths)) throw new Error('Expected downloaded file paths');
+    const library = new Map(this.options.list().map(entry => [entry.filePath, entry]));
+    const entries = paths.map(path => {
+      const entry = library.get(path);
+      if (!entry) throw new Error('Only saved downloads can be audited');
+      return entry;
+    });
+    const limit = Number.isFinite(maxParallel) ? Math.min(4, Math.max(1, Math.trunc(maxParallel))) : 2;
+    return this.scan(entries, limit);
   }
 
   cancel(): DownloadAuditStatus {
@@ -34,20 +45,66 @@ export class DownloadAuditBatch<Entry> {
     return this.getStatus();
   }
 
-  private async scan(entries: Entry[], signal: AbortSignal): Promise<void> {
+  private async auditGroup(group: Entry[], limit: number, signal: AbortSignal): Promise<AuditFile[]> {
+    const paths = group.map(entry => entry.filePath);
+    const original = paths.map(path => this.options.identity(path));
+    let native: (AcousticAuditResult | null)[] | null = null;
+    try { native = await this.options.native(paths, limit, signal); }
+    catch { /* Older addons and failed workers can use the per-file decoder. */ }
+    if (signal.aborted) return [];
+    const reports = await Promise.all(paths.map(async (path, index) => {
+      if (!original[index]) return null;
+      if (native?.[index]) return native[index];
+      try { return await this.options.audit(path, signal); }
+      catch { return null; }
+    }));
+    if (signal.aborted) return [];
+    const updates = new Map<Entry, AcousticAuditVerdict>();
+    const files = group.map((entry, index): AuditFile => {
+      const path = entry.filePath;
+      const report = original[index] === this.options.identity(path) ? reports[index] : null;
+      const category = auditCategory(report);
+      if (!report || category === 'errors') return { path, category: 'errors', verdict: 'ERROR' };
+      updates.set(entry, report.verdict);
+      return { path, category, verdict: report.verdict };
+    });
+    try { this.options.save(updates); }
+    catch {
+      for (const file of files) {
+        file.category = 'errors';
+        file.verdict = 'ERROR';
+      }
+    }
+    return files;
+  }
+
+  private async scan(entries: Entry[], limit: number): Promise<DownloadAuditResult> {
+    const result: DownloadAuditResult = {
+      results: [], cancelled: false,
+      summary: { genuineHiRes: 0, genuineCd: 0, upscaledLossy: 0, transcoded: 0, highQualityLossy: 0, errors: 0 },
+    };
+    this.status = { phase: entries.length ? 'running' : 'completed', total: entries.length, scanned: 0, failed: 0 };
+    if (!entries.length) return result;
+    this.controller = new AbortController();
+    const { signal } = this.controller;
     const resume = this.options.pauseOtherAnalysis?.();
     try {
-      for (const entry of entries) {
-        let saved = false;
-        try {
-          const verdict = await this.options.audit(entry, signal);
-          if (verdict && !signal.aborted) saved = this.options.save(entry, verdict);
-        } catch { /* Leave the existing verdict in place if this scan fails. */ }
-        if (signal.aborted) break;
-        this.status.scanned++;
-        if (!saved) this.status.failed++;
+      // Core is blocking and has no progress callback. Bound each worker job to one group.
+      for (let i = 0; i < entries.length && !signal.aborted; i += limit) {
+        const files = await this.auditGroup(entries.slice(i, i + limit), limit, signal);
+        for (const file of files) {
+          result.results.push(file);
+          result.summary[file.category]++;
+        }
+        this.status.scanned = result.results.length;
+        this.status.failed = result.summary.errors;
       }
+      result.cancelled = signal.aborted;
       if (!signal.aborted) this.status.phase = 'completed';
+      return result;
+    } catch (error) {
+      this.status.phase = 'cancelled';
+      throw error;
     } finally {
       this.controller = undefined;
       resume?.();

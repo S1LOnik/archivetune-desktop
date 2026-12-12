@@ -1,3 +1,4 @@
+import { runAudioDsp } from './audioDspClient';
 import { ipcMain } from 'electron';
 import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjCandidate } from './backgroundAudioAnalysis';
 import { analyzeAudioForAutomix, auditTrackAcousticQuality, hasLocalAutomixAnalysis, localAudioIdentity } from './automix';
@@ -27,12 +28,10 @@ export const smartDjPreAnalyzer = new SmartDjPreAnalyzer({
 
 const downloadAudit = new DownloadAuditBatch<OfflineEntry>({
   list: () => getOfflineLibrary().list(),
-  audit: async (entry, signal) => {
-    const original = localAudioIdentity(entry.filePath);
-    const result = await auditTrackAcousticQuality(entry.filePath, signal);
-    return original && original === localAudioIdentity(entry.filePath) ? result?.verdict : undefined;
-  },
-  save: (entry, verdict) => getOfflineLibrary().recordAcousticVerdict(entry, verdict),
+  identity: localAudioIdentity,
+  native: (paths, maxParallel, signal) => runAudioDsp({ kind: 'audit-batch', paths, maxParallel }, signal),
+  audit: auditTrackAcousticQuality,
+  save: updates => getOfflineLibrary().recordAcousticVerdicts(updates),
   pauseOtherAnalysis: () => smartDjPreAnalyzer.pause(),
 });
 
@@ -40,6 +39,8 @@ export function setupLocalAudioAnalysisIPC(readPlaying: () => boolean): void {
   isPlaying = readPlaying;
   smartDjPreAnalyzer.setEnabled(getDb().settings.smartDjBackgroundAnalysis === true);
   ipcMain.handle('offline:auditStatus', () => downloadAudit.getStatus());
+  ipcMain.handle('offline:auditDownloadsBatch', (_event, paths: string[], maxParallel: number) =>
+    downloadAudit.auditDownloadsBatch(paths, maxParallel));
   ipcMain.handle('offline:startAudit', () => downloadAudit.start());
   ipcMain.handle('offline:cancelAudit', () => downloadAudit.cancel());
   ipcMain.handle('smartDjBackground:status', () => smartDjPreAnalyzer.getStatus());
