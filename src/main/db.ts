@@ -668,18 +668,8 @@ function likedTrackKey(track: Pick<PersistedTrack, 'id' | 'source'>): string {
 }
 
 function collectReferenceTimestamps(tracks: readonly PersistedTrack[]): number[] {
-  const realRefs: number[] = [];
-  const allRefs: number[] = [];
-  for (const t of tracks) {
-    const ts = getLikedTimestamp(t);
-    if (ts > 0) {
-      allRefs.push(ts);
-      if (!t.timestampEstimated) {
-        realRefs.push(ts);
-      }
-    }
-  }
-  return realRefs.length > 0 ? realRefs : allRefs;
+  // Estimates must never become reference dates for another bulk import.
+  return tracks.filter((t) => !t.timestampEstimated).map(getLikedTimestamp).filter((ts) => ts > 0);
 }
 
 function groupBySource(tracks: readonly PersistedTrack[]): Map<string, PersistedTrack[]> {
@@ -796,6 +786,7 @@ export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSo
   }
   const now = Date.now();
   const nextTrack: PersistedTrack = { ...track, addedAt: now, likedAt: now };
+  delete nextTrack.timestampEstimated;
   delete nextTrack.timestampEstimated;
   db.likedSongs = sortLikedByAddedAt([nextTrack, ...db.likedSongs]);
   saveDbImmediate();

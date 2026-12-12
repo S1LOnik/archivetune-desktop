@@ -203,3 +203,43 @@ test('reconcileLikedTimestamps preserves distinct existing timestamps without sh
     ],
   );
 });
+
+test('mixed ISO and epoch likes sort by instant and persist as milliseconds across refreshes', () => {
+  getDb().likedSongs = [];
+  const base = Date.parse('2026-03-01T00:00:00Z');
+  const input = [
+    makeTrack('spotify', 's1', { addedAt: '2026-03-01T01:00:03+01:00' }),
+    makeTrack('spotify', 's2', { addedAt: base + 1000 }),
+    makeTrack('youtube', 'y1', { addedAt: base + 4000 }),
+    makeTrack('youtube', 'y2', { addedAt: '2026-03-01T00:00:02Z' }),
+  ];
+  const expected = ['y1', 's1', 'y2', 's2'];
+  assert.deepEqual(sortLikedByAddedAt(input).map(t => t.id), expected);
+  const merged = upsertLikedSongsBatch(input, true);
+  assert.deepEqual(merged.map(t => [t.id, t.addedAt]),
+    expected.map((id, i) => [id, base + (4 - i) * 1000]));
+  const refreshed = upsertLikedSongsBatch([
+    makeTrack('youtube', 'y1', { addedAt: 'invalid' }),
+    makeTrack('youtube', 'y2'),
+  ]);
+  assert.deepEqual(refreshed, merged);
+});
+
+test('stale YouTube estimates below Spotify are redistributed by rank even across long gaps', () => {
+  const youtube = Array.from({ length: 4 }, (_, i) =>
+    makeTrack('youtube', 'y' + i, { addedAt: 900 - i, timestampEstimated: true }));
+  getDb().likedSongs = youtube;
+  const dates = [100000, 99000, 98000, 1000];
+  const spotify = dates.map((addedAt, i) => makeTrack('spotify', 's' + i, { addedAt }));
+  const merged = upsertLikedSongsBatch(spotify);
+  assert.deepEqual(merged.map(t => t.id), ['s0', 'y0', 's1', 'y1', 's2', 'y2', 's3', 'y3']);
+  assert.deepEqual(merged.map(t => t.addedAt), dates.flatMap(ts => [ts, ts]));
+  assert.deepEqual(upsertLikedSongsBatch(youtube.map(t => makeTrack('youtube', t.id))), merged);
+});
+
+test('a single dated like anchors an undated import without using the current clock', () => {
+  const tracks = ['a', 'b', 'c'].map(id => makeTrack('youtube', id));
+  const result = reconcileLikedTimestamps(tracks, { referenceTimestamps: [5000], now: 90000 });
+  assert.deepEqual(result.map(t => t.addedAt), [5000, 4999, 4998]);
+  assert.ok(result.every(t => t.timestampEstimated));
+});

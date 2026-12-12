@@ -12,6 +12,7 @@ import { shutdownNativeSpotify } from './spotifyNative';
 
 import { app, ipcMain, BrowserWindow, session } from 'electron';
 import https from 'https';
+import { parseAddedAt } from '../shared/libraryHelpers';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -590,10 +591,8 @@ async function fetchLibraryTracksGqlPage(limit = 50, offset = 0): Promise<{
   for (const item of items) {
     const parsed = parseGqlTrackNode(item?.track);
     if (parsed) {
-      if (item?.addedAt?.isoString) {
-        const ts = Date.parse(item.addedAt.isoString);
-        if (Number.isFinite(ts)) parsed.addedAt = parsed.likedAt = ts;
-      }
+      const ts = parseAddedAt(item.addedAt?.isoString ?? item.addedAt);
+      if (ts) parsed.addedAt = parsed.likedAt = ts;
       tracks.push(parsed);
     }
   }
@@ -1041,7 +1040,7 @@ export function setupSpotifyIPC(): void {
         const tracks: PersistedTrack[] = (data.items || [])
           .filter((item: any) => item?.track?.id)
           .map((item: any) => {
-            const addedAt = item.added_at ? Date.parse(item.added_at) : undefined;
+            const addedAt = parseAddedAt(item.added_at) || undefined;
             return {
               id: `spotify:${item.track.id}`,
               title: item.track.name,
@@ -1052,8 +1051,8 @@ export function setupSpotifyIPC(): void {
               thumbnail: item.track.album?.images?.[0]?.url,
               source: 'spotify' as const,
               spotifyUri: item.track.uri,
-              addedAt: Number.isFinite(addedAt) ? addedAt : undefined,
-              likedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+              addedAt,
+              likedAt: addedAt,
             };
           });
         if (tracks.length > 0) upsertLikedSongsBatch(tracks, false);

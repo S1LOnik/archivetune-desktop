@@ -14,6 +14,7 @@
 import { BrowserWindow, ipcMain, session } from 'electron';
 import crypto from 'crypto';
 import https from 'https';
+import { parseAddedAt } from '../shared/libraryHelpers';
 import {
   getDb,
   saveDbImmediate,
@@ -369,6 +370,10 @@ export async function fetchYouTubeLikedSongs(): Promise<PersistedTrack[]> {
     for (const r of renderers) {
       const t = parseMusicResponsiveItem(r);
       if (t && !seen.has(t.id)) {
+        // VLLM usually supplies only newest-first order. Leave missing dates
+        // unset so the database can reuse first-seen times or estimate by rank.
+        const ts = parseAddedAt(r.addedAt?.isoString ?? r.addedAt ?? r.added_at);
+        if (ts) t.addedAt = t.likedAt = ts;
         seen.add(t.id);
         tracks.push(t);
       }

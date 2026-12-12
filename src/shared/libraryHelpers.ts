@@ -26,15 +26,23 @@ export interface LibrarySortableTrack {
   timestampEstimated?: boolean;
 }
 
-export function getLikedTimestamp(track: {
-  addedAt?: number;
-  likedAt?: number;
+interface LikedDate {
   source: string;
-}): number {
-  // Older YouTube imports assigned non-monotonic synthetic likedAt values without addedAt on each refresh.
-  // Real provider imports and reconciled tracks store canonical addedAt (and legacy Spotify/SC/local stores likedAt).
-  const time = track.addedAt ?? (track.source !== 'youtube' ? track.likedAt : undefined);
-  return typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : 0;
+  addedAt?: number | string;
+  likedAt?: number;
+  timestampEstimated?: boolean;
+}
+
+export function parseAddedAt(value: unknown): number {
+  const ms = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
+    ? Date.parse(value)
+    : value;
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+export function getLikedTimestamp(track: LikedDate): number {
+  // Legacy YouTube imports synthesized likedAt on every refresh.
+  return parseAddedAt(track.addedAt) || (track.source === 'youtube' ? 0 : parseAddedAt(track.likedAt));
 }
 
 export function getEffectiveTimestamp(track: LibrarySortableTrack): number {
@@ -208,19 +216,16 @@ export interface ReconcileLikedOptions<T> {
  * initial undated imports cleanly across any existing reference timeline.
  */
 export function reconcileLikedTimestamps<
-  T extends { id: string; source: string; addedAt?: number; likedAt?: number; timestampEstimated?: boolean },
+  T extends LikedDate & { id: string },
 >(tracks: readonly T[], options: ReconcileLikedOptions<T> = {}): T[] {
   const n = tracks.length;
   if (n === 0) return [];
 
   const previousByKey = options.previousByKey ?? new Map<string, T>();
   const now = options.now ?? Date.now();
-  const refs = (options.referenceTimestamps ?? []).filter(
-    (r) => typeof r === 'number' && Number.isFinite(r) && r > 0,
-  );
-  const hasRefs = refs.length > 0;
-  const refMax = hasRefs ? Math.max(...refs) : 0;
-  const refMin = hasRefs ? Math.min(...refs) : 0;
+  const refs = (options.referenceTimestamps ?? [])
+    .filter((r) => Number.isFinite(r) && r > 0)
+    .sort((a, b) => b - a);
 
   const timestamps = new Array<number>(n).fill(0);
   const estimated = new Array<boolean>(n).fill(false);
@@ -231,7 +236,8 @@ export function reconcileLikedTimestamps<
     const stored = previousByKey.get(`${track.source}:${track.id}`) ?? previousByKey.get(track.id);
     const storedTs = stored ? getLikedTimestamp(stored) : 0;
 
-    if (incomingTs > 0) {
+    const hasStoredDate = storedTs > 0 && !stored?.timestampEstimated;
+    if (incomingTs > 0 && !(track.timestampEstimated && hasStoredDate)) {
       timestamps[i] = incomingTs;
       estimated[i] = Boolean(track.timestampEstimated);
     } else if (storedTs > 0) {
@@ -240,16 +246,9 @@ export function reconcileLikedTimestamps<
     }
   }
 
-  // If every track in this source only holds a bulk-estimated window that was compressed above
-  // another source's real timeline (e.g. YouTube synced first, Spotify finished 50ms later),
-  // clear the temporary bulk markers once so they re-span onto [refMin, refMax].
-  const allPositiveAndEstimated = timestamps.every((ts, i) => ts > 0 && estimated[i]);
-  if (allPositiveAndEstimated && hasRefs && refMax > refMin) {
-    const minEst = Math.min(...timestamps);
-    if (minEst > refMax) {
-      timestamps.fill(0);
-    }
-  }
+  // Rebuild wholly synthetic imports against real dates, including stale estimates
+  // below the entire timeline. Keep provider dates and local first-seen anchors fixed.
+  if (refs.length && estimated.every(Boolean)) timestamps.fill(0);
 
   let index = 0;
   while (index < n) {
@@ -309,23 +308,17 @@ export function reconcileLikedTimestamps<
         estimated[runStart + k] = true;
       }
     } else {
-      // Initial bulk undated source (`previousTs === 0 && nextTs === 0`).
-      const useRefSpan = hasRefs && refMax > refMin;
+      // Map service order to ranks, not elapsed time. A long gap between
+      // likes should not put a whole cluster of recent Spotify likes first.
       let prevAssigned = Infinity;
       for (let k = 0; k < runLength; k++) {
-        let candidate: number;
-        if (useRefSpan) {
-          if (n === 1) {
-            candidate = refMax;
-          } else if (k === n - 1) {
-            candidate = Math.min(refMin, prevAssigned - 1);
-          } else {
-            const raw = Math.round(refMax - (k / (n - 1)) * (refMax - refMin));
-            candidate = Math.min(raw, prevAssigned - 1);
-          }
-        } else {
-          const base = hasRefs ? Math.max(now, refMax) : now;
-          candidate = base - k * 1000;
+        let candidate = now - k * 1000;
+        if (refs.length) {
+          const rank = (k / Math.max(1, n - 1)) * (refs.length - 1);
+          const lo = Math.floor(rank);
+          const hi = Math.ceil(rank);
+          const interpolated = refs[lo] + (refs[hi] - refs[lo]) * (rank - lo);
+          candidate = Math.min(Math.round(interpolated), prevAssigned - 1);
         }
         candidate = Math.max(1, candidate);
         timestamps[runStart + k] = candidate;
@@ -336,25 +329,8 @@ export function reconcileLikedTimestamps<
   }
 
   return tracks.map((track, i) => {
-    const stored = previousByKey.get(`${track.source}:${track.id}`) ?? previousByKey.get(track.id);
     const ts = timestamps[i];
-    const likedAt =
-      (typeof track.likedAt === 'number' && Number.isFinite(track.likedAt) && track.likedAt > 0
-        ? track.likedAt
-        : undefined) ??
-      (track.source !== 'youtube' &&
-      stored &&
-      typeof stored.likedAt === 'number' &&
-      Number.isFinite(stored.likedAt) &&
-      stored.likedAt > 0
-        ? stored.likedAt
-        : undefined) ??
-      ts;
-    const next: T = {
-      ...track,
-      addedAt: ts,
-      likedAt,
-    };
+    const next: T = { ...track, addedAt: ts, likedAt: ts };
     if (estimated[i]) {
       next.timestampEstimated = true;
     } else if ('timestampEstimated' in next) {
@@ -369,11 +345,7 @@ export function reconcileLikedTimestamps<
  * If only one source has timestamps among multiple sources, interleave sources
  * proportionally so dated platforms never dump a contiguous block above undated ones.
  */
-export function sortLikedByAddedAt<
-  T extends { addedAt?: number; likedAt?: number; source: string; timestampEstimated?: boolean },
->(
-  tracks: readonly T[],
-): T[] {
+export function sortLikedByAddedAt<T extends LikedDate>(tracks: readonly T[]): T[] {
   const compareLiked = (a: T, b: T): number => {
     const diff = getLikedTimestamp(b) - getLikedTimestamp(a);
     if (diff !== 0) return diff;
