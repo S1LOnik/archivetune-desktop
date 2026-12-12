@@ -153,8 +153,10 @@ function identity(record: LyricsArchiveRecord): string {
   return key.startsWith('meta:') ? `${key}|${record.duration}` : key;
 }
 
+export const GITHUB_FETCH_TIMEOUT_MS = 5000;
+
 async function fetchShard(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(1100) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS) });
   if (!response.ok || !response.body) return null;
   const reader = response.body.getReader();
   const data: Uint8Array[] = [];
@@ -296,7 +298,7 @@ export class LyricsArchive {
 
   private async lookupCanonical(repo: string, keys: string[]): Promise<LyricsArchiveRecord | undefined> {
     if (!keys.length) return;
-    const bases = ['lyrics-db', 'HEAD'].map(ref => `https://raw.githubusercontent.com/${repo}/${ref}`);
+    const bases = ['main', 'HEAD'].map(ref => `https://raw.githubusercontent.com/${repo}/${ref}`);
     const indexes = bases.map(base => this.canonicalFile(`${base}/index.json`));
     const candidates = indexes.map(async (pending, index) => {
       const entries = await pending as Record<string, unknown> | null;

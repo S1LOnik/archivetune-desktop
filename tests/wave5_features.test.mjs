@@ -26,11 +26,11 @@ const { sortLikedByAddedAt } = require('../dist/shared/libraryHelpers.js');
 const { cleanLyricsTitle, lyricsSearchQueries } = require('../dist/shared/lyricsSearch.js');
 const { computeLevel1TempoSync } = require('../dist/shared/lyricsTempoSync.js');
 const { canSwapRecording, recordingVersionTokens } = require('../dist/shared/recordingVersion.js');
-const { getDb, getLyricsAlignment, upsertLikedSongsBatch, __resetDbCacheForTests } = require('../dist/main/db.js');
+const { DEFAULT_SETTINGS, getDb, getLyricsAlignment, upsertLikedSongsBatch, __resetDbCacheForTests } = require('../dist/main/db.js');
 const {
   applyLiveLyricsSync, fetchLRCLib, readLiveLyricsSync, setupLyricsIPC, shouldRunLevel2Alignment,
 } = require('../dist/main/lyrics.js');
-const { LyricsArchive, lyricsArchiveKeys, lyricsArchiveShard, parseLyricsArchive } = require('../dist/main/lyricsArchive.js');
+const { GITHUB_FETCH_TIMEOUT_MS, LyricsArchive, lyricsArchiveKeys, lyricsArchiveShard, parseLyricsArchive } = require('../dist/main/lyricsArchive.js');
 const { OfflineLibrary, setupOfflineIPC } = require('../dist/main/offline.js');
 const { setupLocalAudioAnalysisIPC, stopLocalAudioAnalysis } = require('../dist/main/localAudioAnalysis.js');
 const { analyzeAudioForAutomix, hasLocalAutomixAnalysis, localAudioIdentity } = require('../dist/main/automix.js');
@@ -221,7 +221,7 @@ const trackPath = bytes => {
 test('GitHub canonical index resolves content-addressed tracks, exact aliases, and both metadata keys', async () => {
   const bytes = Buffer.from(JSON.stringify(pipelineRecord));
   const file = trackPath(bytes);
-  const base = `https://raw.githubusercontent.com/${repo}/lyrics-db`;
+  const base = `https://raw.githubusercontent.com/${repo}/main`;
   const signature = `norm:${sha256(['moonlight shadow', 'mike oldfield', '90'].join('\0'))}`;
   const metadata = 'meta:moonlight shadow|mike oldfield|90';
   const exactQueries = [
@@ -247,6 +247,7 @@ test('GitHub canonical index resolves content-addressed tracks, exact aliases, a
     for (const result of results) assert.deepEqual(result.pipeline, pipelineRecord);
     assert.equal(calls.filter(url => url === `${base}/index.json`).length, 1);
     assert.equal(calls.filter(url => url === `${base}/${file}`).length, 1);
+    assert.ok(calls.every(url => !url.includes('/lyrics-db/')));
     assert.ok(calls.every(url => !url.includes('/index/')));
     const restarted = new LyricsArchive(path.join(root, `canonical-${label}.jsonl`));
     assert.deepEqual(restarted.lookupLocal(exactQueries[1]).pipeline.words, pipelineRecord.words);
@@ -260,7 +261,7 @@ test('GitHub rejects a corrupt canonical payload and unsafe index paths, then tr
   const calls = [];
   const archive = new LyricsArchive(path.join(root, 'corrupt-canonical.jsonl'), async url => {
     calls.push(url);
-    if (url.endsWith('/lyrics-db/index.json')) return { schema_version: 1, keys: { [key]: '../secret.json' } };
+    if (url.endsWith('/main/index.json')) return { schema_version: 1, keys: { [key]: '../secret.json' } };
     if (url.endsWith('/HEAD/index.json')) return { schema_version: 1, keys: { [key]: file } };
     if (url.endsWith(file)) return Buffer.from(JSON.stringify({ ...pipelineRecord, lrc: '[00:20.000]Corrupted' }));
     if (url.endsWith(`/index/${lyricsArchiveShard(key)}.json`)) return { [key]: record };
@@ -269,6 +270,50 @@ test('GitHub rejects a corrupt canonical payload and unsafe index paths, then tr
   assert.equal((await archive.lookup(track, repo)).syncedLyrics, record.syncedLyrics);
   assert.ok(calls.some(url => url.endsWith(file)));
   assert.ok(calls.every(url => !url.includes('secret.json')));
+  assert.ok(calls.every(url => !url.includes('/lyrics-db/')));
+});
+
+test('lyricsGithubEnabled defaults to true while preserving explicit saved false', async (t) => {
+  assert.equal(DEFAULT_SETTINGS.lyricsGithubEnabled, true);
+  const dbPath = path.join(root, 'archivetune-state.json');
+  t.after(async () => {
+    __resetDbCacheForTests();
+    await rm(dbPath, { force: true });
+  });
+
+  __resetDbCacheForTests();
+  await rm(dbPath, { force: true });
+  assert.equal(getDb().settings.lyricsGithubEnabled, true);
+
+  __resetDbCacheForTests();
+  await writeFile(dbPath, JSON.stringify({ settings: { lyricsGithubEnabled: false } }));
+  assert.equal(getDb().settings.lyricsGithubEnabled, false);
+});
+
+test('GitHub cold fetch uses 5000ms timeout and probes main/HEAD without lyrics-db', async (t) => {
+  assert.equal(GITHUB_FETCH_TIMEOUT_MS, 5000);
+  const timeouts = [];
+  const urls = [];
+  const timeoutMock = t.mock.method(AbortSignal, 'timeout', (ms) => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(String(url));
+    return { ok: false, body: null };
+  });
+  t.after(() => {
+    timeoutMock.mock.restore();
+    fetchMock.mock.restore();
+  });
+
+  const archive = new LyricsArchive(path.join(root, 'cold-timeout.jsonl'));
+  await archive.lookup({ id: 'cold-track-1', title: 'Cold Song', artist: 'Cold Artist', duration: 200 }, repo);
+  assert.ok(urls.some(url => url.endsWith('/main/index.json')));
+  assert.ok(urls.some(url => url.endsWith('/HEAD/index.json')));
+  assert.ok(urls.every(url => !url.includes('/lyrics-db/')));
+  assert.ok(timeouts.length > 0);
+  assert.ok(timeouts.every(ms => ms === 5000));
 });
 
 test('pipeline v1 JSONL preserves timing and every alias across import, restart, and export', async () => {

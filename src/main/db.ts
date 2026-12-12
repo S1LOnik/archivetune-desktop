@@ -342,7 +342,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
   lyricsAudioAlignEnabled: true,
-  lyricsGithubEnabled: false,
+  lyricsGithubEnabled: true,
   lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
 
   downloadFormat: 'flac',
