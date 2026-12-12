@@ -17,6 +17,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useConnectStore } from '../store/connectStore';
 import { useUIStore } from '../store';
+import { deduplicateConnectDevices } from '../../shared/connectDisplay';
 import QrCodeSvg from './QrCodeSvg';
 
 interface ConnectDevicePopoverProps {
@@ -46,8 +47,8 @@ export default function ConnectDevicePopover({
   const setShowNowPlaying = useUIStore((s) => s.setShowNowPlaying);
 
   const status = useConnectStore((s) => s.status);
-  const devices = status?.devices ?? [];
   const activeDeviceId = status?.activeDeviceId ?? status?.deviceId ?? null;
+  const devices = deduplicateConnectDevices(status?.devices ?? [], activeDeviceId);
   const localDeviceId = status?.deviceId ?? null;
 
   const remoteOnline = devices.some((d) => d.deviceId !== localDeviceId && d.isOnline);

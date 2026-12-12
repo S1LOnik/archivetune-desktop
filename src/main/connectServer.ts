@@ -16,6 +16,7 @@ import { spawn, execFile, ChildProcess } from 'child_process';
 import { ZeroDepWsServer, WsClient } from './wsServer';
 import { StatsStore } from './statsStore';
 import { ConnectLiveSync } from './connectLiveSync';
+import { deduplicateConnectDevices } from '../shared/connectDisplay';
 import {
   createClockSync,
   createQueueCrdt,
@@ -684,6 +685,22 @@ export class ConnectServer {
     platform: DevicePlatform,
   ): string {
     const authToken = crypto.randomBytes(32).toString('hex');
+    const normalizedName = deviceName.trim().toLowerCase();
+    if (normalizedName) {
+      this.config.pairedDevices = this.config.pairedDevices.filter((existing) => {
+        if (existing.deviceId === deviceId) return true;
+        const sameIdentity =
+          existing.platform === platform && existing.deviceName.trim().toLowerCase() === normalizedName;
+        if (!sameIdentity) return true;
+        // Keep only if it currently holds an active WebSocket connection.
+        const stillConnected = Boolean(this.findClientByDeviceId(existing.deviceId));
+        if (!stillConnected) {
+          this.remoteStates.delete(existing.deviceId);
+        }
+        return stillConnected;
+      });
+    }
+
     const existingIdx = this.config.pairedDevices.findIndex((d) => d.deviceId === deviceId);
     const record: PairedDeviceRecord = {
       deviceId,
@@ -1474,7 +1491,7 @@ export class ConnectServer {
       });
     }
 
-    return list;
+    return deduplicateConnectDevices(list, this.activeDeviceId);
   }
 
   private getAllStatesRecord(): Record<string, PlaybackState> {

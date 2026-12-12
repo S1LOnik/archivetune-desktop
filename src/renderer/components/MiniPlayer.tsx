@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { motion } from 'framer-motion';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import {
@@ -23,12 +23,11 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
-import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
-import { createTrailingDebounce } from '../../shared/playerHelpers';
 import { REPEAT_LABELS } from '../lib/interfaceText';
 import PlaybackPulse from './PlaybackPulse';
 import SeekBar from './SeekBar';
 import { usePlayer } from '../lib/usePlayer';
+import { useEffectivePlayback } from '../lib/useEffectivePlayback';
 import VisualizerCanvas from './VisualizerCanvas';
 import ConnectDevicePopover from './ConnectDevicePopover';
 
@@ -43,24 +42,15 @@ export default function MiniPlayer() {
   const { reducedMotion, hover, press, controlTransition } = useInterfaceMotion();
   const {
     currentTrack,
-    isPlaying,
     automixing,
     resolvedSourceBadge,
     isLosslessActive,
-    position,
-    duration,
-    volume,
-    repeat,
-    shuffle,
     loading,
     loadingStage,
     playbackError,
     speed,
     sleepTimerRemainingSec,
     sleepAfterTrack,
-    setVolume,
-    setRepeat,
-    toggleShuffle,
     isTrackLiked,
   } = usePlayerStore();
   const {
@@ -70,158 +60,32 @@ export default function MiniPlayer() {
     toggleQueueDrawer,
     queueDrawerOpen,
   } = useUIStore();
-  const { pause, resume, retryCurrentTrack, seek, skipNext, skipPrev, toggleLikeCurrent } = usePlayer();
-
-  const connectStatus = useConnectStore((s) => s.status);
-  const [remotePosSec, setRemotePosSec] = useState(0);
-  const [scrubPosition, setScrubPosition] = useState<number | null>(null);
-  const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
-
-  const localDeviceId = connectStatus?.deviceId ?? null;
-  const activeDeviceId = connectStatus?.activeDeviceId ?? localDeviceId;
-  const activeDevice = connectStatus?.devices.find((d) => d.deviceId === activeDeviceId);
-  const isRemoteControl = Boolean(
-    activeDeviceId && localDeviceId && activeDeviceId !== localDeviceId && activeDevice?.isOnline
-  );
-  const remoteState = isRemoteControl && activeDeviceId ? connectStatus?.states?.[activeDeviceId] : undefined;
-
-  useEffect(() => {
-    if (!isRemoteControl || !remoteState) return;
-    const update = () => {
-      setRemotePosSec(computeEffectivePositionMs(remoteState) / 1000);
-    };
-    update();
-    if (!remoteState.isPlaying) return;
-    const timer = setInterval(update, 250);
-    return () => clearInterval(timer);
-  }, [isRemoteControl, remoteState]);
-
-  const debouncedRemoteSeekRef = useRef(
-    createTrailingDebounce(150, (deviceId: string, sec: number) => {
-      window.electronAPI?.connect?.sendCommand(deviceId, 'seek', Math.round(sec * 1000));
-    })
-  );
-
-  const debouncedRemoteVolumeRef = useRef(
-    createTrailingDebounce(120, (deviceId: string, vol: number) => {
-      window.electronAPI?.connect?.sendCommand(deviceId, 'set_volume', vol);
-    })
-  );
-
-  useEffect(() => {
-    const seekDebouncer = debouncedRemoteSeekRef.current;
-    const volDebouncer = debouncedRemoteVolumeRef.current;
-    return () => {
-      seekDebouncer.cancel();
-      volDebouncer.cancel();
-    };
-  }, []);
-
-  const handleSeekPreview = useCallback(
-    (sec: number | null) => {
-      setScrubPosition(sec);
-      if (sec !== null && isRemoteControl && activeDeviceId) {
-        setRemotePosSec(sec);
-        debouncedRemoteSeekRef.current.call(activeDeviceId, sec);
-      }
-    },
-    [isRemoteControl, activeDeviceId]
-  );
-
-  const commitSeek = useCallback(
-    async (sec: number): Promise<void> => {
-      setScrubPosition(null);
-      if (isRemoteControl && activeDeviceId) {
-        debouncedRemoteSeekRef.current.cancel();
-        setRemotePosSec(sec);
-        await window.electronAPI?.connect?.sendCommand(activeDeviceId, 'seek', Math.round(sec * 1000));
-        return;
-      }
-      await seek(sec);
-    },
-    [seek, isRemoteControl, activeDeviceId]
-  );
-
-  const handleVolumeChange = useCallback(
-    (vol: number) => {
-      setDraggingVolume(vol);
-      if (isRemoteControl && activeDeviceId) {
-        debouncedRemoteVolumeRef.current.call(activeDeviceId, vol);
-        return;
-      }
-      setVolume(vol);
-      void window.electronAPI?.player.setVolume(vol);
-    },
-    [isRemoteControl, activeDeviceId, setVolume]
-  );
-
-  const commitVolume = useCallback(
-    (vol: number) => {
-      setDraggingVolume(null);
-      if (isRemoteControl && activeDeviceId) {
-        debouncedRemoteVolumeRef.current.cancel();
-        void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'set_volume', vol);
-        return;
-      }
-      setVolume(vol);
-      void window.electronAPI?.player.setVolume(vol);
-    },
-    [isRemoteControl, activeDeviceId, setVolume]
-  );
-
-  const handleTogglePlay = useCallback(() => {
-    if (isRemoteControl && activeDeviceId) {
-      void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play');
-      return;
-    }
-    if (loading) return;
-    if (playbackError) void retryCurrentTrack();
-    else void (isPlaying ? pause() : resume());
-  }, [isRemoteControl, activeDeviceId, loading, playbackError, retryCurrentTrack, isPlaying, pause, resume]);
-
-  const handleSkipPrev = useCallback(() => {
-    if (isRemoteControl && activeDeviceId) {
-      void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'previous');
-      return;
-    }
-    void skipPrev();
-  }, [isRemoteControl, activeDeviceId, skipPrev]);
-
-  const handleSkipNext = useCallback(() => {
-    if (isRemoteControl && activeDeviceId) {
-      void window.electronAPI?.connect?.sendCommand(activeDeviceId, 'next');
-      return;
-    }
-    void skipNext();
-  }, [isRemoteControl, activeDeviceId, skipNext]);
-
-  const handleTransferToPc = useCallback(() => {
-    if (!localDeviceId) return;
-    void window.electronAPI?.connect?.transferPlayback(localDeviceId, true);
-  }, [localDeviceId]);
-
-  const effectiveTrack =
-    isRemoteControl && remoteState?.currentTrack
-      ? {
-          id: remoteState.currentTrack.id,
-          title: remoteState.currentTrack.title,
-          artist: remoteState.currentTrack.artist,
-          thumbnail: remoteState.currentTrack.thumbnailUrl ?? undefined,
-          duration: Math.round(remoteState.currentTrack.durationMs / 1000),
-          source: remoteState.currentTrack.source as any,
-        }
-      : currentTrack;
+  const { retryCurrentTrack, toggleLikeCurrent } = usePlayer();
+  const {
+    isRemoteControl,
+    remoteDevice,
+    effectiveTrack,
+    effectiveIsPlaying,
+    effectiveDuration,
+    displayPosition,
+    effectiveVolume,
+    effectiveShuffle,
+    effectiveRepeat,
+    previewSeek,
+    commitSeek,
+    handleVolumeChange,
+    commitVolume,
+    togglePlay,
+    skipPrev,
+    skipNext,
+    toggleShuffle,
+    cycleRepeat,
+    transferToPc,
+  } = useEffectivePlayback();
 
   if (!effectiveTrack) return null;
 
-  const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
-  const effectiveDuration =
-    isRemoteControl && remoteState?.currentTrack
-      ? remoteState.currentTrack.durationMs / 1000
-      : duration;
-  const displayPosition = scrubPosition ?? (isRemoteControl && remoteState ? remotePosSec : position);
-  const effectiveVolume = draggingVolume ?? (isRemoteControl && remoteState ? remoteState.volume : volume);
-  const liked = currentTrack ? isTrackLiked(currentTrack) : false;
+  const liked = isTrackLiked(effectiveTrack);
   const loadingLabel =
     loadingStage === 'slow'
       ? 'Slow source response…'
@@ -229,24 +93,18 @@ export default function MiniPlayer() {
         ? 'Buffering audio…'
         : 'Starting…';
 
-  const nextRepeat = () => {
-    const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
-    const idx = modes.indexOf(repeat);
-    setRepeat(modes[(idx + 1) % modes.length]);
-  };
-
   return (
     <div className="player-bar flex flex-col gap-1.5 flex-shrink-0 select-none">
       {/* Remote Control Mode banner */}
-      {isRemoteControl && activeDevice && (
+      {isRemoteControl && remoteDevice && (
         <div className="flex items-center justify-between px-3 py-1 rounded-xl bg-[#1DB954]/15 border border-[#1DB954]/30 text-xs">
           <div className="flex items-center gap-2 text-[#1DB954] font-medium">
             <Smartphone size={13} />
-            <span>Playing on {activeDevice.deviceName}</span>
+            <span>Playing on {remoteDevice.deviceName}</span>
           </div>
           <button
             type="button"
-            onClick={handleTransferToPc}
+            onClick={transferToPc}
             className="px-2.5 py-0.5 rounded-full bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all"
           >
             Transfer to PC
@@ -258,7 +116,7 @@ export default function MiniPlayer() {
         key={effectiveTrack.id}
         duration={effectiveDuration}
         position={displayPosition}
-        onPreview={handleSeekPreview}
+        onPreview={previewSeek}
         onSeek={commitSeek}
         className={`seek-bar-compact ${isRemoteControl ? 'text-[#1DB954]' : 'text-primary'}`}
       />
@@ -376,10 +234,9 @@ export default function MiniPlayer() {
             </div>
           </div>
 
-          {currentTrack && (
           <button
             type="button"
-            onClick={() => toggleLikeCurrent(currentTrack)}
+            onClick={() => void toggleLikeCurrent(effectiveTrack)}
             className={`p-2 rounded-full transition-colors flex-shrink-0 hover:bg-surface-container-high ${
               liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
             }`}
@@ -389,27 +246,26 @@ export default function MiniPlayer() {
           >
             <Heart size={16} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
           </button>
-          )}
         </div>
 
         {/* Playback Controls */}
         <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
           <button
             type="button"
-            onClick={toggleShuffle}
+            onClick={() => void toggleShuffle()}
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors hover:bg-surface-container-high ${
-              shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              effectiveShuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title="Shuffle"
             aria-label="Shuffle"
-            aria-pressed={shuffle}
+            aria-pressed={effectiveShuffle}
           >
             <Shuffle size={16} aria-hidden="true" />
           </button>
 
           <button
             type="button"
-            onClick={handleSkipPrev}
+            onClick={() => void skipPrev()}
             className="p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
             title="Previous track"
             aria-label="Previous track"
@@ -419,7 +275,7 @@ export default function MiniPlayer() {
 
           <motion.button
             type="button"
-            onClick={handleTogglePlay}
+            onClick={() => void togglePlay()}
             whileHover={!isRemoteControl && loading ? undefined : hover}
             whileTap={!isRemoteControl && loading ? undefined : press}
             transition={controlTransition}
@@ -450,7 +306,7 @@ export default function MiniPlayer() {
 
           <button
             type="button"
-            onClick={handleSkipNext}
+            onClick={() => void skipNext()}
             className="p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
             title="Next track"
             aria-label="Next track"
@@ -460,15 +316,15 @@ export default function MiniPlayer() {
 
           <button
             type="button"
-            onClick={nextRepeat}
+            onClick={() => void cycleRepeat()}
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors relative hover:bg-surface-container-high ${
-              repeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              effectiveRepeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
             }`}
-            title={`Repeat · ${REPEAT_LABELS[repeat]}`}
-            aria-label={`Repeat: ${REPEAT_LABELS[repeat]}`}
+            title={`Repeat · ${REPEAT_LABELS[effectiveRepeat]}`}
+            aria-label={`Repeat: ${REPEAT_LABELS[effectiveRepeat]}`}
           >
             <Repeat size={16} aria-hidden="true" />
-            {repeat === 'one' && (
+            {effectiveRepeat === 'one' && (
               <span className="absolute top-1 right-1 text-[8px] bg-primary text-on-primary rounded-full w-3 h-3 flex items-center justify-center font-bold">
                 1
               </span>
@@ -493,7 +349,7 @@ export default function MiniPlayer() {
             </span>
           )}
 
-          {currentTrack && (
+          {!isRemoteControl && currentTrack && (
           <button
             type="button"
             onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}

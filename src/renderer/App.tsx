@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -30,10 +30,12 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 import {
   useUIStore,
   usePlayerStore,
+  Track,
   hydrateStoresFromDatabase,
   extractArtworkColors,
 } from './store';
 import { useConnectStore } from './store/connectStore';
+import { resolveConnectPlaybackDisplay } from '../shared/connectDisplay';
 import { usePlayerEvents } from './lib/usePlayer';
 
 const queryClient = new QueryClient({
@@ -88,14 +90,23 @@ function AppContent() {
   const showNowPlaying = useUIStore((s) => s.showNowPlaying);
   const setShowQuickSearch = useUIStore((s) => s.setShowQuickSearch);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const localIsPlaying = usePlayerStore((s) => s.isPlaying);
+  const localDuration = usePlayerStore((s) => s.duration);
   const connectStatus = useConnectStore((s) => s.status);
-  const remoteActiveTrack =
-    connectStatus?.activeDeviceId &&
-    connectStatus.activeDeviceId !== connectStatus.deviceId &&
-    connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
-  const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
+  const effectivePlayback = useMemo(
+    () =>
+      resolveConnectPlaybackDisplay({
+        connectStatus,
+        localTrack: currentTrack,
+        localIsPlaying,
+        localDurationSec: localDuration,
+      }),
+    [connectStatus, currentTrack, localIsPlaying, localDuration]
+  );
+  const effectiveTrack = (effectivePlayback.displayTrack as Track | null) ?? null;
+  const showMiniPlayer = Boolean(effectiveTrack);
   const [waybarLyricsActive, setWaybarLyricsActive] = useState(false);
-  const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? currentTrack : null);
+  const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? effectiveTrack : null);
 
   useEffect(() => {
     const desktop = window.electronAPI?.desktop;
@@ -133,14 +144,23 @@ function AppContent() {
   const { dynamicColorFromArt, seedColor, setActiveArtColor } = useUIStore(useShallow(
     ({ dynamicColorFromArt, seedColor, setActiveArtColor }) => ({ dynamicColorFromArt, seedColor, setActiveArtColor }),
   ));
-  const thumbnail = currentTrack?.thumbnail;
+  const thumbnail = effectiveTrack?.thumbnail;
 
   useEffect(() => {
-    if (!waybarLyricsActive || !currentTrack || !window.electronAPI?.lyrics) return;
+    if (!waybarLyricsActive || !effectiveTrack || !window.electronAPI?.lyrics) return;
     let cancelled = false;
-    const track = currentTrack;
+    const track = effectiveTrack;
+    const getCurrentDisplayTrackId = () => {
+      const playerState = usePlayerStore.getState();
+      return resolveConnectPlaybackDisplay({
+        connectStatus: useConnectStore.getState().status,
+        localTrack: playerState.currentTrack,
+        localIsPlaying: playerState.isPlaying,
+        localDurationSec: playerState.duration,
+      }).displayTrack?.id;
+    };
     const unsubscribeAlign = window.electronAPI.lyrics.onAlignmentUpdated?.((payload) => {
-      if (!cancelled && payload.trackId === track.id && usePlayerStore.getState().currentTrack?.id === track.id) {
+      if (!cancelled && payload.trackId === track.id && getCurrentDisplayTrackId() === track.id) {
         window.electronAPI.desktop.updateLyrics(payload.trackId, payload.synced || [], {
           tempoRatio: payload.tempoRatio,
           offsetMs: payload.offsetMs,
@@ -151,7 +171,7 @@ function AppContent() {
       }
     });
     void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId, track.isrc).then(result => {
-      if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
+      if (!cancelled && getCurrentDisplayTrackId() === track.id) {
         window.electronAPI.desktop.updateLyrics(track.id, result.synced || [], {
           tempoRatio: result.tempoRatio,
           offsetMs: result.offsetMs,
@@ -165,7 +185,7 @@ function AppContent() {
       cancelled = true;
       unsubscribeAlign?.();
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, waybarLyricsActive]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, effectiveTrack?.duration, effectiveTrack?.isrc, spotifyLyricsId, waybarLyricsActive]);
 
   useEffect(() => {
     if (!dynamicColorFromArt) return;

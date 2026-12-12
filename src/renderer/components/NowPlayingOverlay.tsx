@@ -30,6 +30,7 @@ import {
   Repeat1,
   Rewind,
   FastForward,
+  Smartphone,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { REPEAT_LABELS } from '../lib/interfaceText';
@@ -38,6 +39,7 @@ import SeekBar from './SeekBar';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { usePlayerStore, useUIStore, PlayerStyleId, generateMaterialYouScheme, hexToRgb } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import { useEffectivePlayback } from '../lib/useEffectivePlayback';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
 import AudioVisualizer from './AudioVisualizer';
 import ConnectDevicePopover from './ConnectDevicePopover';
@@ -109,16 +111,11 @@ export default function NowPlayingOverlay() {
   const { reducedMotion, panelTransition, controlTransition, press } = useInterfaceMotion();
   const {
     currentTrack,
-    isPlaying,
     loading,
     loadingStage,
     playbackError,
     automixing,
-    position,
-    duration,
     resolvedSourceBadge,
-    repeat,
-    shuffle,
     speed,
     normalization,
     smartDjAutomix,
@@ -140,9 +137,6 @@ export default function NowPlayingOverlay() {
     lyricsWordByWord,
     lyricsRomanize,
     lyricsTranslate,
-    queue,
-    setRepeat,
-    toggleShuffle,
     setSmartDjAutomix,
     setEqualizerState,
     setSleepTimer,
@@ -173,17 +167,35 @@ export default function NowPlayingOverlay() {
   const setLyricsRomanize = (val: boolean) => setLyricsSettings({ lyricsRomanize: val });
   const setLyricsTranslate = (val: boolean) => setLyricsSettings({ lyricsTranslate: val });
   const {
-    pause,
-    resume,
     retryCurrentTrack,
-    seek,
-    skipNext,
-    skipPrev,
     changeSpeed,
     toggleNormalization,
     toggleLikeCurrent,
     downloadCurrentTrack,
   } = usePlayer();
+
+  const {
+    isRemoteControl,
+    remoteDevice,
+    effectiveTrack,
+    effectiveIsPlaying,
+    effectiveDuration,
+    displayPosition,
+    effectiveShuffle,
+    effectiveRepeat,
+    effectiveQueue,
+    effectiveQueueIndex,
+    scrubPosition,
+    previewSeek,
+    commitSeek,
+    togglePlay,
+    skipPrev,
+    skipNext,
+    toggleShuffle,
+    cycleRepeat,
+    jumpToQueueIndex,
+    transferToPc,
+  } = useEffectivePlayback();
 
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState('');
@@ -208,7 +220,7 @@ export default function NowPlayingOverlay() {
   }, [showQueue]);
 
   useEffect(() => {
-    const trackId = currentTrack?.id;
+    const trackId = effectiveTrack?.id;
     const subscribeAlign = window.electronAPI?.lyrics?.onAlignmentUpdated;
     if (showQueue || !trackId || !subscribeAlign) return;
     return subscribeAlign((payload) => {
@@ -226,7 +238,7 @@ export default function NowPlayingOverlay() {
       setIsTempoVariant(Boolean(payload.isTempoVariant));
       setIsRealigning(false);
     });
-  }, [currentTrack?.id, showQueue]);
+  }, [effectiveTrack?.id, showQueue]);
   const [showDspModal, setShowDspModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedShareLines, setSelectedShareLines] = useState<number[]>([]);
@@ -237,23 +249,21 @@ export default function NowPlayingOverlay() {
     'idle'
   );
   const [downloadMsg, setDownloadMsg] = useState('');
-  const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [arrowPulse, setArrowPulse] = useState<'prev' | 'next' | null>(null);
 
   const activeLyricRef = useRef<HTMLButtonElement>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
 
-  const displayPosition = scrubPosition ?? position;
   const effectivePosition = displayPosition + lyricsOffset / 1000;
   const activeIndex = showQueue ? -1 : lyrics.reduce((acc, line, i) => {
     if (line.time <= effectivePosition) return i;
     return acc;
   }, -1);
 
-  const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : currentTrack);
+  const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : effectiveTrack);
 
   useEffect(() => {
-    if (!currentTrack || showQueue) return;
+    if (!effectiveTrack || showQueue) return;
     let cancelled = false;
     setLyrics([]);
     setSelectedShareLines([]);
@@ -268,10 +278,10 @@ export default function NowPlayingOverlay() {
     setIsTempoVariant(false);
     setIsRealigning(false);
     window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId, currentTrack.isrc)
+      .get(effectiveTrack.title, effectiveTrack.artist, effectiveTrack.duration, effectiveTrack.id, spotifyLyricsId, effectiveTrack.isrc)
       .then((res) => {
         if (cancelled) return;
-        window.electronAPI.desktop.updateLyrics(currentTrack.id, res.synced, {
+        window.electronAPI.desktop.updateLyrics(effectiveTrack.id, res.synced, {
           tempoRatio: res.tempoRatio,
           offsetMs: res.offsetMs,
           source: res.alignmentSource,
@@ -293,10 +303,10 @@ export default function NowPlayingOverlay() {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, effectiveTrack?.duration, effectiveTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
 
   useEffect(() => {
-    if (!currentTrack || !canvasEnabled || reducedMotion) {
+    if (!effectiveTrack || !canvasEnabled || reducedMotion) {
       setCanvasData(null);
       return;
     }
@@ -304,9 +314,9 @@ export default function NowPlayingOverlay() {
     setCanvasData(null);
     window.electronAPI?.canvas
       .get({
-        id: currentTrack.id,
-        title: currentTrack.title,
-        artist: currentTrack.artist,
+        id: effectiveTrack.id,
+        title: effectiveTrack.title,
+        artist: effectiveTrack.artist,
       })
       .then((res) => {
         if (!cancelled && res?.videoUrl) {
@@ -315,7 +325,7 @@ export default function NowPlayingOverlay() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, canvasEnabled, reducedMotion]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, canvasEnabled, reducedMotion]);
 
   useEffect(() => {
     const container = lyricsContainerRef.current;
@@ -340,10 +350,10 @@ export default function NowPlayingOverlay() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showShareModal, showDspModal, showQueue, setShowNowPlaying]);
 
-  if (!currentTrack) return null;
+  if (!effectiveTrack) return null;
 
-  const liked = isTrackLiked(currentTrack);
-  const coverCompressed = !isPlaying || scrubPosition !== null;
+  const liked = isTrackLiked(effectiveTrack);
+  const coverCompressed = !effectiveIsPlaying || scrubPosition !== null;
 
   const handleInstantPrev = () => {
     setArrowPulse('prev');
@@ -357,14 +367,8 @@ export default function NowPlayingOverlay() {
     void skipNext();
   };
 
-  const nextRepeat = () => {
-    const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
-    const idx = modes.indexOf(repeat);
-    setRepeat(modes[(idx + 1) % modes.length]);
-  };
-
   const handleDownload = async () => {
-    if (downloadState === 'downloading' || !currentTrack) return;
+    if (downloadState === 'downloading' || isRemoteControl || !currentTrack) return;
     setDownloadState('downloading');
     setDownloadMsg(`Saving ${downloadFormat.toUpperCase()}...`);
     try {
@@ -427,11 +431,11 @@ export default function NowPlayingOverlay() {
 
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 46px sans-serif';
-    ctx.fillText(currentTrack.title.slice(0, 34), 90, 150);
+    ctx.fillText(effectiveTrack.title.slice(0, 34), 90, 150);
 
     ctx.fillStyle = activeColor;
     ctx.font = '600 32px sans-serif';
-    ctx.fillText(currentTrack.artist.slice(0, 42), 90, 205);
+    ctx.fillText(effectiveTrack.artist.slice(0, 42), 90, 205);
 
     const chosenLines =
       selectedShareLines.length > 0
@@ -470,7 +474,7 @@ export default function NowPlayingOverlay() {
     const dataUrl = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `ArchiveTune-Lyrics-${currentTrack.title.replace(/[^a-z0-9]/gi, '_')}.png`;
+    a.download = `ArchiveTune-Lyrics-${effectiveTrack.title.replace(/[^a-z0-9]/gi, '_')}.png`;
     a.click();
     setShowShareModal(false);
   };
@@ -517,12 +521,12 @@ export default function NowPlayingOverlay() {
         />
       );
     }
-    if (currentTrack.thumbnail) {
+    if (effectiveTrack.thumbnail) {
       return (
         <motion.img
-          key={currentTrack.id}
-          src={currentTrack.thumbnail}
-          alt={currentTrack.title}
+          key={effectiveTrack.id}
+          src={effectiveTrack.thumbnail}
+          alt={effectiveTrack.title}
           initial={reducedMotion ? false : { opacity: 0, scale: 1.06 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.18 } }}
@@ -540,16 +544,16 @@ export default function NowPlayingOverlay() {
   const renderSeekSlider = (className = 'text-primary') => (
     <div className="w-full space-y-1.5">
       <SeekBar
-        key={currentTrack?.id}
-        duration={duration}
+        key={effectiveTrack?.id}
+        duration={effectiveDuration}
         position={displayPosition}
-        onPreview={setScrubPosition}
-        onSeek={seek}
+        onPreview={previewSeek}
+        onSeek={commitSeek}
         className={className}
       />
       <div className="flex justify-between text-xs text-on-surface-variant font-semibold tabular-nums">
         <span>{formatTime(displayPosition)}</span>
-        <span>{formatTime(duration)}</span>
+        <span>{formatTime(effectiveDuration)}</span>
       </div>
     </div>
   );
@@ -667,9 +671,9 @@ export default function NowPlayingOverlay() {
       <button
         onClick={() => {
           if (abLoopA === null) {
-            setAbLoop(position, null);
+            setAbLoop(displayPosition, null);
           } else if (abLoopB === null) {
-            if (position > abLoopA + 0.5) setAbLoop(abLoopA, position);
+            if (displayPosition > abLoopA + 0.5) setAbLoop(abLoopA, displayPosition);
             else setAbLoop(null, null);
           } else {
             setAbLoop(null, null);
@@ -693,7 +697,7 @@ export default function NowPlayingOverlay() {
       </button>
 
       {/* Offline Download with Format Selector */}
-      {currentTrack.source !== 'local' && (
+      {!isRemoteControl && currentTrack && currentTrack.source !== 'local' && (
         <div className="flex items-center bg-surface-container-high rounded-full p-0.5">
           <select
             value={downloadFormat}
@@ -737,88 +741,92 @@ export default function NowPlayingOverlay() {
     </div>
   );
 
-  const renderTransportControls = (playSize = 'w-16 h-16', playColor = 'bg-primary text-on-primary') => (
-    <div className="flex items-center gap-6">
-      <button
-        onClick={toggleShuffle}
-        className={`p-2 rounded-full transition-colors ${
-          shuffle ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
-        }`}
-        title="Shuffle" aria-pressed={shuffle}
-      >
-        <Shuffle size={19} />
-      </button>
-
-      <motion.button
-        type="button"
-        animate={!reducedMotion && arrowPulse === 'prev' ? { scale: 0.78, x: -8 } : { scale: 1, x: 0 }}
-        transition={controlTransition}
-        onClick={handleInstantPrev}
-        className="p-2.5 text-on-surface hover:text-primary transition-colors"
-        title="Previous track"
-        aria-label="Previous track"
-      >
-        <SkipBack size={28} aria-hidden="true" />
-      </motion.button>
-
-      <motion.button
-        type="button"
-        whileTap={loading ? undefined : press}
-        animate={{ borderRadius: isPlaying ? '22px' : '36px' }}
-        transition={controlTransition}
-        onClick={() => {
-          if (loading) return;
-          if (playbackError) void retryCurrentTrack();
-          else void (isPlaying ? pause() : resume());
-        }}
-        aria-disabled={loading}
-        aria-busy={loading}
-        aria-label={loading ? 'Starting track…' : playbackError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
-        className={`playback-trigger ${playSize} ${playColor} flex items-center justify-center shadow-xl shadow-primary/30 hover:opacity-95 ${loading ? 'opacity-85 cursor-wait' : ''}`}
-      >
-        <PlaybackPulse />
-        <motion.div
-          key={loading ? 'loading' : playbackError ? 'retry' : isPlaying ? 'pause-icon' : 'play-icon'}
-          initial={reducedMotion ? false : { scale: 0.6, rotate: -20, opacity: 0 }}
-          animate={{ scale: 1, rotate: 0, opacity: 1 }}
-          transition={controlTransition}
+  const renderTransportControls = (playSize = 'w-16 h-16', playColor = 'bg-primary text-on-primary') => {
+    const showLoading = !isRemoteControl && loading;
+    const showError = !isRemoteControl && playbackError;
+    return (
+      <div className="flex items-center gap-6">
+        <button
+          onClick={toggleShuffle}
+          className={`p-2 rounded-full transition-colors ${
+            effectiveShuffle ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+          title="Shuffle" aria-pressed={effectiveShuffle}
         >
-          {loading ? <span className="block w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
-            : playbackError ? <RotateCcw size={26} aria-hidden="true" />
-            : isPlaying ? <Pause size={28} aria-hidden="true" /> : <Play size={28} className="translate-x-0.5" aria-hidden="true" />}
-        </motion.div>
-      </motion.button>
+          <Shuffle size={19} />
+        </button>
 
-      <motion.button
-        type="button"
-        animate={!reducedMotion && arrowPulse === 'next' ? { scale: 0.78, x: 8 } : { scale: 1, x: 0 }}
-        transition={controlTransition}
-        onClick={handleInstantNext}
-        className="p-2.5 text-on-surface hover:text-primary transition-colors"
-        title="Next track"
-        aria-label="Next track"
-      >
-        <SkipForward size={28} aria-hidden="true" />
-      </motion.button>
+        <motion.button
+          type="button"
+          animate={!reducedMotion && arrowPulse === 'prev' ? { scale: 0.78, x: -8 } : { scale: 1, x: 0 }}
+          transition={controlTransition}
+          onClick={handleInstantPrev}
+          className="p-2.5 text-on-surface hover:text-primary transition-colors"
+          title="Previous track"
+          aria-label="Previous track"
+        >
+          <SkipBack size={28} aria-hidden="true" />
+        </motion.button>
 
-      <button
-        onClick={nextRepeat}
-        className={`p-2 rounded-full transition-colors relative ${
-          repeat !== 'none'
-            ? 'text-primary bg-primary/15'
-            : 'text-on-surface-variant hover:text-on-surface'
-        }`}
-        title={`Repeat · ${REPEAT_LABELS[repeat]}`}
-      >
-        <Repeat size={19} />
-        {repeat === 'one' && (
-          <span className="absolute -top-0.5 -right-0.5 text-[9px] bg-primary text-on-primary rounded-full w-3.5 h-3.5 flex items-center justify-center font-bold">
-            1
-          </span>
-        )}
-      </button>
-    </div>
-  );
+        <motion.button
+          type="button"
+          whileTap={showLoading ? undefined : press}
+          animate={{ borderRadius: effectiveIsPlaying ? '22px' : '36px' }}
+          transition={controlTransition}
+          onClick={() => {
+            if (showLoading) return;
+            if (showError) void retryCurrentTrack();
+            else void togglePlay();
+          }}
+          aria-disabled={showLoading}
+          aria-busy={showLoading}
+          aria-label={showLoading ? 'Starting track…' : showError ? 'Retry playback' : effectiveIsPlaying ? 'Pause' : 'Play'}
+          className={`playback-trigger ${playSize} ${playColor} flex items-center justify-center shadow-xl shadow-primary/30 hover:opacity-95 ${showLoading ? 'opacity-85 cursor-wait' : ''}`}
+        >
+          <PlaybackPulse />
+          <motion.div
+            key={showLoading ? 'loading' : showError ? 'retry' : effectiveIsPlaying ? 'pause-icon' : 'play-icon'}
+            initial={reducedMotion ? false : { scale: 0.6, rotate: -20, opacity: 0 }}
+            animate={{ scale: 1, rotate: 0, opacity: 1 }}
+            transition={controlTransition}
+          >
+            {showLoading ? <span className="block w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
+              : showError ? <RotateCcw size={26} aria-hidden="true" />
+              : effectiveIsPlaying ? <Pause size={28} aria-hidden="true" /> : <Play size={28} className="translate-x-0.5" aria-hidden="true" />}
+          </motion.div>
+        </motion.button>
+
+        <motion.button
+          type="button"
+          animate={!reducedMotion && arrowPulse === 'next' ? { scale: 0.78, x: 8 } : { scale: 1, x: 0 }}
+          transition={controlTransition}
+          onClick={handleInstantNext}
+          className="p-2.5 text-on-surface hover:text-primary transition-colors"
+          title="Next track"
+          aria-label="Next track"
+        >
+          <SkipForward size={28} aria-hidden="true" />
+        </motion.button>
+
+        <button
+          onClick={cycleRepeat}
+          className={`p-2 rounded-full transition-colors relative ${
+            effectiveRepeat !== 'none'
+              ? 'text-primary bg-primary/15'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+          title={`Repeat · ${REPEAT_LABELS[effectiveRepeat]}`}
+        >
+          <Repeat size={19} />
+          {effectiveRepeat === 'one' && (
+            <span className="absolute -top-0.5 -right-0.5 text-[9px] bg-primary text-on-primary rounded-full w-3.5 h-3.5 flex items-center justify-center font-bold">
+              1
+            </span>
+          )}
+        </button>
+      </div>
+    );
+  };
 
   const renderRightDrawerOrLyrics = (variant: 'apple_blur' | 'timecode' | 'spatial_3d' | 'card' | 'default' = 'default') => {
     if (showDspModal) {
@@ -1009,9 +1017,9 @@ export default function NowPlayingOverlay() {
         <div className="flex flex-col h-full overflow-hidden">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-on-surface uppercase tracking-wider">
-              Up Next ({queue.length} tracks)
+              Up Next ({effectiveQueue.length} tracks)
             </h3>
-            {queue.length > 0 && (
+            {!isRemoteControl && effectiveQueue.length > 0 && (
               <button
                 onClick={() => usePlayerStore.getState().clearQueue()}
                 className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-500/10"
@@ -1022,15 +1030,12 @@ export default function NowPlayingOverlay() {
             )}
           </div>
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-2">
-            {queue.map((track, idx) => {
-              const isCurrent = idx === usePlayerStore.getState().queueIndex;
+            {effectiveQueue.map((track, idx) => {
+              const isCurrent = idx === effectiveQueueIndex;
               return (
                 <div
                   key={`${track.id}-${idx}`}
-                  onClick={() => {
-                    usePlayerStore.setState({ queueIndex: idx });
-                    void usePlayerStore.getState().setCurrentTrack(track);
-                  }}
+                  onClick={() => void jumpToQueueIndex(idx)}
                   className={`group flex items-center gap-3 p-2.5 rounded-xl transition-colors cursor-pointer ${
                     isCurrent
                       ? 'bg-primary/20  '
@@ -1059,31 +1064,33 @@ export default function NowPlayingOverlay() {
                     </p>
                     <p className="text-xs text-on-surface-variant truncate">{track.artist}</p>
                   </div>
-                  <div
-                    className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      disabled={idx === 0}
-                      onClick={() => usePlayerStore.getState().reorderQueue(idx, idx - 1)}
-                      className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                  {!isRemoteControl && (
+                    <div
+                      className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <ChevronUp size={14} />
-                    </button>
-                    <button
-                      disabled={idx === queue.length - 1}
-                      onClick={() => usePlayerStore.getState().reorderQueue(idx, idx + 1)}
-                      className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
-                    >
-                      <ChevronDown size={14} />
-                    </button>
-                    <button
-                      onClick={() => usePlayerStore.getState().removeFromQueue(idx)}
-                      className="p-1 rounded hover:bg-red-500/20 text-on-surface-variant hover:text-red-400"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                      <button
+                        disabled={idx === 0}
+                        onClick={() => usePlayerStore.getState().reorderQueue(idx, idx - 1)}
+                        className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        disabled={idx === effectiveQueue.length - 1}
+                        onClick={() => usePlayerStore.getState().reorderQueue(idx, idx + 1)}
+                        className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                      <button
+                        onClick={() => usePlayerStore.getState().removeFromQueue(idx)}
+                        className="p-1 rounded hover:bg-red-500/20 text-on-surface-variant hover:text-red-400"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1143,8 +1150,8 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
               <button
                 onClick={() => {
-                  if (currentTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
-                    void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { offsetMs: trackOffsetMs - 250 });
+                  if (effectiveTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
+                    void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { offsetMs: trackOffsetMs - 250 });
                   } else {
                     setLyricsOffset(lyricsOffset - 250);
                   }
@@ -1158,8 +1165,8 @@ export default function NowPlayingOverlay() {
               </span>
               <button
                 onClick={() => {
-                  if (currentTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
-                    void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { offsetMs: trackOffsetMs + 250 });
+                  if (effectiveTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
+                    void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { offsetMs: trackOffsetMs + 250 });
                   } else {
                     setLyricsOffset(lyricsOffset + 250);
                   }
@@ -1172,8 +1179,8 @@ export default function NowPlayingOverlay() {
                 <button
                   onClick={() => {
                     if (lyricsOffset !== 0) setLyricsOffset(0);
-                    if (trackOffsetMs !== 0 && currentTrack?.id && window.electronAPI?.lyrics?.updateAlignment) {
-                      void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { offsetMs: 0 });
+                    if (trackOffsetMs !== 0 && effectiveTrack?.id && window.electronAPI?.lyrics?.updateAlignment) {
+                      void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { offsetMs: 0 });
                     }
                   }}
                   title="Reset lyrics timing offset"
@@ -1186,9 +1193,9 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
               <button
                 onClick={() => {
-                  if (!currentTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
+                  if (!effectiveTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
                   const next = Math.max(0.65, Number((tempoRatio - 0.02).toFixed(2)));
-                  void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { tempoRatio: next });
+                  void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { tempoRatio: next });
                 }}
                 title="Decrease lyrics tempo (-0.02x)"
                 className="hover:text-primary font-bold px-1"
@@ -1215,9 +1222,9 @@ export default function NowPlayingOverlay() {
               </span>
               <button
                 onClick={() => {
-                  if (!currentTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
+                  if (!effectiveTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
                   const next = Math.min(1.60, Number((tempoRatio + 0.02).toFixed(2)));
-                  void window.electronAPI.lyrics.updateAlignment(currentTrack.id, { tempoRatio: next });
+                  void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { tempoRatio: next });
                 }}
                 title="Increase lyrics tempo (+0.02x)"
                 className="hover:text-primary font-bold px-1"
@@ -1227,8 +1234,8 @@ export default function NowPlayingOverlay() {
               {(alignmentSource === 'manual' || alignmentSource === 'level2' || Math.abs(tempoRatio - 1) > 0.005) && (
                 <button
                   onClick={() => {
-                    if (!currentTrack?.id || !window.electronAPI?.lyrics?.resetAlignment) return;
-                    void window.electronAPI.lyrics.resetAlignment(currentTrack.id);
+                    if (!effectiveTrack?.id || !window.electronAPI?.lyrics?.resetAlignment) return;
+                    void window.electronAPI.lyrics.resetAlignment(effectiveTrack.id);
                   }}
                   title="Reset track tempo & alignment"
                   className="text-on-surface-variant hover:text-on-surface ml-0.5"
@@ -1239,9 +1246,9 @@ export default function NowPlayingOverlay() {
               {(lyricsAudioAlignEnabled || isTempoVariant) && lyrics.length > 0 && (
                 <button
                   onClick={() => {
-                    if (!currentTrack?.id || isRealigning || !window.electronAPI?.lyrics?.realign) return;
+                    if (!effectiveTrack?.id || isRealigning || !window.electronAPI?.lyrics?.realign) return;
                     setIsRealigning(true);
-                    void window.electronAPI.lyrics.realign(currentTrack.id, true).finally(() => setIsRealigning(false));
+                    void window.electronAPI.lyrics.realign(effectiveTrack.id, true).finally(() => setIsRealigning(false));
                   }}
                   disabled={isRealigning}
                   title="Re-align lyrics to vocals (Rust)"
@@ -1307,7 +1314,7 @@ export default function NowPlayingOverlay() {
                   key={i}
                   ref={isActive ? activeLyricRef : undefined}
                   aria-current={isActive ? "true" : undefined}
-                  onClick={() => void seek(Math.max(0, line.time - lyricsOffset / 1000))}
+                  onClick={() => void commitSeek(Math.max(0, line.time - lyricsOffset / 1000))}
                   style={
                     variant === 'spatial_3d'
                       ? {
@@ -1411,9 +1418,9 @@ export default function NowPlayingOverlay() {
           />
         ) : (
           <AnimatePresence initial={false}>
-            {currentTrack.thumbnail && (
+            {effectiveTrack.thumbnail && (
               <motion.div
-                key={currentTrack.thumbnail}
+                key={effectiveTrack.thumbnail}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: playerStyle === 'v8_immersive' ? 0.75 : playerStyle === 'flamingo' ? 0.45 : 0.25 }}
                 exit={{ opacity: 0 }}
@@ -1422,7 +1429,7 @@ export default function NowPlayingOverlay() {
                   playerStyle === 'v8_immersive' ? 'scale-105 blur-md'
                     : playerStyle === 'flamingo' ? 'scale-125 blur-3xl saturate-200' : 'scale-125 blur-3xl'
                 }`}
-                style={{ backgroundImage: `url(${currentTrack.thumbnail})` }}
+                style={{ backgroundImage: `url(${effectiveTrack.thumbnail})` }}
               />
             )}
           </AnimatePresence>
@@ -1438,7 +1445,7 @@ export default function NowPlayingOverlay() {
           }`}
         />
         {ambientBackgroundBlur && playerStyle !== 'bitchord' && (
-          <div className="player-ambient ambient-breath" data-playing={isPlaying} aria-hidden="true" />
+          <div className="player-ambient ambient-breath" data-playing={effectiveIsPlaying} aria-hidden="true" />
         )}
 
         {/* Top Header Bar: ONLY ONE Collapse Button on Left + 8 Style Switcher in Center + Tools on Right */}
@@ -1452,16 +1459,33 @@ export default function NowPlayingOverlay() {
               <ChevronDown size={15} />
               <span>Minimize (Esc)</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setSourceSwitcherTrack(currentTrack)}
-              className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15   hover:bg-primary/25 transition inline-flex items-center gap-1.5"
-              title="Select audio source"
-            >
-              <ArrowLeftRight size={11} aria-hidden="true" />
-              {resolvedSourceBadge || currentTrack.source.toUpperCase()}
-            </button>
-            {loading && (
+            {isRemoteControl && remoteDevice ? (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                <Smartphone size={11} aria-hidden="true" />
+                <span>Playing on {remoteDevice.deviceName}</span>
+                <button
+                  type="button"
+                  onClick={() => void transferToPc()}
+                  className="ml-1 px-2 py-0.5 rounded-full bg-emerald-500/30 hover:bg-emerald-500/45 text-emerald-100 font-bold transition"
+                  title="Transfer playback back to this PC"
+                >
+                  Transfer to PC
+                </button>
+              </div>
+            ) : (
+              currentTrack && (
+                <button
+                  type="button"
+                  onClick={() => setSourceSwitcherTrack(currentTrack)}
+                  className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15   hover:bg-primary/25 transition inline-flex items-center gap-1.5"
+                  title="Select audio source"
+                >
+                  <ArrowLeftRight size={11} aria-hidden="true" />
+                  {resolvedSourceBadge || currentTrack.source.toUpperCase()}
+                </button>
+              )
+            )}
+            {!isRemoteControl && loading && (
               <span
                 role={loadingStage === 'slow' ? 'status' : undefined}
                 className={`text-[11px] font-semibold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 ${
@@ -1478,7 +1502,7 @@ export default function NowPlayingOverlay() {
                       ? 'Starting audio…'
                       : 'Finding audio stream…'}
                 </span>
-                {loadingStage === 'slow' && (
+                {loadingStage === 'slow' && currentTrack && (
                   <button
                     type="button"
                     onClick={() => setSourceSwitcherTrack(currentTrack)}
@@ -1489,7 +1513,7 @@ export default function NowPlayingOverlay() {
                 )}
               </span>
             )}
-            {playbackError && !loading && (
+            {!isRemoteControl && playbackError && !loading && (
               <span
                 role="alert"
                 className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-red-500/20 text-red-200 inline-flex items-center gap-2 max-w-full"
@@ -1503,25 +1527,29 @@ export default function NowPlayingOverlay() {
                   <RotateCcw size={11} aria-hidden="true" />
                   Retry
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSourceSwitcherTrack(currentTrack)}
-                  className="px-2 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
-                >
-                  Source
-                </button>
+                {currentTrack && (
+                  <button
+                    type="button"
+                    onClick={() => setSourceSwitcherTrack(currentTrack)}
+                    className="px-2 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
+                  >
+                    Source
+                  </button>
+                )}
               </span>
             )}
-            <button
-              onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
-              className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 text-on-surface-variant hover:text-primary   transition inline-flex items-center gap-1"
-              title="Audio spectrum"
-            >
-              <Activity size={11} />
-              Spectrum
-            </button>
+            {!isRemoteControl && currentTrack && (
+              <button
+                onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
+                className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 text-on-surface-variant hover:text-primary   transition inline-flex items-center gap-1"
+                title="Audio spectrum"
+              >
+                <Activity size={11} />
+                Spectrum
+              </button>
+            )}
 
-            {automixing && (
+            {!isRemoteControl && automixing && (
               <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300   animate-pulse flex items-center gap-1">
                 <Disc3 size={12} className="animate-spin" />
                 Crossfading tracks
@@ -1595,7 +1623,7 @@ export default function NowPlayingOverlay() {
               }`}
             >
               <List size={14} />
-              <span>Queue ({queue.length})</span>
+              <span>Queue ({effectiveQueue.length})</span>
             </button>
           </div>
         </div>
@@ -1625,7 +1653,7 @@ export default function NowPlayingOverlay() {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     className="text-3xl md:text-5xl font-black text-white drop-shadow-[0_4px_30px_rgba(0,0,0,0.9)] leading-tight"
                   >
-                    {lyrics[activeIndex]?.text || currentTrack.title}
+                    {lyrics[activeIndex]?.text || effectiveTrack.title}
                   </motion.p>
                   {lyricsTranslate && lyrics[activeIndex]?.translation && (
                     <p className="text-lg font-semibold text-primary drop-shadow">
@@ -1657,18 +1685,18 @@ export default function NowPlayingOverlay() {
                       V9 IMMERSIVE STAGE
                     </span>
                     <h2 className="text-2xl font-black text-white truncate mt-0.5">
-                      {currentTrack.title}
+                      {effectiveTrack.title}
                     </h2>
                     <p className="text-sm text-white/70 truncate">
-                      {currentTrack.artist}
-                      {currentTrack.album ? ` • ${currentTrack.album}` : ''}
+                      {effectiveTrack.artist}
+                      {effectiveTrack.album ? ` • ${effectiveTrack.album}` : ''}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-4">
                   {renderTransportControls('w-14 h-14')}
                   <button
-                    onClick={() => toggleLikeCurrent(currentTrack)}
+                    onClick={() => toggleLikeCurrent(effectiveTrack)}
                     className={`p-3 rounded-full ${
                       liked ? 'bg-pink-500/25 text-pink-400' : 'bg-white/10 text-white/70'
                     }`}
@@ -1697,7 +1725,7 @@ export default function NowPlayingOverlay() {
               <motion.div
                 animate={{
                   scale: !reducedMotion && coverCompressed ? 0.9 : 1,
-                  borderRadius: isPlaying ? '48px' : '64px',
+                  borderRadius: effectiveIsPlaying ? '48px' : '64px',
                 }}
                 transition={panelTransition}
                 className="w-64 h-64 overflow-hidden shadow-2xl ring-4 ring-primary/35 relative"
@@ -1707,10 +1735,10 @@ export default function NowPlayingOverlay() {
 
               <div className="text-center max-w-lg">
                 <h2 className="text-2xl font-black text-on-surface truncate">
-                  {currentTrack.title}
+                  {effectiveTrack.title}
                 </h2>
                 <p className="text-sm text-primary font-semibold truncate mt-0.5">
-                  {currentTrack.artist}
+                  {effectiveTrack.artist}
                 </p>
               </div>
 
@@ -1739,7 +1767,7 @@ export default function NowPlayingOverlay() {
                 <button
                   onClick={toggleShuffle}
                   className={`p-3.5 rounded-2xl ${
-                    shuffle ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface'
+                    effectiveShuffle ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface'
                   }`}
                 >
                   <Shuffle size={18} />
@@ -1751,15 +1779,15 @@ export default function NowPlayingOverlay() {
                   <SkipBack size={24} />
                 </button>
                 <button
-                  onClick={() => (isPlaying ? pause() : resume())}
-                  disabled={loading}
-                  aria-busy={loading}
+                  onClick={() => void togglePlay()}
+                  disabled={!isRemoteControl && loading}
+                  aria-busy={!isRemoteControl && loading}
                   className="playback-trigger px-10 py-4 rounded-[28px] bg-primary text-on-primary font-black text-sm flex items-center gap-2 shadow-xl shadow-primary/30"
                 >
                   <PlaybackPulse />
-                  {loading ? <span className="w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
-                    : isPlaying ? <Pause size={26} /> : <Play size={26} fill="currentColor" />}
-                  <span>{loading ? 'Starting…' : isPlaying ? 'Pause' : 'Play'}</span>
+                  {!isRemoteControl && loading ? <span className="w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
+                    : effectiveIsPlaying ? <Pause size={26} /> : <Play size={26} fill="currentColor" />}
+                  <span>{!isRemoteControl && loading ? 'Starting…' : effectiveIsPlaying ? 'Pause' : 'Play'}</span>
                 </button>
                 <button
                   onClick={handleInstantNext}
@@ -1768,7 +1796,7 @@ export default function NowPlayingOverlay() {
                   <SkipForward size={24} />
                 </button>
                 <button
-                  onClick={() => toggleLikeCurrent(currentTrack)}
+                  onClick={() => toggleLikeCurrent(effectiveTrack)}
                   className={`p-3.5 rounded-2xl ${
                     liked ? 'bg-pink-500 text-white' : 'bg-surface-container-highest text-on-surface'
                   }`}
@@ -1789,13 +1817,13 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center justify-between px-4 py-2 rounded-xl bg-cyan-950/30   text-[11px] text-cyan-300">
               <div className="flex items-center gap-4">
                 <span className="font-bold text-cyan-400">● BITCHORD STUDIO DECK</span>
-                <span>SRC: {(resolvedSourceBadge || currentTrack.source).toUpperCase()}</span>
+                <span>SRC: {isRemoteControl ? 'REMOTE CONNECT' : (resolvedSourceBadge || effectiveTrack.source).toUpperCase()}</span>
                 <span>DSP: {eqEnabled ? `EQ (${eqPreset})` : 'FLAT 24-BIT'}</span>
                 <span>PITCH: {pitchSemitones >= 0 ? `+${pitchSemitones}` : pitchSemitones} ST</span>
               </div>
               <div className="flex items-center gap-3">
                 <span>POS: {formatTimecode(displayPosition)}</span>
-                <span>DUR: {formatTimecode(duration)}</span>
+                <span>DUR: {formatTimecode(effectiveDuration)}</span>
               </div>
             </div>
 
@@ -1811,10 +1839,10 @@ export default function NowPlayingOverlay() {
                       MASTER MONITOR
                     </span>
                     <h2 className="text-lg font-black text-white truncate font-sans">
-                      {currentTrack.title}
+                      {effectiveTrack.title}
                     </h2>
                     <p className="text-xs text-cyan-200/80 truncate font-sans">
-                      {currentTrack.artist}
+                      {effectiveTrack.artist}
                     </p>
                     <AudioVisualizer height={30} className="pt-1" />
                   </div>
@@ -1823,13 +1851,13 @@ export default function NowPlayingOverlay() {
                 {/* Tactile Step-Seek & Studio Loop Controls */}
                 <div className="grid grid-cols-4 gap-2 my-2">
                   <button
-                    onClick={() => void seek(Math.max(0, position - 10))}
+                    onClick={() => void commitSeek(Math.max(0, displayPosition - 10))}
                     className="py-2 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-cyan-200 text-xs font-bold flex items-center justify-center gap-1  "
                   >
                     <Rewind size={13} /> -10s
                   </button>
                   <button
-                    onClick={() => void seek(Math.min(duration, position + 10))}
+                    onClick={() => void commitSeek(Math.min(effectiveDuration, displayPosition + 10))}
                     className="py-2 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-cyan-200 text-xs font-bold flex items-center justify-center gap-1  "
                   >
                     +10s <FastForward size={13} />
@@ -1877,12 +1905,12 @@ export default function NowPlayingOverlay() {
                         SIMPMUSIC CARD
                       </span>
                       <h2 className="text-lg font-black text-white truncate mt-1">
-                        {currentTrack.title}
+                        {effectiveTrack.title}
                       </h2>
-                      <p className="text-xs text-white/75 truncate">{currentTrack.artist}</p>
+                      <p className="text-xs text-white/75 truncate">{effectiveTrack.artist}</p>
                     </div>
                     <button
-                      onClick={() => toggleLikeCurrent(currentTrack)}
+                      onClick={() => toggleLikeCurrent(effectiveTrack)}
                       className={`p-2.5 rounded-full ${
                         liked ? 'bg-emerald-500 text-black' : 'bg-white/15 text-white'
                       }`}
@@ -1917,8 +1945,8 @@ export default function NowPlayingOverlay() {
               <div style={{ perspective: '1100px' }} className="relative py-2">
                 <motion.div
                   animate={{
-                    rotateY: reducedMotion ? 0 : isPlaying ? 16 : 6,
-                    rotateX: !reducedMotion && isPlaying ? -6 : 0,
+                    rotateY: reducedMotion ? 0 : effectiveIsPlaying ? 16 : 6,
+                    rotateX: !reducedMotion && effectiveIsPlaying ? -6 : 0,
                     scale: reducedMotion ? 1 : coverCompressed ? 0.88 : 1.02,
                   }}
                   transition={panelTransition}
@@ -1935,12 +1963,12 @@ export default function NowPlayingOverlay() {
                       SPATIAL 3D DEPTH STAGE
                     </span>
                     <h2 className="text-xl font-black text-on-surface truncate">
-                      {currentTrack.title}
+                      {effectiveTrack.title}
                     </h2>
-                    <p className="text-xs text-on-surface-variant truncate">{currentTrack.artist}</p>
+                    <p className="text-xs text-on-surface-variant truncate">{effectiveTrack.artist}</p>
                   </div>
                   <button
-                    onClick={() => toggleLikeCurrent(currentTrack)}
+                    onClick={() => toggleLikeCurrent(effectiveTrack)}
                     className={`p-2.5 rounded-full ${
                       liked ? 'bg-pink-500/20 text-pink-400' : 'bg-white/10 text-on-surface'
                     }`}
@@ -1982,7 +2010,7 @@ export default function NowPlayingOverlay() {
                   For You • Audio Feed
                 </span>
                 <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-primary/80 text-on-primary">
-                  {resolvedSourceBadge || currentTrack.source.toUpperCase()}
+                  {isRemoteControl ? 'CONNECT' : (resolvedSourceBadge || effectiveTrack.source.toUpperCase())}
                 </span>
               </div>
 
@@ -1991,7 +2019,7 @@ export default function NowPlayingOverlay() {
                 {lyrics.length > 0 && (
                   <div className="bg-black/55 backdrop-blur-md rounded-2xl p-4  ">
                     <p className="text-lg font-black text-white drop-shadow">
-                      {lyrics[activeIndex]?.text || currentTrack.title}
+                      {lyrics[activeIndex]?.text || effectiveTrack.title}
                     </p>
                     {activeIndex + 1 < lyrics.length && (
                       <p className="text-xs font-semibold text-white/65 mt-1">
@@ -2005,8 +2033,8 @@ export default function NowPlayingOverlay() {
               {/* Bottom Track Handle + Transport */}
               <div className="relative z-10 p-5 space-y-3">
                 <div>
-                  <p className="text-sm font-black text-white">@{currentTrack.artist}</p>
-                  <h2 className="text-lg font-bold text-white truncate">{currentTrack.title}</h2>
+                  <p className="text-sm font-black text-white">@{effectiveTrack.artist}</p>
+                  <h2 className="text-lg font-bold text-white truncate">{effectiveTrack.title}</h2>
                 </div>
                 {renderSeekSlider('text-pink-500 seek-bar-compact')}
                 <div className="flex justify-center">
@@ -2018,7 +2046,7 @@ export default function NowPlayingOverlay() {
             {/* Right Action Rail (TikTok Style Buttons) */}
             <div className="flex flex-col items-center gap-4 bg-surface-container/70 backdrop-blur-xl p-3 rounded-full  ">
               <button
-                onClick={() => toggleLikeCurrent(currentTrack)}
+                onClick={() => toggleLikeCurrent(effectiveTrack)}
                 className={`w-12 h-12 rounded-full flex flex-col items-center justify-center transition ${
                   liked ? 'bg-pink-500 text-white' : 'bg-surface-container-highest text-on-surface'
                 }`}
@@ -2026,13 +2054,15 @@ export default function NowPlayingOverlay() {
               >
                 <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
               </button>
-              <button
-                onClick={() => setSourceSwitcherTrack(currentTrack)}
-                className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Select audio source"
-              >
-                <ArrowLeftRight size={18} />
-              </button>
+              {!isRemoteControl && currentTrack && (
+                <button
+                  onClick={() => setSourceSwitcherTrack(currentTrack)}
+                  className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
+                  title="Select audio source"
+                >
+                  <ArrowLeftRight size={18} />
+                </button>
+              )}
               <button
                 onClick={() => setShowShareModal(true)}
                 className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
@@ -2040,16 +2070,18 @@ export default function NowPlayingOverlay() {
               >
                 <Share2 size={18} />
               </button>
-              <button
-                onClick={handleDownload}
-                className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Download for offline listening"
-              >
-                <Download size={18} />
-              </button>
+              {!isRemoteControl && currentTrack && (
+                <button
+                  onClick={handleDownload}
+                  className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
+                  title="Download for offline listening"
+                >
+                  <Download size={18} />
+                </button>
+              )}
               <div
                 className={`w-12 h-12 rounded-full overflow-hidden   ${
-                  isPlaying ? 'animate-spin' : ''
+                  effectiveIsPlaying ? 'animate-spin' : ''
                 }`}
                 style={{ animationDuration: '6s' }}
               >
@@ -2068,7 +2100,7 @@ export default function NowPlayingOverlay() {
                 {playerStyle === 'classic' && (
                   <div
                     className={`w-64 h-64 rounded-full bg-gradient-to-tr from-zinc-950 via-zinc-800 to-zinc-900   shadow-2xl absolute -right-14 flex items-center justify-center ${
-                      isPlaying ? 'animate-spin' : ''
+                      effectiveIsPlaying ? 'animate-spin' : ''
                     }`}
                     style={{ animationDuration: '5s' }}
                   >
@@ -2094,17 +2126,17 @@ export default function NowPlayingOverlay() {
               <div className="w-full flex items-center justify-between gap-3 px-2">
                 <div className="min-w-0 flex-1">
                   <h2 className="text-xl font-black text-on-surface truncate">
-                    {currentTrack.title}
+                    {effectiveTrack.title}
                   </h2>
                   <p className="text-sm text-on-surface-variant font-medium truncate mt-0.5">
-                    {currentTrack.artist}
-                    {currentTrack.album ? ` • ${currentTrack.album}` : ''}
+                    {effectiveTrack.artist}
+                    {effectiveTrack.album ? ` • ${effectiveTrack.album}` : ''}
                   </p>
                 </div>
                 <motion.button
                   whileTap={press}
                   transition={controlTransition}
-                  onClick={() => toggleLikeCurrent(currentTrack)}
+                  onClick={() => toggleLikeCurrent(effectiveTrack)}
                   className={`p-2.5 rounded-full transition-colors ${
                     liked
                       ? 'bg-pink-500/20 text-pink-400'
