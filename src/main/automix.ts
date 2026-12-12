@@ -82,6 +82,7 @@ export interface AutoMixAnalysis {
   introCueMs: number;
   outroCueMs: number;
   localFileIdentity?: string;
+  phraseDurationMs?: number;
   trailingSilenceMs: number;
   energyCurve: number[]; // sampled every 500ms
   vocalCurve: number[]; // 300-3400Hz band ratio every 500ms
@@ -122,20 +123,45 @@ function automixCacheFile(trackId: string, version = 3): string {
   return path.join(getAutomixStoreDir(), `v${version}-${safeHash}.json`);
 }
 
+function fileIdentity(filePath: string, stat: fs.Stats): string | undefined {
+  if (stat.isFile()) return JSON.stringify([filePath, stat.ino, stat.size, stat.mtimeMs]);
+}
+
 export function localAudioIdentity(filePath: string): string | undefined {
   try {
-    const stat = fs.statSync(filePath);
-    if (stat.isFile()) return JSON.stringify([filePath, stat.ino, stat.size, stat.mtimeMs]);
+    return fileIdentity(filePath, fs.statSync(filePath));
   } catch { /* The file may have been removed from the cache. */ }
   return undefined;
+}
+
+export async function readLocalIdentity(filePath: string): Promise<string | undefined> {
+  try {
+    return fileIdentity(filePath, await fs.promises.stat(filePath));
+  } catch { /* Evicted or unreadable file. */ }
+}
+
+function parseAnalysis(trackId: string, json: string): AutoMixAnalysis | undefined {
+  const disk = JSON.parse(json) as AutoMixAnalysis;
+  if (disk.trackId === trackId && Array.isArray(disk.energyCurve) && Number.isFinite(disk.outroCueMs)
+    && Number.isFinite(disk.bpm) && Number.isFinite(disk.firstDownbeatMs) && 'camelotKey' in disk) return disk;
+}
+
+async function readBackgroundAnalysis(trackId: string): Promise<AutoMixAnalysis | undefined> {
+  try {
+    return parseAnalysis(trackId, await fs.promises.readFile(automixCacheFile(trackId), 'utf8'));
+  } catch { /* Missing or incomplete cache. */ }
+}
+
+export async function hasBackgroundAnalysis(trackId: string, identity: string): Promise<boolean> {
+  return (await readBackgroundAnalysis(trackId))?.localFileIdentity === identity;
 }
 
 function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {
   const cached = analysisCache.get(trackId);
   if (cached) return cached;
   try {
-    const disk = JSON.parse(fs.readFileSync(automixCacheFile(trackId), 'utf-8')) as AutoMixAnalysis;
-    if (disk.trackId === trackId && Array.isArray(disk.energyCurve) && Number.isFinite(disk.outroCueMs)) {
+    const disk = parseAnalysis(trackId, fs.readFileSync(automixCacheFile(trackId), 'utf8'));
+    if (disk) {
       analysisCache.set(trackId, disk);
       return disk;
     }
@@ -155,9 +181,9 @@ export async function analyzeAudioForAutomix(
   if (/^file:\/\//i.test(sourceUrlOrPath)) {
     try { localPath = fileURLToPath(sourceUrlOrPath); } catch { return null; }
   }
-  const identity = /^https?:\/\//i.test(localPath) ? undefined : localAudioIdentity(localPath);
+  const identity = /^https?:\/\//i.test(localPath) ? undefined : await readLocalIdentity(localPath);
   if (background && !identity) return null;
-  const cached = getAutomixAnalysis(trackId);
+  const cached = background ? await readBackgroundAnalysis(trackId) : getAutomixAnalysis(trackId);
   if (cached && (!identity || cached.localFileIdentity === identity)) return cached;
   if (!identity && !background) {
     try {
@@ -195,12 +221,14 @@ export async function analyzeAudioForAutomix(
     }
   }
 
-  if (signal?.aborted || (identity && localAudioIdentity(localPath) !== identity)) return null;
+  if ((identity && await readLocalIdentity(localPath) !== identity) || signal?.aborted) return null;
   const durationMs = Math.max(1000, Math.round((Number.isFinite(durationSec) && durationSec > 0 ? durationSec : samples.length / analysisRate) * 1000));
   const result: AutoMixAnalysis = {
     trackId,
     durationMs,
     ...features,
+    // Estimate a four-bar phrase on the same 4/4 grid as the transition planner.
+    phraseDurationMs: Math.round(features.beatIntervalMs * 16),
     trailingSilenceMs,
     introCueMs: features.onsetMs,
     outroCueMs: Math.max(0, durationMs - trailingSilenceMs),
@@ -209,17 +237,24 @@ export async function analyzeAudioForAutomix(
   };
 
   // Keep the result from a downloaded file if foreground stream analysis just finished too.
-  const latest = getAutomixAnalysis(trackId);
+  const latest = identity ? undefined : getAutomixAnalysis(trackId);
   if (!identity && latest?.localFileIdentity) return latest;
   const cacheFile = automixCacheFile(trackId);
   try {
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(result), 'utf-8');
-    fs.renameSync(cacheFile + '.tmp', cacheFile);
+    await fs.promises.mkdir(path.dirname(cacheFile), { recursive: true });
+    const temp = cacheFile + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      await fs.promises.writeFile(temp, JSON.stringify(result), 'utf8');
+      signal?.throwIfAborted();
+      await fs.promises.rename(temp, cacheFile);
+    } catch (error) {
+      await fs.promises.unlink(temp).catch(() => undefined);
+      throw error;
+    }
   } catch {
-    if (background) return null;
+    if (background || signal?.aborted) return null;
   }
-  analysisCache.set(trackId, result);
+  if (!background || analysisCache.has(trackId)) analysisCache.set(trackId, result);
 
   return result;
 }

@@ -8,6 +8,7 @@ export interface DownloadAuditStatus {
 export interface SmartDjBackgroundStatus {
   phase: 'off' | 'waiting' | 'paused' | 'analyzing' | 'complete';
   total: number;
+  manuallyPaused?: boolean;
   analyzed: number;
   failed: number;
 }

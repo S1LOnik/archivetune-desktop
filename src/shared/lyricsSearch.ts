@@ -63,3 +63,44 @@ export function bestLyricsSearchResult(
   }).sort((a, b) => Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics)) ||
     durationGap(a) - durationGap(b))[0];
 }
+
+// Archive aliases are deliberately narrower than free-text provider searches.
+// Only remove complete edge tags, keeping subtitles and artist collaborations intact.
+const ARCHIVE_TAG = /^(?:(?:anti[ -]?)?nightcore|daycore|(?:sped|speed)[ -]?up|slowed(?:[ -]down)?|reverb|remix|найткор|ускоренная|замедленная|ремикс)(?: (?:version|версия))?$/iu;
+
+function archiveTag(value: string): boolean {
+  return value.split(/\s*(?:\+|&|\band\b)\s*/i).every(part => ARCHIVE_TAG.test(part.trim()));
+}
+
+function stripArchiveTags(raw: string, artist = false): string {
+  let value = raw.normalize('NFKC').replace(/[‐‑‒–—−]/g, '-').replace(/[’‘]/g, "'").trim();
+  for (let i = 0; i < 6; i++) {
+    const next = value
+      .replace(/^[([{]([^()[\]{}]+)[)\]}]\s*[-:|]?\s*|\s*[-:|]?\s*[(\[{]([^()[\]{}]+)[)\]}]$/gu,
+        (full, prefix, suffix) => archiveTag(prefix || suffix) ? '' : full)
+      .replace(/^((?:anti-)?nightcore|daycore|sped[ -]?up|speed[ -]?up|slowed|remix|найткор)\s*[-:|]\s*/iu, '')
+      .replace(/\s+[-:|]\s+([^-:|]+(?:-up)?)$/iu, (full, tag) => archiveTag(tag) ? '' : full)
+      .replace(/\s+(?:nightcore|sped[ -]?up|speed[ -]?up|slowed|remix)$/i, tag => artist ? tag : '')
+      .trim();
+    if (value === next) break;
+    value = next;
+  }
+  return value;
+}
+
+// The legacy shard hash drops all combining marks, including those distinguishing
+// Cyrillic letters. Keep its wire format and check the actual spelling separately.
+export function archiveSpelling(value: string): string {
+  return value.normalize('NFKC').toLowerCase()
+    .replace(/\p{Script=Latin}/gu, letter => letter.normalize('NFKD').replace(/\p{M}/gu, ''))
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function archiveLyricsMetadata(rawTitle: string, rawArtist: string) {
+  const artist = stripArchiveTags(rawArtist.replace(/\s+-\s+Topic$/i, ''), true);
+  let title = stripArchiveTags(rawTitle);
+  const split = title.match(/^(.+?)\s+-\s+(.+)$/);
+  if (split && archiveSpelling(split[1]) === archiveSpelling(artist)) title = split[2];
+  if (!normalizeLyricsText(title) || !normalizeLyricsText(artist) || archiveTag(title) || archiveTag(artist)) return;
+  return { title, artist };
+}

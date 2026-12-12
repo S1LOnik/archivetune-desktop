@@ -56,6 +56,12 @@ export class OfflineLibrary {
     if (!entry || path.dirname(entry.filePath) !== this.root || !fs.existsSync(entry.filePath)) return null;
     return entry;
   }
+  *analysisEntries(): Iterable<OfflineEntry> {
+    for (const key in this.entries) {
+      const entry = this.entries[key];
+      if (path.dirname(entry.filePath) === this.root && this.key(entry.track.id) === key) yield entry;
+    }
+  }
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
   }

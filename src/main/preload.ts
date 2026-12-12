@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
   },
   smartDjBackground: {
+    setPaused: (paused: boolean) => ipcRenderer.invoke('smartDjBackground:setPaused', paused),
     status: () => ipcRenderer.invoke('smartDjBackground:status'),
     setEnabled: (enabled: boolean) => ipcRenderer.invoke('smartDjBackground:setEnabled', enabled),
   },

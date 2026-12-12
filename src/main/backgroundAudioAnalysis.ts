@@ -234,10 +234,14 @@ export class DownloadAuditBatch<Entry extends AuditableOfflineEntry> {
   }
 }
 
-export interface SmartDjCandidate {
+export interface SmartDjSource {
   trackId: string;
   filePath: string;
   duration: number;
+  identity?: string;
+}
+
+export interface SmartDjCandidate extends SmartDjSource {
   identity: string;
 }
 
@@ -247,25 +251,46 @@ export class SmartDjPreAnalyzer {
   private timer?: ReturnType<typeof setTimeout>;
   private enabled = false;
   private pauses = 0;
+  private releaseManualPause?: () => void;
+  private cursor?: Iterator<SmartDjSource>;
+  private current?: SmartDjSource;
+  private seen = new Set<string>();
   private failures = new Set<string>();
+  private previousFailures = new Set<string>();
 
   constructor(private options: {
-    list: () => SmartDjCandidate[];
-    isAnalyzed: (candidate: SmartDjCandidate) => boolean;
+    list: () => Iterable<SmartDjSource>;
+    resolveIdentity?: (path: string) => Promise<string | undefined>;
+    isAnalyzed: (candidate: SmartDjCandidate) => boolean | Promise<boolean>;
     analyze: (candidate: SmartDjCandidate, signal: AbortSignal) => Promise<boolean>;
     delay: () => number;
     rescanDelay?: number;
   }) {}
 
-  getStatus(): SmartDjBackgroundStatus { return { ...this.status }; }
+  getStatus(): SmartDjBackgroundStatus {
+    return this.releaseManualPause ? { ...this.status, manuallyPaused: true } : { ...this.status };
+  }
+
+  setPaused(paused: boolean): SmartDjBackgroundStatus {
+    if (paused && this.enabled) this.releaseManualPause ??= this.pause();
+    if (!paused) {
+      this.releaseManualPause?.();
+      this.releaseManualPause = undefined;
+    }
+    return this.getStatus();
+  }
 
   setEnabled(enabled: boolean): SmartDjBackgroundStatus {
     if (enabled === this.enabled) return this.getStatus();
     this.enabled = enabled;
     this.clearTimer();
     this.failures.clear();
+    this.previousFailures.clear();
     if (!enabled) {
+      this.setPaused(false);
       this.running?.abort();
+      this.cursor = this.current = undefined;
+      this.seen.clear();
       this.status = { phase: 'off', total: 0, analyzed: 0, failed: 0 };
     } else {
       this.status.phase = this.pauses ? 'paused' : 'waiting';
@@ -304,43 +329,76 @@ export class SmartDjPreAnalyzer {
     this.timer.unref?.();
   }
 
+  // Pull one job at a time. Even a fully cached library yields after a small slice.
   private async step(): Promise<void> {
-    let entries: SmartDjCandidate[];
-    try { entries = this.options.list(); }
-    catch {
-      this.schedule(this.options.rescanDelay ?? 15000);
-      return;
-    }
-    const identities = new Set(entries.map(entry => entry.identity));
-    for (const identity of this.failures) {
-      if (!identities.has(identity)) this.failures.delete(identity);
-    }
-    const remaining = entries.filter(entry => !this.options.isAnalyzed(entry));
-    const candidate = remaining.find(entry => !this.failures.has(entry.identity));
-    this.status = {
-      phase: candidate ? 'analyzing' : 'complete',
-      total: entries.length,
-      analyzed: entries.length - remaining.length,
-      failed: remaining.filter(entry => this.failures.has(entry.identity)).length,
-    };
-    if (!candidate) {
-      this.schedule(this.options.rescanDelay ?? 15000);
-      return;
-    }
     const controller = new AbortController();
+    const { signal } = controller;
     this.running = controller;
-    let analyzed = false;
-    try { analyzed = await this.options.analyze(candidate, controller.signal); }
-    catch { /* The next file can still be analyzed. */ }
-    this.running = undefined;
-    if (!controller.signal.aborted) {
-      this.status.phase = 'waiting';
-      if (analyzed) this.status.analyzed++;
-      else {
-        this.failures.add(candidate.identity);
-        this.status.failed++;
+    let delay: number | undefined;
+    try {
+      if (!this.cursor) {
+        this.cursor = this.options.list()[Symbol.iterator]();
+        this.status = { phase: 'waiting', total: 0, analyzed: 0, failed: 0 };
       }
+      for (let i = 0; i < 32; i++) {
+        const entry: SmartDjSource | undefined = this.current ?? this.cursor.next().value;
+        if (!entry) {
+          this.cursor = undefined;
+          this.seen.clear();
+          // Retire identities that were removed, replaced or fixed since the previous pass.
+          this.previousFailures = this.failures;
+          this.failures = new Set();
+          this.status.phase = 'complete';
+          delay = this.options.rescanDelay ?? 15000;
+          return;
+        }
+        if (this.seen.has(entry.trackId)) continue;
+        this.current = entry;
+        let identity: string | undefined = entry.identity;
+        try {
+          if (this.options.resolveIdentity) identity = await this.options.resolveIdentity(entry.filePath);
+          if (signal.aborted) return;
+          if (!identity) {
+            this.current = undefined;
+            continue;
+          }
+          const candidate = { ...entry, identity };
+          const check = this.options.isAnalyzed(candidate);
+          const cached = typeof check === 'boolean' ? check : await check;
+          if (signal.aborted) return;
+          if (cached) {
+            this.status.analyzed++;
+          } else if (this.previousFailures.has(identity) || this.failures.has(identity)) {
+            this.failures.add(identity);
+            this.status.failed++;
+          } else {
+            this.status.phase = 'analyzing';
+            const success = await this.options.analyze(candidate, signal);
+            if (signal.aborted) return;
+            if (!success) throw new Error('Analysis unavailable');
+            this.status.analyzed++;
+          }
+        } catch {
+          if (signal.aborted) return;
+          if (identity) this.failures.add(identity);
+          this.status.failed++;
+        }
+        this.seen.add(entry.trackId);
+        this.current = undefined;
+        this.status.total++;
+        if (this.status.phase === 'analyzing') {
+          this.status.phase = 'waiting';
+          return;
+        }
+      }
+      delay = 25;
+    } catch {
+      this.cursor = undefined;
+      this.seen.clear();
+      delay = this.options.rescanDelay ?? 15000;
+    } finally {
+      this.running = undefined;
+      this.schedule(delay);
     }
-    this.schedule();
   }
 }

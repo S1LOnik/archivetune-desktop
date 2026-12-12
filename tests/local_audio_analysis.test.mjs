@@ -144,3 +144,98 @@ test('Smart DJ is opt-in and preempts background work during overlapping playbac
   tick(30_000);
   assert.equal(attempts.length, 4);
 });
+
+test('Smart DJ processes one uncached track per delay and isolates cache and decoder failures', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tick = async ms => { t.mock.timers.tick(ms); await Promise.resolve(); };
+  const tracks = ['saved', 'bad-cache', 'broken', 'broken', 'good', 'good'];
+  const calls = [];
+  const worker = new SmartDjPreAnalyzer({
+    *list() {
+      for (const id of tracks) yield { trackId: id, identity: id, filePath: id, duration: 100 };
+    },
+    isAnalyzed: ({ trackId }) => {
+      if (trackId === 'bad-cache') throw new Error('Unreadable entry');
+      return trackId === 'saved';
+    },
+    analyze: async ({ trackId }) => {
+      calls.push(trackId);
+      if (trackId === 'broken') throw new Error('Decode failed');
+      return true;
+    },
+    delay: () => 50,
+  });
+  worker.setEnabled(true);
+  await tick(50);
+  assert.deepEqual(calls, ['broken']);
+  await tick(49);
+  assert.deepEqual(calls, ['broken']);
+  await tick(1);
+  await tick(50);
+  assert.deepEqual(calls, ['broken', 'good']);
+  assert.deepEqual(worker.getStatus(), { phase: 'complete', total: 4, analyzed: 2, failed: 2 });
+  worker.setEnabled(false);
+});
+
+test('manual pause survives audit release, drains aborted work and cancel clears pending tracks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const attempts = [];
+  const worker = new SmartDjPreAnalyzer({
+    list: () => ['first', 'second'].map(id => ({ trackId: id, identity: id, filePath: id, duration: 10 })),
+    isAnalyzed: () => false,
+    analyze: ({ trackId }, signal) => {
+      const job = Promise.withResolvers();
+      attempts.push({ trackId, signal, ...job });
+      return job.promise;
+    },
+    delay: () => 10,
+  });
+  worker.setEnabled(true);
+  t.mock.timers.tick(10);
+  const release = worker.pause();
+  worker.setPaused(true);
+  release();
+  assert.equal(worker.getStatus().manuallyPaused, true);
+  assert.ok(attempts[0].signal.aborted);
+  worker.setPaused(false);
+  t.mock.timers.tick(100);
+  assert.equal(attempts.length, 1);
+  attempts[0].resolve(true);
+  await Promise.resolve();
+  t.mock.timers.tick(10);
+  assert.equal(attempts[1].trackId, 'first');
+  worker.setEnabled(false);
+  assert.ok(attempts[1].signal.aborted);
+  attempts[1].resolve(true);
+  await Promise.resolve();
+  t.mock.timers.tick(100);
+  assert.equal(attempts.length, 2);
+  assert.equal(worker.getStatus().analyzed, 0);
+});
+
+test('Smart DJ yields during a long scan of cache hits', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let visited = 0;
+  const worker = new SmartDjPreAnalyzer({
+    *list() {
+      for (let i = 0; i < 500; i++) {
+        visited++;
+        yield { trackId: String(i), identity: String(i), filePath: String(i), duration: 100 };
+      }
+    },
+    isAnalyzed: () => true,
+    analyze: () => assert.fail('Unexpected decode'),
+    delay: () => 10,
+  });
+  worker.setEnabled(true);
+  t.mock.timers.tick(10);
+  assert.ok(visited > 0 && visited < 500);
+  worker.setPaused(true);
+  const paused = visited;
+  t.mock.timers.tick(1000);
+  assert.equal(visited, paused);
+  worker.setPaused(false);
+  t.mock.timers.tick(10);
+  assert.ok(visited > paused);
+  worker.setEnabled(false);
+});

@@ -25,6 +25,9 @@ export class PlaybackCache {
     const entries = this.library.list();
     return { bytes: entries.reduce((n,e) => n + e.bytes, 0), count: entries.length, limitMB: this.limit() / 1024 / 1024 };
   }
+  *analysisEntries() {
+    if (this.limit() > 0) yield* this.library.analysisEntries();
+  }
   list() {
     return this.limit() > 0 ? this.library.list() : [];
   }

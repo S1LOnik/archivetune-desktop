@@ -31,17 +31,20 @@ export default function SmartDjBackgroundSetting() {
     return () => { active = false; clearInterval(timer); };
   }, [enabled, pending]);
 
-  const toggle = async () => {
+  const update = async (action: 'toggle' | 'pause') => {
     setPending(true);
     setError(false);
-    try { setStatus(await window.electronAPI.smartDjBackground.setEnabled(!enabled)); }
+    try {
+      const api = window.electronAPI.smartDjBackground;
+      setStatus(await (action === 'toggle' ? api.setEnabled(!enabled) : api.setPaused(!status?.manuallyPaused)));
+    }
     catch { setError(true); }
     finally { setPending(false); }
   };
 
   return <div className="rounded-xl bg-surface-container-high p-3">
     <button type="button" role="switch" aria-checked={enabled} aria-label="Smart DJ background analysis"
-      onClick={() => void toggle()} disabled={!status || pending}
+      onClick={() => void update('toggle')} disabled={!status || pending}
       className="flex w-full items-center justify-between gap-3 text-left disabled:opacity-60">
       <div>
         <p className="text-xs font-bold text-on-surface">Smart DJ Background Analysis</p>
@@ -51,10 +54,16 @@ export default function SmartDjBackgroundSetting() {
         {enabled ? 'On' : 'Off'}
       </span>
     </button>
-    {status && enabled && <p className="mt-2 text-[11px] text-on-surface-variant" role="status">
-      {status.phase === 'complete' && status.failed ? 'Finished with failures' : phaseLabel[status.phase]} · {status.analyzed} of {status.total} tracks analyzed
-      {status.failed ? ` · ${status.failed} failed` : ''}
-    </p>}
+    {status && enabled && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
+      <span role="status" className="rounded-full bg-surface-container-highest px-2 py-1">
+        {status.manuallyPaused ? 'Paused' : status.phase === 'complete' && status.failed ? 'Finished with failures' : phaseLabel[status.phase]}
+        {' · '}{status.analyzed} analyzed{status.failed ? ` · ${status.failed} failed` : ''}
+      </span>
+      <button type="button" disabled={pending} className="font-bold text-primary" onClick={() => void update('pause')}>
+        {status.manuallyPaused ? 'Resume' : 'Pause'}
+      </button>
+      <button type="button" disabled={pending} className="font-bold" onClick={() => void update('toggle')}>Cancel</button>
+    </div>}
     {error && <p className="mt-2 text-[11px] text-error" role="alert">Could not update background analysis.</p>}
   </div>;
 }

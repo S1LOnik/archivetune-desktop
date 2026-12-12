@@ -1,26 +1,25 @@
 import { runAudioDsp } from './audioDspClient';
 import { ipcMain } from 'electron';
-import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjCandidate } from './backgroundAudioAnalysis';
-import { analyzeAudioForAutomix, auditTrackAcousticQuality, hasLocalAutomixAnalysis, localAudioIdentity } from './automix';
+import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjSource } from './backgroundAudioAnalysis';
+import { analyzeAudioForAutomix, auditTrackAcousticQuality, hasBackgroundAnalysis, readLocalIdentity, localAudioIdentity } from './automix';
 import { getDb, updateSettings } from './db';
 import { getOfflineLibrary, type OfflineEntry } from './offline';
 import { getPlaybackCache } from './playbackCache';
 
 let isPlaying = () => false;
 
-function listCandidates(): SmartDjCandidate[] {
-  const candidates = new Map<string, SmartDjCandidate>();
-  for (const { track, filePath } of [...getOfflineLibrary().list(), ...getPlaybackCache().list()]) {
-    if (candidates.has(track.id)) continue;
-    const identity = localAudioIdentity(filePath);
-    if (identity) candidates.set(track.id, { trackId: track.id, filePath, duration: track.duration, identity });
+function* listCandidates(): Iterable<SmartDjSource> {
+  for (const library of [getOfflineLibrary(), getPlaybackCache()]) {
+    for (const { track, filePath } of library.analysisEntries()) {
+      yield { trackId: track.id, filePath, duration: track.duration };
+    }
   }
-  return [...candidates.values()];
 }
 
 export const smartDjPreAnalyzer = new SmartDjPreAnalyzer({
   list: listCandidates,
-  isAnalyzed: candidate => hasLocalAutomixAnalysis(candidate.trackId, candidate.identity),
+  resolveIdentity: readLocalIdentity,
+  isAnalyzed: candidate => hasBackgroundAnalysis(candidate.trackId, candidate.identity),
   analyze: async (candidate, signal) =>
     !!await analyzeAudioForAutomix(candidate.trackId, candidate.filePath, candidate.duration, signal, true),
   delay: () => isPlaying() ? 5000 : 1500,
@@ -48,6 +47,10 @@ export function setupLocalAudioAnalysisIPC(readPlaying: () => boolean): void {
   ipcMain.handle('offline:startAudit', () => downloadAudit.start());
   ipcMain.handle('offline:cancelAudit', () => downloadAudit.cancel());
   ipcMain.handle('smartDjBackground:status', () => smartDjPreAnalyzer.getStatus());
+  ipcMain.handle('smartDjBackground:setPaused', (_event, paused: boolean) => {
+    if (typeof paused !== 'boolean') throw new Error('Invalid background pause setting');
+    return smartDjPreAnalyzer.setPaused(paused);
+  });
   ipcMain.handle('smartDjBackground:setEnabled', (_event, enabled: boolean) => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid background analysis setting');
     updateSettings({ smartDjBackgroundAnalysis: enabled });

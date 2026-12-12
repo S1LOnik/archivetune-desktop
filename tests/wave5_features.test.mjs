@@ -431,9 +431,61 @@ test('Smart DJ analyzes a local file with unknown duration and stores BPM, Camel
   assert.ok(analysis);
   assert.ok(Math.abs(analysis.bpm - 120) < 4, `BPM was ${analysis.bpm}`);
   assert.equal(analysis.camelotKey, '8B');
+  assert.equal(analysis.phraseDurationMs, Math.round(analysis.beatIntervalMs * 16));
+  const stored = JSON.parse(await readFile(path.join(root, 'automix_analysis', 'v3-' + createHash('md5').update(analysis.trackId).digest('hex') + '.json'), 'utf8'));
+  assert.deepEqual(stored, analysis);
   assert.ok(analysis.introCueMs >= 230 && analysis.introCueMs <= 400, `intro cue was ${analysis.introCueMs}`);
   assert.ok(analysis.outroCueMs >= 11_900 && analysis.outroCueMs <= 12_050, `outro cue was ${analysis.outroCueMs}`);
   assert.equal(analysis.durationMs, 13_000);
   assert.equal(hasLocalAutomixAnalysis('test-local-c-major', localAudioIdentity(file)), true);
   assert.equal(hasLocalAutomixAnalysis('test-local-c-major', 'file-replaced'), false);
+});
+
+test('GitHub canonical fallback strips edge tags and checks duration across bucket boundaries', async () => {
+  const title = 'Посреди ночи';
+  const artist = 'DJ Ёлка';
+  const payload = { ...pipelineRecord, track: { ...pipelineRecord.track, title, artist, duration_ms: 181000 } };
+  const bytes = Buffer.from(JSON.stringify(payload));
+  const file = trackPath(bytes);
+  const key = 'meta:посреди ночи|dj ёлка|90';
+  const archive = new LyricsArchive(path.join(root, 'wave18-canonical.jsonl'), async url => {
+    if (url.endsWith('/index.json')) return { schema_version: 1, keys: { [key]: file } };
+    if (url.endsWith(file)) return bytes;
+    return null;
+  });
+  const query = { title: 'Посреди ночи (Nightcore)', artist: 'DJ ЁЛКА - Topic', duration: 179 };
+  assert.equal(await archive.lookup({ ...query, duration: 178.99 }, repo), undefined);
+  assert.equal((await archive.lookup(query, repo)).title, title);
+  for (const variant of ['[Nightcore] Посреди ночи', 'Посреди ночи (Slowed + Reverb)',
+    'Посреди ночи - Sped‑Up', 'Посреди ночи [ускоренная версия]', 'DJ Ёлка — Посреди ночи (Remix)']) {
+    assert.equal(archive.lookupLocal({ ...query, title: variant })?.title, title, variant);
+  }
+  for (const changes of [{ duration: 0 }, { duration: 140 }, { artist: 'Other' }, { artist: '' },
+    { artist: 'DJ Ёлка & Other' }, { title: 'Посреди ночи (Part II)' }, { title: 'Посреди ночи (Live Remix)' },
+    { title: 'Пoсреди ночи (Nightcore)' }]) {
+    assert.equal(archive.lookupLocal({ ...query, ...changes }), undefined, JSON.stringify(changes));
+  }
+});
+
+test('legacy GitHub shards accept a Nightcore prefix and reject mismatched artists and tempos', async () => {
+  const original = { title: "I can't stop", artist: 'Mixed Мир', duration: 180, plainLyrics: 'Original' };
+  const [key] = lyricsArchiveKeys(original);
+  const archive = new LyricsArchive(path.join(root, 'wave18-legacy.jsonl'), async url =>
+    url.endsWith('/index/' + lyricsArchiveShard(key) + '.json')
+      ? { [key]: [{ ...original, artist: 'Different' }, original] } : null);
+  const query = { title: 'nightcore - I can’t stop', artist: 'Mixed Мир (Sped Up)', duration: 180 };
+  assert.equal(await archive.lookup({ ...query, duration: 135 }, repo), undefined);
+  assert.equal(await archive.lookup({ ...query, artist: 'Different' }, repo), undefined);
+  assert.equal((await archive.lookup(query, repo)).plainLyrics, 'Original');
+});
+
+test('legacy folding cannot merge distinct Cyrillic spellings or short clips at different speeds', async () => {
+  const source = { title: 'Мой мир', artist: 'DJ One', duration: 12, plainLyrics: 'Short song' };
+  const [key] = lyricsArchiveKeys(source);
+  const archive = new LyricsArchive(path.join(root, 'wave18-short.jsonl'), async url =>
+    url.endsWith('/index/' + lyricsArchiveShard(key) + '.json') ? { [key]: source } : null);
+  const query = { ...source, title: 'Мой мир (Nightcore)' };
+  assert.equal(await archive.lookup({ ...query, title: 'Мои мир (Nightcore)' }, repo), undefined);
+  assert.equal(await archive.lookup({ ...query, duration: 10 }, repo), undefined);
+  assert.equal((await archive.lookup(query, repo)).title, source.title);
 });

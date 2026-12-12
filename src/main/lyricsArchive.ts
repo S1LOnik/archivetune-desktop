@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeLyricsText } from '../shared/lyricsSearch';
+import { archiveLyricsMetadata, archiveSpelling, normalizeLyricsText } from '../shared/lyricsSearch';
 import { normalizeLyricsGithubRepo } from '../shared/lyricsArchiveConfig';
 import { parsePipelineLyrics, pipelineMetadataKeys, pipelineTrackPath, type PipelineLyricsRecord } from './pipelineLyrics';
 
@@ -52,7 +52,10 @@ function recordKeys(yt: string | undefined, sp: string | undefined, isrc: string
 }
 
 export function lyricsArchiveKeys(track: LyricsTrack): string[] {
-  return recordKeys(youtubeId(track.id), spotifyId(track.spotifyUri) || spotifyId(track.id), isrcId(track.isrc), track.title, track.artist);
+  const keys = recordKeys(youtubeId(track.id), spotifyId(track.spotifyUri) || spotifyId(track.id), isrcId(track.isrc), track.title, track.artist);
+  const alias = archiveLyricsMetadata(track.title, track.artist);
+  if (alias) keys.push(...recordKeys(undefined, undefined, undefined, alias.title, alias.artist));
+  return [...new Set(keys)];
 }
 
 function lyricsRecordKeys(record: LyricsArchiveRecord): string[] {
@@ -71,13 +74,23 @@ function durationDistance(a: number, b: number): number {
   return a > 0 && b > 0 ? Math.abs(a - b) : Infinity;
 }
 
-function bestMatch(records: readonly LyricsArchiveRecord[], key: string, duration: number): LyricsArchiveRecord | undefined {
+function matchesSpelling(track: LyricsTrack, record: LyricsArchiveRecord): boolean {
+  const title = archiveSpelling(record.title);
+  const artist = archiveSpelling(record.artist);
+  if (archiveSpelling(track.title) === title && archiveSpelling(track.artist) === artist) return true;
+  const alias = archiveLyricsMetadata(track.title, track.artist);
+  return !!alias && archiveSpelling(alias.title) === title && archiveSpelling(alias.artist) === artist;
+}
+
+function bestMatch(records: readonly LyricsArchiveRecord[], key: string, track: LyricsTrack): LyricsArchiveRecord | undefined {
   let best: LyricsArchiveRecord | undefined;
   let distance = Infinity;
   for (const record of records) {
     if (!lyricsRecordKeys(record).includes(key)) continue;
-    const gap = durationDistance(record.duration, duration);
-    if (key.startsWith('meta:') && gap > 2) continue;
+    const gap = durationDistance(record.duration, track.duration);
+    if (!/^(?:yt|sp|isrc):/.test(key)) {
+      if (gap > 2 || gap > track.duration * 0.05 || !matchesSpelling(track, record)) continue;
+    }
     if (!best || gap < distance) {
       best = record;
       distance = gap;
@@ -259,7 +272,7 @@ export class LyricsArchive {
   lookupLocal(track: LyricsTrack, exactOnly = false): LyricsArchiveRecord | undefined {
     for (const key of this.lookupKeys(track)) {
       if (exactOnly && !/^(?:yt|sp|isrc):/.test(key)) continue;
-      const record = bestMatch(this.byKey.get(key) ?? [], key, track.duration);
+      const record = bestMatch(this.byKey.get(key) ?? [], key, track);
       if (record) return record;
     }
     return undefined;
@@ -268,8 +281,14 @@ export class LyricsArchive {
   private lookupKeys(track: LyricsTrack): string[] {
     const keys = lyricsArchiveKeys(track);
     const exact = keys.filter(key => !key.startsWith('meta:'));
-    return [...exact, ...pipelineMetadataKeys(track.title, track.artist, Math.round(track.duration * 1000)),
-      ...keys.filter(key => key.startsWith('meta:'))];
+    const ms = Math.round(track.duration * 1000);
+    const primary = pipelineMetadataKeys(track.title, track.artist, ms);
+    const metadata = keys.filter(key => key.startsWith('meta:'));
+    const alias = archiveLyricsMetadata(track.title, track.artist);
+    const fallback = alias && (alias.title !== track.title || alias.artist !== track.artist)
+      ? [ms, ms - 2000, ms + 2000].flatMap(time => pipelineMetadataKeys(alias.title, alias.artist, time))
+      : [];
+    return [...new Set([...exact, ...primary, ...metadata.slice(0, 1), ...fallback, ...metadata.slice(1)])];
   }
 
   private canonicalFile(url: string): Promise<unknown> {
@@ -294,7 +313,7 @@ export class LyricsArchive {
     return entry.contents;
   }
 
-  private async lookupCanonical(repo: string, keys: string[]): Promise<LyricsArchiveRecord | undefined> {
+  private async lookupCanonical(repo: string, keys: string[], track: LyricsTrack): Promise<LyricsArchiveRecord | undefined> {
     if (!keys.length) return;
     const bases = ['lyrics-db', 'HEAD'].map(ref => `https://raw.githubusercontent.com/${repo}/${ref}`);
     const indexes = bases.map(base => this.canonicalFile(`${base}/index.json`));
@@ -305,7 +324,7 @@ export class LyricsArchive {
         const file = Object.hasOwn(entries, key) && entries[key];
         if (!pipelineTrackPath(file)) return;
         const record = await this.canonicalFile(`${bases[index]}/${file}`) as LyricsArchiveRecord | null;
-        return record && lyricsRecordKeys(record).includes(key) ? record : undefined;
+        return record ? bestMatch([record], key, track) : undefined;
       }));
     });
     const matches = await Promise.all(candidates);
@@ -356,7 +375,7 @@ export class LyricsArchive {
     const repo = githubRepo && normalizeLyricsGithubRepo(githubRepo);
     if (local || !repo) return local ?? this.lookupLocal(track);
     const localMetadata = this.lookupLocal(track);
-    const canonical = await this.lookupCanonical(repo, this.lookupKeys(track));
+    const canonical = await this.lookupCanonical(repo, this.lookupKeys(track), track);
     const imported = this.lookupLocal(track, true);
     if (imported) return imported;
     if (canonical) return this.remember(canonical);
@@ -364,9 +383,9 @@ export class LyricsArchive {
     const shards = await Promise.all(keys.map(key => this.getShard(repo, lyricsArchiveShard(key))));
     // An import or parallel lookup may have filled the local database while GitHub was responding.
     for (const [index, key] of keys.entries()) {
-      const filled = bestMatch(this.byKey.get(key) ?? [], key, track.duration);
+      const filled = bestMatch(this.byKey.get(key) ?? [], key, track);
       if (filled) return filled;
-      const record = bestMatch(shards[index]?.get(key) ?? [], key, track.duration);
+      const record = bestMatch(shards[index]?.get(key) ?? [], key, track);
       if (!record) continue;
       return this.remember(record);
     }

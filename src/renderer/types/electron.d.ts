@@ -372,6 +372,7 @@ declare global {
         cancelAudit: () => Promise<DownloadAuditStatus>;
       };
       smartDjBackground: {
+        setPaused: (paused: boolean) => Promise<SmartDjBackgroundStatus>;
         status: () => Promise<SmartDjBackgroundStatus>;
         setEnabled: (enabled: boolean) => Promise<SmartDjBackgroundStatus>;
       };
