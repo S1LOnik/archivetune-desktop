@@ -7,23 +7,41 @@ export type AcousticAuditVerdict =
   | 'SUSPECTED_TRANSCODE'
   | 'UNKNOWN';
 
-export const acousticAuditFilters = ['All', 'Verified', 'Suspected', 'Lossy'] as const;
-export type AcousticAuditFilter = typeof acousticAuditFilters[number];
+export type DownloadVerdict = 'Authentic Hi-Res' | 'Authentic CD' | 'Upsampled or Fake FLAC'
+  | 'Lossy' | 'Downgraded' | 'Inconclusive';
 
-export function acousticAuditCategory(verdict?: AcousticAuditVerdict): Exclude<AcousticAuditFilter, 'All'> | undefined {
-  switch (verdict) {
+export interface DownloadAudit {
+  verdict: DownloadVerdict;
+  sampleRate: number;
+  bitDepth: number | null;
+  cutoffHz: number;
+  scannedAt: number;
+  fileMtime: number;
+  identity: string;
+}
+
+export function downloadVerdict(report: AcousticAuditResult): DownloadVerdict {
+  if (report.declaredLossless === false || report.verdict === 'HIGH_QUALITY_LOSSY') return 'Lossy';
+  switch (report.verdict) {
     case 'TRUE_LOSSLESS':
-    case 'VERIFIED_LOSSLESS': return 'Verified';
+    case 'VERIFIED_LOSSLESS':
+      // A CD-bandwidth signal in a high-rate container may have been upsampled.
+      if (report.sampleRate > 48000 && report.cutoffHz <= 22050) return 'Upsampled or Fake FLAC';
+      return report.sampleRate > 48000 || (report.bitDepth ?? 0) > 16 ? 'Authentic Hi-Res' : 'Authentic CD';
     case 'SUSPECTED_FAKE':
-    case 'UPSCALED_LOSSY':
-    case 'SUSPECTED_TRANSCODE': return 'Suspected';
-    case 'HIGH_QUALITY_LOSSY': return 'Lossy';
-    default: return undefined;
+    case 'UPSCALED_LOSSY': return 'Upsampled or Fake FLAC';
+    case 'SUSPECTED_TRANSCODE': return 'Downgraded';
+    default: return 'Inconclusive';
   }
 }
 
-export function matchesAcousticAuditFilter(filter: AcousticAuditFilter, verdict?: AcousticAuditVerdict): boolean {
-  return filter === 'All' || acousticAuditCategory(verdict) === filter;
+export const acousticAuditFilters = ['All', 'Verified Lossless', 'Fake / Downgraded'] as const;
+export type AcousticAuditFilter = typeof acousticAuditFilters[number];
+
+export function matchesAcousticAuditFilter(filter: AcousticAuditFilter, verdict?: DownloadVerdict): boolean {
+  if (filter === 'All') return true;
+  if (filter === 'Verified Lossless') return verdict === 'Authentic Hi-Res' || verdict === 'Authentic CD';
+  return verdict === 'Upsampled or Fake FLAC' || verdict === 'Downgraded';
 }
 
 export interface AcousticSpectrogram {

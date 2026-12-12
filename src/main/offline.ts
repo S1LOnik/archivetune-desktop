@@ -8,7 +8,8 @@ import { readArtwork } from './artwork';
 import { pathToFileURL } from 'url';
 import { saveResolvedAudio } from './downloadRouting';
 import type { SmartStreamResolution } from './providers';
-import type { AcousticAuditVerdict } from '../shared/acousticAudit';
+import { localAudioIdentity } from './audioFileIdentity';
+import type { AcousticAuditVerdict, DownloadAudit } from '../shared/acousticAudit';
 
 export interface OfflineEntry {
   track: PersistedTrack;
@@ -16,6 +17,7 @@ export interface OfflineEntry {
   bytes: number;
   savedAt: number;
   lastAccessed?: number;
+  audit?: DownloadAudit;
   acousticVerdict?: AcousticAuditVerdict;
 }
 
@@ -40,17 +42,24 @@ export class OfflineLibrary {
   find(id: string): OfflineEntry | null {
     const entry = this.entries[this.key(id)];
     if (!entry || path.dirname(entry.filePath) !== this.root || !fs.existsSync(entry.filePath)) return null;
+    if (!entry.audit || entry.audit.identity !== localAudioIdentity(entry.filePath)) {
+      delete entry.audit;
+      delete entry.acousticVerdict;
+    }
     return entry;
   }
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
   }
-  recordAcousticVerdict(entry: OfflineEntry, verdict: AcousticAuditVerdict): boolean {
-    if (this.find(entry.track.id) !== entry) return false;
+  recordAcousticVerdict(entry: OfflineEntry, result: { verdict: AcousticAuditVerdict; audit: DownloadAudit }): boolean {
+    if (this.find(entry.track.id) !== entry || localAudioIdentity(entry.filePath) !== result.audit.identity) return false;
     const previous = entry.acousticVerdict;
-    entry.acousticVerdict = verdict;
+    const previousAudit = entry.audit;
+    entry.audit = result.audit;
+    entry.acousticVerdict = result.verdict;
     try { this.persist(); }
     catch (error) {
+      entry.audit = previousAudit;
       entry.acousticVerdict = previous;
       throw error;
     }

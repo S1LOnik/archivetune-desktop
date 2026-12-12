@@ -1,3 +1,6 @@
+import { setImmediate as yieldToPlayer } from 'node:timers/promises';
+import { audioFileStamp } from './audioFileIdentity';
+import { downloadVerdict, type AcousticAuditVerdict, type DownloadAudit } from '../shared/acousticAudit';
 import { ipcMain } from 'electron';
 import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjCandidate } from './backgroundAudioAnalysis';
 import { analyzeAudioForAutomix, auditTrackAcousticQuality, hasLocalAutomixAnalysis, localAudioIdentity } from './automix';
@@ -7,9 +10,17 @@ import { getPlaybackCache } from './playbackCache';
 
 let isPlaying = () => false;
 
-function listCandidates(): SmartDjCandidate[] {
+async function listCandidates(signal: AbortSignal): Promise<SmartDjCandidate[]> {
   const candidates = new Map<string, SmartDjCandidate>();
-  for (const { track, filePath } of [...getOfflineLibrary().list(), ...getPlaybackCache().list()]) {
+  const files = [
+    ...getOfflineLibrary().list(),
+    ...getDb().localTracks.map(track => ({ track, filePath: track.path })),
+    ...getPlaybackCache().list(),
+  ];
+  for (const [index, { track, filePath }] of files.entries()) {
+    if (index && index % 32 === 0) await yieldToPlayer();
+    if (signal.aborted || isPlaying()) break;
+    if (!filePath) continue;
     if (candidates.has(track.id)) continue;
     const identity = localAudioIdentity(filePath);
     if (identity) candidates.set(track.id, { trackId: track.id, filePath, duration: track.duration, identity });
@@ -22,15 +33,25 @@ export const smartDjPreAnalyzer = new SmartDjPreAnalyzer({
   isAnalyzed: candidate => hasLocalAutomixAnalysis(candidate.trackId, candidate.identity),
   analyze: async (candidate, signal) =>
     !!await analyzeAudioForAutomix(candidate.trackId, candidate.filePath, candidate.duration, signal, true),
+  busy: () => isPlaying(),
   delay: () => isPlaying() ? 5000 : 1500,
 });
 
-const downloadAudit = new DownloadAuditBatch<OfflineEntry>({
-  list: () => getOfflineLibrary().list(),
+const downloadAudit = new DownloadAuditBatch<OfflineEntry, { verdict: AcousticAuditVerdict; audit: DownloadAudit }>({
+  list: () => getOfflineLibrary().list().filter(entry => !entry.audit),
+  delay: () => isPlaying() ? 2000 : 250,
   audit: async (entry, signal) => {
-    const original = localAudioIdentity(entry.filePath);
+    const stamp = audioFileStamp(entry.filePath);
+    if (!stamp) return;
     const result = await auditTrackAcousticQuality(entry.filePath, signal);
-    return original && original === localAudioIdentity(entry.filePath) ? result?.verdict : undefined;
+    if (!result || signal.aborted) return;
+    return {
+      verdict: result.verdict,
+      audit: {
+        ...stamp, verdict: downloadVerdict(result), sampleRate: result.sampleRate,
+        bitDepth: result.bitDepth || null, cutoffHz: result.cutoffHz, scannedAt: Date.now(),
+      },
+    };
   },
   save: (entry, verdict) => getOfflineLibrary().recordAcousticVerdict(entry, verdict),
   pauseOtherAnalysis: () => smartDjPreAnalyzer.pause(),

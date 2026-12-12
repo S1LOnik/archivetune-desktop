@@ -1,14 +1,15 @@
-import type { AcousticAuditVerdict } from '../shared/acousticAudit';
+import { setImmediate as yieldToPlayer, setTimeout as wait } from 'node:timers/promises';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../shared/localAudioAnalysis';
 
-export class DownloadAuditBatch<Entry> {
+export class DownloadAuditBatch<Entry, Result> {
   private status: DownloadAuditStatus = { phase: 'idle', total: 0, scanned: 0, failed: 0 };
   private controller?: AbortController;
 
   constructor(private options: {
     list: () => Entry[];
-    audit: (entry: Entry, signal: AbortSignal) => Promise<AcousticAuditVerdict | undefined>;
-    save: (entry: Entry, verdict: AcousticAuditVerdict) => boolean;
+    audit: (entry: Entry, signal: AbortSignal) => Promise<Result | undefined>;
+    save: (entry: Entry, verdict: Result) => boolean;
+    delay?: () => number;
     pauseOtherAnalysis?: () => () => void;
   }) {}
 
@@ -38,6 +39,10 @@ export class DownloadAuditBatch<Entry> {
     const resume = this.options.pauseOtherAnalysis?.();
     try {
       for (const entry of entries) {
+        if (this.status.scanned && this.options.delay) {
+          await wait(this.options.delay(), undefined, { signal }).catch(() => {});
+        }
+        if (signal.aborted) break;
         let saved = false;
         try {
           const verdict = await this.options.audit(entry, signal);
@@ -68,10 +73,11 @@ export class SmartDjPreAnalyzer {
   private timer?: ReturnType<typeof setTimeout>;
   private enabled = false;
   private pauses = 0;
-  private failures = new Set<string>();
+  private pending: SmartDjCandidate[] = [];
 
   constructor(private options: {
-    list: () => SmartDjCandidate[];
+    list: (signal: AbortSignal) => SmartDjCandidate[] | Promise<SmartDjCandidate[]>;
+    busy?: () => boolean;
     isAnalyzed: (candidate: SmartDjCandidate) => boolean;
     analyze: (candidate: SmartDjCandidate, signal: AbortSignal) => Promise<boolean>;
     delay: () => number;
@@ -84,7 +90,7 @@ export class SmartDjPreAnalyzer {
     if (enabled === this.enabled) return this.getStatus();
     this.enabled = enabled;
     this.clearTimer();
-    this.failures.clear();
+    this.pending = [];
     if (!enabled) {
       this.running?.abort();
       this.status = { phase: 'off', total: 0, analyzed: 0, failed: 0 };
@@ -126,42 +132,59 @@ export class SmartDjPreAnalyzer {
   }
 
   private async step(): Promise<void> {
-    let entries: SmartDjCandidate[];
-    try { entries = this.options.list(); }
-    catch {
-      this.schedule(this.options.rescanDelay ?? 15000);
-      return;
-    }
-    const identities = new Set(entries.map(entry => entry.identity));
-    for (const identity of this.failures) {
-      if (!identities.has(identity)) this.failures.delete(identity);
-    }
-    const remaining = entries.filter(entry => !this.options.isAnalyzed(entry));
-    const candidate = remaining.find(entry => !this.failures.has(entry.identity));
-    this.status = {
-      phase: candidate ? 'analyzing' : 'complete',
-      total: entries.length,
-      analyzed: entries.length - remaining.length,
-      failed: remaining.filter(entry => this.failures.has(entry.identity)).length,
-    };
-    if (!candidate) {
-      this.schedule(this.options.rescanDelay ?? 15000);
+    if (this.options.busy?.()) {
+      this.status.phase = 'paused';
+      this.schedule();
       return;
     }
     const controller = new AbortController();
+    const { signal } = controller;
     this.running = controller;
-    let analyzed = false;
-    try { analyzed = await this.options.analyze(candidate, controller.signal); }
-    catch { /* The next file can still be analyzed. */ }
-    this.running = undefined;
-    if (!controller.signal.aborted) {
-      this.status.phase = 'waiting';
-      if (analyzed) this.status.analyzed++;
-      else {
-        this.failures.add(candidate.identity);
-        this.status.failed++;
+    let nextDelay: number | undefined;
+    try {
+      // Take one snapshot per pass. Avoid re-reading the entire library for each track.
+      if (!this.pending.length) {
+        const list = this.options.list(signal);
+        const entries = Array.isArray(list) ? list : await list;
+        if (signal.aborted) return;
+        const pending: SmartDjCandidate[] = [];
+        for (const [index, entry] of entries.entries()) {
+          if (index && index % 32 === 0) await yieldToPlayer();
+          if (signal.aborted || this.options.busy?.()) return;
+          if (!this.options.isAnalyzed(entry)) pending.push(entry);
+        }
+        this.pending = pending.reverse();
+        this.status = { phase: 'waiting', total: entries.length, analyzed: entries.length - this.pending.length, failed: 0 };
       }
+      while (this.pending.length) {
+        if (this.options.busy?.()) {
+          this.status.phase = 'paused';
+          return;
+        }
+        const candidate = this.pending[this.pending.length - 1];
+        if (this.options.isAnalyzed(candidate)) {
+          this.pending.pop();
+          this.status.analyzed++;
+          continue;
+        }
+        this.status.phase = 'analyzing';
+        let analyzed = false;
+        try { analyzed = await this.options.analyze(candidate, signal); }
+        catch { /* Retry failed files on a later pass. */ }
+        if (signal.aborted) return;
+        this.pending.pop();
+        if (analyzed) this.status.analyzed++;
+        else this.status.failed++;
+        this.status.phase = 'waiting';
+        if (this.pending.length) return;
+      }
+      this.status.phase = 'complete';
+      nextDelay = this.options.rescanDelay ?? 15000;
+    } catch {
+      nextDelay = this.options.rescanDelay ?? 15000;
+    } finally {
+      this.running = undefined;
+      this.schedule(nextDelay);
     }
-    this.schedule();
   }
 }

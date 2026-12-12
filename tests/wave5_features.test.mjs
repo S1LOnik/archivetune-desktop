@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
@@ -33,7 +33,7 @@ const {
 const { GITHUB_FETCH_TIMEOUT_MS, LyricsArchive, lyricsArchiveKeys, lyricsArchiveShard, parseLyricsArchive } = require('../dist/main/lyricsArchive.js');
 const { OfflineLibrary, setupOfflineIPC } = require('../dist/main/offline.js');
 const { setupLocalAudioAnalysisIPC, stopLocalAudioAnalysis } = require('../dist/main/localAudioAnalysis.js');
-const { analyzeAudioForAutomix, hasLocalAutomixAnalysis, localAudioIdentity } = require('../dist/main/automix.js');
+const { auditTrackAcousticQuality, analyzeAudioForAutomix, hasLocalAutomixAnalysis, localAudioIdentity } = require('../dist/main/automix.js');
 const { matchesAcousticAuditFilter } = require('../dist/shared/acousticAudit.js');
 test.after(() => {
   __resetDbCacheForTests();
@@ -449,8 +449,17 @@ test('batch audit saves verdicts for downloads and restores the filter category 
   const persisted = new OfflineLibrary(path.join(root, 'offline-audio')).list();
   assert.equal(persisted.length, initial.total);
   assert.ok(persisted.every(entry => entry.acousticVerdict === 'HIGH_QUALITY_LOSSY'));
-  assert.deepEqual(persisted.filter(entry => matchesAcousticAuditFilter('Verified', entry.acousticVerdict)), []);
-  assert.equal(persisted.filter(entry => matchesAcousticAuditFilter('Lossy', entry.acousticVerdict)).length, 2);
+  assert.ok(persisted.every(entry => entry.audit.verdict === 'Lossy' && entry.audit.sampleRate > 0
+    && entry.audit.scannedAt > 0 && entry.audit.fileMtime > 0 && Number.isFinite(entry.audit.cutoffHz)));
+  assert.deepEqual(persisted.filter(entry => matchesAcousticAuditFilter('Verified Lossless', entry.audit.verdict)), []);
+  assert.equal(handlers.get('offline:startAudit')().total, 0);
+  const changed = persisted[0];
+  const future = new Date(changed.audit.fileMtime + 5000);
+  await utimes(changed.filePath, future, future);
+  const restarted = new OfflineLibrary(path.join(root, 'offline-audio')).list();
+  assert.equal(restarted.filter(entry => entry.audit).length, 1);
+  assert.equal(restarted.find(entry => entry.filePath === changed.filePath).acousticVerdict, undefined);
+  assert.equal(handlers.get('offline:startAudit')().total, 1);
 });
 
 test('Smart DJ analyzes a local file with unknown duration and stores BPM, Camelot key, and cues', async () => {
@@ -467,4 +476,29 @@ test('Smart DJ analyzes a local file with unknown duration and stores BPM, Camel
   assert.equal(analysis.durationMs, 13_000);
   assert.equal(hasLocalAutomixAnalysis('test-local-c-major', localAudioIdentity(file)), true);
   assert.equal(hasLocalAutomixAnalysis('test-local-c-major', 'file-replaced'), false);
+});
+
+test('native FLAC and Matroska fallback audits preserve high-resolution audio metadata', async () => {
+  const file = path.join(root, 'hires.flac');
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'anoisesrc=r=96000:d=1:seed=8',
+    '-c:a', 'flac', '-sample_fmt', 's32', file]);
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-c:a', 'copy', file + '.mka']);
+  for (const input of [file, file + '.mka']) {
+    const report = await auditTrackAcousticQuality(input, new AbortController().signal);
+    assert.equal(report.sampleRate, 96000);
+    assert.equal(report.bitDepth, 24);
+    assert.ok(report.cutoffHz > 30000);
+    assert.equal(report.spectrogram, undefined);
+  }
+});
+
+test('Smart DJ caches phrase cues on the detected grid for longer tracks', async () => {
+  const file = path.join(root, 'phrases.wav');
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+    "aevalsrc='sin(2*PI*440*t)*lt(mod(t,0.5),0.075)':s=22050:d=42", file]);
+  const analysis = await analyzeAudioForAutomix('phrases', file, 42, new AbortController().signal, true);
+  assert.ok(analysis.introPhraseMs >= analysis.introCueMs);
+  assert.ok(analysis.outroPhraseMs < analysis.outroCueMs);
+  const phrases = (analysis.outroPhraseMs - analysis.introPhraseMs) / (16 * analysis.beatIntervalMs);
+  assert.ok(phrases >= 0.99 && Math.abs(phrases - Math.round(phrases)) < 0.001);
 });

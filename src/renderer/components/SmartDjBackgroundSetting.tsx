@@ -4,7 +4,7 @@ import type { SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 const phaseLabel: Record<SmartDjBackgroundStatus['phase'], string> = {
   off: 'Off',
   waiting: 'Waiting',
-  paused: 'Paused for other audio work',
+  paused: 'Paused for playback or audit',
   analyzing: 'Analyzing',
   complete: 'Up to date',
 };
@@ -45,7 +45,7 @@ export default function SmartDjBackgroundSetting() {
       className="flex w-full items-center justify-between gap-3 text-left disabled:opacity-60">
       <div>
         <p className="text-xs font-bold text-on-surface">Smart DJ Background Analysis</p>
-        <p className="text-[11px] text-on-surface-variant">Prepare BPM, musical key, and transition cues for saved and cached tracks</p>
+        <p className="text-[11px] text-on-surface-variant">Analyze BPM, Camelot key, and phrase cues for downloads and local music while idle.</p>
       </div>
       <span className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold ${enabled ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'}`}>
         {enabled ? 'On' : 'Off'}

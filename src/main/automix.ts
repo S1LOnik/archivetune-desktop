@@ -10,6 +10,8 @@
  * - acoustics/AcousticQualityAuditor.kt
  */
 
+import { localAudioIdentity } from './audioFileIdentity';
+export { localAudioIdentity } from './audioFileIdentity';
 import { app } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -26,16 +28,22 @@ function lowerPriority(pid?: number): void {
   try { os.setPriority(pid, os.constants.priority.PRIORITY_LOW); } catch { /* The process may already have exited. */ }
 }
 
-function probeLocalAudio(filePath: string, signal?: AbortSignal, lowPriority = false): Promise<{ duration?: number; codec?: string }> {
+function probeLocalAudio(filePath: string, signal?: AbortSignal, lowPriority = false): Promise<{ duration?: number; codec?: string; sampleRate?: number; bitDepth?: number }> {
   if (signal?.aborted) return Promise.resolve({});
   return new Promise(resolve => {
-    const args = ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name:format=duration', '-of', 'json', filePath];
+    const args = ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bits_per_raw_sample,bits_per_sample:format=duration', '-of', 'json', filePath];
     const child = execFile('ffprobe', args, { maxBuffer: 64 * 1024, timeout: 5000, signal }, (error, stdout) => {
       if (error || signal?.aborted) return resolve({});
       try {
         const info = JSON.parse(stdout);
         const duration = Number(info.format?.duration);
-        resolve({ duration: Number.isFinite(duration) && duration > 0 ? duration : undefined, codec: info.streams?.[0]?.codec_name });
+        const stream = info.streams?.[0];
+        resolve({
+          duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
+          codec: stream?.codec_name,
+          sampleRate: Number(stream?.sample_rate) || undefined,
+          bitDepth: Number(stream?.bits_per_raw_sample) || Number(stream?.bits_per_sample) || undefined,
+        });
       } catch { resolve({}); }
     });
     if (lowPriority) lowerPriority(child.pid);
@@ -81,6 +89,8 @@ export interface AutoMixAnalysis {
   camelotKey: string | null;
   introCueMs: number;
   outroCueMs: number;
+  introPhraseMs?: number;
+  outroPhraseMs?: number;
   localFileIdentity?: string;
   trailingSilenceMs: number;
   energyCurve: number[]; // sampled every 500ms
@@ -122,12 +132,18 @@ function automixCacheFile(trackId: string, version = 3): string {
   return path.join(getAutomixStoreDir(), `v${version}-${safeHash}.json`);
 }
 
-export function localAudioIdentity(filePath: string): string | undefined {
-  try {
-    const stat = fs.statSync(filePath);
-    if (stat.isFile()) return JSON.stringify([filePath, stat.ino, stat.size, stat.mtimeMs]);
-  } catch { /* The file may have been removed from the cache. */ }
-  return undefined;
+// Estimate four-bar phrase boundaries from the detected beat grid. Keep the
+// measured onset and end separately for short tracks and non-beatmatched fades.
+function addPhraseCues(track: AutoMixAnalysis): void {
+  const beat = track.beatIntervalMs;
+  if (!(beat > 0) || track.beatConfidence < 0.45) return;
+  const first = track.firstDownbeatMs;
+  const intro = first + Math.max(0, Math.ceil((track.introCueMs - first) / beat)) * beat;
+  const phrase = beat * 16;
+  const count = Math.floor((track.outroCueMs - intro) / phrase);
+  if (count < 2) return;
+  track.introPhraseMs = Math.round(intro);
+  track.outroPhraseMs = Math.round(intro + (count - 1) * phrase);
 }
 
 function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {
@@ -136,6 +152,7 @@ function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {
   try {
     const disk = JSON.parse(fs.readFileSync(automixCacheFile(trackId), 'utf-8')) as AutoMixAnalysis;
     if (disk.trackId === trackId && Array.isArray(disk.energyCurve) && Number.isFinite(disk.outroCueMs)) {
+      addPhraseCues(disk);
       analysisCache.set(trackId, disk);
       return disk;
     }
@@ -207,6 +224,8 @@ export async function analyzeAudioForAutomix(
     localFileIdentity: identity,
     isUsable: features.bpm >= 55 && features.bpm <= 200 && features.energyCurve.length >= 4,
   };
+
+  addPhraseCues(result);
 
   // Keep the result from a downloaded file if foreground stream analysis just finished too.
   const latest = getAutomixAnalysis(trackId);
@@ -329,7 +348,7 @@ export const AutoMixPlanner = {
         transitionStartMs: startMs,
         transitionEndMs: startMs + finalFadeMs,
         fadeMs: finalFadeMs,
-        incomingCueMs: nxt.onsetMs,
+        incomingCueMs: nxt.introPhraseMs ?? nxt.onsetMs,
         incomingPlaybackRate: rateAlignment,
         bassSwap: true,
         bassSwapFraction: quietFrac,
@@ -820,7 +839,8 @@ export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?
   } catch {
     // Decode the original source through FFmpeg when native file audit fails.
   }
-  const sampleRate = 44100;
+  const info = signal && localPath ? await probeLocalAudio(localPath, signal, true) : undefined;
+  const sampleRate = info?.sampleRate || native?.sampleRate || 44100;
   let startSec = 15;
   if (signal?.aborted) return null;
   let samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, startSec, signal, !!signal);
@@ -832,12 +852,12 @@ export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?
   try {
     const decoded = await runAudioDsp({ kind: 'audit', samples, sampleRate, startSec, verdictOnly: !!signal }, signal);
     if (signal && localPath) {
-      const { codec } = await probeLocalAudio(localPath, signal, true);
+      const codec = info?.codec ?? native?.codec;
       if (signal.aborted) return null;
       if (codec && /^(?:aac|ac3|eac3|mp[123]|opus|vorbis|wmav[12])$/.test(codec)) {
         return { ...decoded, codec, declaredLossless: false, verdict: 'HIGH_QUALITY_LOSSY', isTrueLossless: false };
       }
-      if (native?.verdict === 'UNKNOWN') return { ...native, ...decoded };
+      return { ...native, ...decoded, codec, bitDepth: info?.bitDepth ?? native?.bitDepth };
     }
     return native ? { ...native, spectrogram: decoded.spectrogram } : decoded;
   } catch (error) {

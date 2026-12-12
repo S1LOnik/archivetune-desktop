@@ -4,16 +4,64 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { DownloadAuditBatch, SmartDjPreAnalyzer } = require('../dist/main/backgroundAudioAnalysis.js');
-const { acousticAuditFilters, matchesAcousticAuditFilter } = require('../dist/shared/acousticAudit.js');
+const { downloadVerdict, acousticAuditFilters, matchesAcousticAuditFilter } = require('../dist/shared/acousticAudit.js');
 
 test('download filters cover verified, suspected, lossy and unscanned results', () => {
   const verdicts = [
     'TRUE_LOSSLESS', 'VERIFIED_LOSSLESS', 'UPSCALED_LOSSY', 'SUSPECTED_FAKE', 'SUSPECTED_TRANSCODE',
     'HIGH_QUALITY_LOSSY', 'UNKNOWN', undefined,
   ];
-  assert.deepEqual(acousticAuditFilters, ['All', 'Verified', 'Suspected', 'Lossy']);
-  const matching = acousticAuditFilters.map(filter => verdicts.filter(verdict => matchesAcousticAuditFilter(filter, verdict)));
-  assert.deepEqual(matching, [verdicts, verdicts.slice(0, 2), verdicts.slice(2, 5), verdicts.slice(5, 6)]);
+  const labels = verdicts.map(verdict => verdict && downloadVerdict({ verdict, sampleRate: 44100, bitDepth: 16 }));
+  assert.deepEqual(acousticAuditFilters, ['All', 'Verified Lossless', 'Fake / Downgraded']);
+  const matching = acousticAuditFilters.map(filter => verdicts.filter((_, i) => matchesAcousticAuditFilter(filter, labels[i])));
+  assert.deepEqual(matching, [verdicts, verdicts.slice(0, 2), verdicts.slice(2, 5)]);
+  assert.equal(labels[5], 'Lossy');
+  assert.equal(labels[4], 'Downgraded');
+  const flac = { verdict: 'TRUE_LOSSLESS', sampleRate: 96000, bitDepth: 24, codec: 'flac' };
+  assert.equal(downloadVerdict({ ...flac, cutoffHz: 35000 }), 'Authentic Hi-Res');
+  assert.equal(downloadVerdict({ ...flac, cutoffHz: 21800 }), 'Upsampled or Fake FLAC');
+  assert.equal(downloadVerdict({ ...flac, declaredLossless: false }), 'Lossy');
+});
+
+test('batch yields after each track and cancellation interrupts the delay', async () => {
+  const calls = [];
+  const batch = new DownloadAuditBatch({
+    list: () => [1, 2],
+    delay: () => 60000,
+    audit: async id => { calls.push(id); return 'TRUE_LOSSLESS'; },
+    save: () => true,
+  });
+  batch.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(batch.getStatus().scanned, 1);
+  batch.cancel();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [1]);
+  assert.equal(batch.getStatus().phase, 'cancelled');
+});
+
+test('idle queue defers library work during playback and skips cached tracks on resume', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  let playing = true;
+  const worker = new SmartDjPreAnalyzer({
+    list: () => [{ identity: 'cached' }, { identity: 'new' }],
+    isAnalyzed: entry => entry.identity === 'cached',
+    busy: () => playing,
+    delay: () => 100,
+    analyze: async entry => { calls.push(entry.identity); return true; },
+  });
+  worker.setEnabled(true);
+  t.mock.timers.tick(100);
+  assert.equal(worker.getStatus().phase, 'paused');
+  playing = false;
+  t.mock.timers.tick(99);
+  assert.deepEqual(calls, []);
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['new']);
+  assert.equal(worker.getStatus().analyzed, 2);
+  worker.setEnabled(false);
 });
 
 test('cancelling an audit retains completed verdicts, discards late results, and allows a new scan', async (t) => {

@@ -1,4 +1,4 @@
-import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
+import type { AcousticAuditResult, AcousticAuditVerdict, DownloadAudit } from '../../shared/acousticAudit';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 import type { UpdateState } from '../../shared/desktopUpdater';
 import type {
@@ -353,7 +353,7 @@ declare global {
       };
       offline: {
         find: (id: string) => Promise<{ filePath: string; track?: Track } | null>;
-        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; acousticVerdict?: AcousticAuditVerdict }>>;
+        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; audit?: DownloadAudit; acousticVerdict?: AcousticAuditVerdict }>>;
         save: (track: Track) => Promise<{ ok: boolean; error?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
         auditStatus: () => Promise<DownloadAuditStatus>;
