@@ -66,7 +66,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'daily',
     title: 'Audio Sources & Quality',
     description: 'Auto, Spotify, Tidal FLAC, Qobuz Hi-Res, YouTube Music, Deezer, SoundCloud',
-    keywords: ['sources', 'preferred source', 'tidal', 'qobuz', 'flac', 'hires', 'lossless', 'spotify', 'youtube', 'deezer', 'soundcloud', 'quality'],
+    keywords: ['accounts', 'apple music', 'yandex music', 'vk music', 'zvuk', 'storefront', 'token', 'sources', 'preferred source', 'tidal', 'qobuz', 'flac', 'hires', 'lossless', 'spotify', 'youtube', 'deezer', 'soundcloud', 'quality'],
   },
   {
     id: 'crossfade_smart_dj',

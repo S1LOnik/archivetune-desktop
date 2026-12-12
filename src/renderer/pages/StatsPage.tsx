@@ -28,6 +28,9 @@ const VALID_AUDIO_SOURCES = new Set<AudioSourceId>([
   'qobuz',
   'deezer',
   'jiosaavn',
+  'yandex',
+  'vk',
+  'zvuk',
   'apple',
   'youtube',
   'soundcloud',
@@ -45,6 +48,9 @@ function inferTrackSource(id: string, rawSource?: string | null): AudioSourceId 
   if (lower.startsWith('qobuz:')) return 'qobuz';
   if (lower.startsWith('deezer:')) return 'deezer';
   if (lower.startsWith('jiosaavn:')) return 'jiosaavn';
+  if (lower.startsWith('yandex:')) return 'yandex';
+  if (lower.startsWith('vk:')) return 'vk';
+  if (lower.startsWith('zvuk:')) return 'zvuk';
   if (lower.startsWith('apple:')) return 'apple';
   return 'youtube';
 }

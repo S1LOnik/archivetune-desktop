@@ -7,6 +7,9 @@ export type TrackSource =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple';
 export type LibrarySortMode = 'recent' | 'title' | 'artist' | 'source';
 export type LibrarySourceFilter = 'all' | TrackSource;

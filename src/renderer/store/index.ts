@@ -51,6 +51,9 @@ const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
   'jiosaavn',
   'youtube',
   'soundcloud',
+  'yandex',
+  'vk',
+  'zvuk',
   'apple',
   'spotify',
 ];
@@ -60,7 +63,7 @@ const DEFAULT_ENABLED_SOURCES: Record<AudioSourceId, boolean> = {
   qobuz: true,
   deezer: true,
   jiosaavn: true,
-  apple: true,
+  yandex: true, vk: true, zvuk: true, apple: true,
   youtube: true,
   soundcloud: true,
   spotify: true,

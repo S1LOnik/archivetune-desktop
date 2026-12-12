@@ -43,6 +43,9 @@ export type AudioSourceId =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple'
   | 'youtube'
   | 'soundcloud'
@@ -153,6 +156,8 @@ export interface AppSettings {
   deezerQuality: 'FLAC' | 'MP3_320' | 'MP3_128';
   saavnQuality: '320' | '160';
   soundcloudQuality: 'OPUS_160' | 'MP3_128';
+  musicCredentials?: Partial<Record<import('../shared/musicSources').MusicSource, string>>;
+  appleStorefront?: string;
   tidalToken: string;
   qobuzToken: string;
   deezerArl: string;
@@ -277,6 +282,9 @@ export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
   'tidal',
   'deezer',
   'jiosaavn',
+  'yandex',
+  'vk',
+  'zvuk',
   'apple',
 ];
 
@@ -314,7 +322,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     qobuz: true,
     deezer: true,
     jiosaavn: true,
-    apple: true,
+    yandex: true, vk: true, zvuk: true, apple: true,
     youtube: true,
     soundcloud: true,
     spotify: true,
@@ -507,7 +515,7 @@ export function getDb(): DatabaseSchema {
           },
           sourceOrder:
             Array.isArray(raw.settings?.sourceOrder) && raw.settings.sourceOrder.length > 0
-              ? raw.settings.sourceOrder
+              ? [...new Set([...raw.settings.sourceOrder, ...DEFAULT_SOURCE_ORDER])]
               : [...DEFAULT_SOURCE_ORDER],
         },
         stats: {
@@ -868,13 +876,22 @@ export function deleteLyricsAlignment(trackId: string): boolean {
   return true;
 }
 
+function publicSettings<T extends Partial<AppSettings>>({ musicCredentials, ...settings }: T) {
+  return settings;
+}
+
+function publicState() {
+  const db = getDb();
+  return { ...db, settings: publicSettings(db.settings) };
+}
+
 export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void): void {
   ipcMain.handle('db:getInitialState', () => {
-    return getDb();
+    return publicState();
   });
 
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
-    return updateSettings(partial);
+    return publicSettings(updateSettings(publicSettings(partial)));
   });
 
   ipcMain.handle('db:saveQueueState', (_e, queueState: DatabaseSchema['queueState']) => {
@@ -1000,7 +1017,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       filters: [{ name: 'ArchiveTune Backup JSON', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(result.filePath, JSON.stringify(getDb(), null, 2), 'utf-8');
+    fs.writeFileSync(result.filePath, JSON.stringify(publicState(), null, 2), 'utf-8');
     return { ok: true, filePath: result.filePath };
   });
 
@@ -1020,10 +1037,14 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       dbCache = {
         ...cur,
         ...parsed,
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+        settings: {
+          ...DEFAULT_SETTINGS, ...parsed.settings, musicCredentials: cur.settings.musicCredentials,
+          enabledSources: { ...DEFAULT_SETTINGS.enabledSources, ...parsed.settings.enabledSources },
+          sourceOrder: [...new Set([...(Array.isArray(parsed.settings.sourceOrder) ? parsed.settings.sourceOrder : []), ...DEFAULT_SOURCE_ORDER])],
+        },
       };
       saveDbImmediate();
-      return { ok: true, state: dbCache };
+      return { ok: true, state: publicState() };
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Import failed' };
     }

@@ -1,3 +1,5 @@
+import { available, musicSources } from '../../shared/musicSources';
+import { useMusicStatus } from '../components/MusicAccounts';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import {
@@ -15,7 +17,7 @@ import { trackCount } from '../lib/interfaceText';
 import TrackRow from '../components/TrackRow';
 import { Track, useSearchStore, usePlayerStore, AudioSourceId } from '../store';
 
-type SearchSourceTab = 'all' | 'tidal' | 'qobuz' | 'youtube' | 'soundcloud' | 'deezer' | 'jiosaavn' | 'spotify';
+type SearchSourceTab = 'all' | AudioSourceId;
 type EntityFilter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
 
 const SOURCE_TABS: Array<{ id: SearchSourceTab; label: string }> = [
@@ -27,6 +29,7 @@ const SOURCE_TABS: Array<{ id: SearchSourceTab; label: string }> = [
   { id: 'deezer', label: 'Deezer' },
   { id: 'jiosaavn', label: 'JioSaavn' },
   { id: 'spotify', label: 'Spotify' },
+  ...musicSources,
 ];
 
 let searchRequest = 0;
@@ -40,8 +43,8 @@ export default function SearchPage() {
     submittedQuery,
     searchError,
     results,
-    albums,
-    artists,
+    albums: foundAlbums,
+    artists: foundArtists,
     playlists,
     sourceFilter,
     suggestions,
@@ -58,6 +61,11 @@ export default function SearchPage() {
     blockedArtists: state.blockedArtists,
     aiContentFilter: state.aiContentFilter,
   })));
+
+  const enabled = usePlayerStore(state => state.enabledSources);
+  const { status } = useMusicStatus();
+  const tabs = SOURCE_TABS.filter(({ id }) => id === 'all' || (enabled[id] !== false && available(id, status)));
+  const activeSourceTab = tabs.some(tab => tab.id === sourceFilter) ? sourceFilter : 'all';
 
   const [searchHistory, setSearchHistory] = useState<string[]>(() => {
     try { const saved = JSON.parse(localStorage.getItem('archivetune.searchHistory') || '[]'); return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string').slice(0, 20) : []; } catch { return []; }
@@ -89,7 +97,7 @@ export default function SearchPage() {
     setSuggestions([]);
     const request = ++suggestionRequest.current;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (val.trim().length < 2) return;
+    if (!enabled.youtube || val.trim().length < 2) return;
     debounceRef.current = setTimeout(async () => {
       try {
         const list = (await window.electronAPI?.ytmusic?.getSuggestions(val.trim())) ?? [];
@@ -130,9 +138,10 @@ export default function SearchPage() {
           const ytmAll = await window.electronAPI?.ytmusic?.searchAll(q);
           publish(ytmAll || { songs: [], albums: [], artists: [], playlists: [] });
         } else if (src === 'all') {
-          const [multiRes, ytmAll] = await Promise.allSettled([
+          const [multiRes, ytmAll, catalog] = await Promise.allSettled([
             window.electronAPI?.providers?.searchMulti(q, 'all'),
-            window.electronAPI?.ytmusic?.searchAll(q),
+            enabled.youtube ? window.electronAPI?.ytmusic?.searchAll(q) : undefined,
+            enabled.apple ? window.electronAPI?.providers.appleEntities(q) : undefined,
           ]);
           if (multiRes.status === 'rejected' && ytmAll.status === 'rejected') throw ytmAll.reason;
           const tracks =
@@ -141,16 +150,20 @@ export default function SearchPage() {
               : ytmAll.status === 'fulfilled'
                 ? ytmAll.value?.songs || []
                 : [];
+          const entities = catalog.status === 'fulfilled' ? catalog.value : undefined;
           const ytmData = ytmAll.status === 'fulfilled' ? ytmAll.value : null;
           publish({
             songs: [...(ytmData?.songs || []), ...tracks.filter((track) => !(ytmData?.songs || []).some((song) => song.id === track.id && song.source === track.source))],
-            albums: ytmData?.albums || [],
-            artists: ytmData?.artists || [],
+            albums: [...(ytmData?.albums || []), ...(entities?.albums || [])],
+            artists: [...(ytmData?.artists || []), ...(entities?.artists || [])],
             playlists: ytmData?.playlists || [],
           });
         } else {
-          const multiRes = (await window.electronAPI?.providers?.searchMulti(q, src)) ?? [];
-          publish({ songs: multiRes, albums: [], artists: [], playlists: [] });
+          const [tracks, entities] = await Promise.all([
+            window.electronAPI?.providers.searchMulti(q, src),
+            src === 'apple' ? window.electronAPI?.providers.appleEntities(q) : undefined,
+          ]);
+          publish({ songs: tracks ?? [], albums: entities?.albums ?? [], artists: entities?.artists ?? [], playlists: [] });
         }
       } catch (err) {
         console.error('Search error', err);
@@ -162,23 +175,24 @@ export default function SearchPage() {
         if (request === searchRequest) setSearching(false);
       }
     },
-    [setSearchAllResults, setSearchError, setSearching, setSubmittedQuery, setSuggestions]
+    [enabled, setSearchAllResults, setSearchError, setSearching, setSubmittedQuery, setSuggestions]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void runSearch(query, sourceFilter as SearchSourceTab);
+    void runSearch(query, activeSourceTab);
   };
 
+  const albums = foundAlbums.filter(album => enabled[album.id.startsWith('apple:') ? 'apple' : 'youtube'] !== false);
+  const artists = foundArtists.filter(artist => enabled[artist.id.startsWith('apple:') ? 'apple' : 'youtube'] !== false);
   const filteredSongs = useMemo(() => {
     return results.filter((t) => {
+      if (t.source !== 'local' && (enabled[t.source] === false || !available(t.source, status))) return false;
       if (blockedArtists.some((b) => t.artist.toLowerCase().includes(b.toLowerCase()))) return false;
       if (aiContentFilter && (AI_SPAM_PATTERNS.test(t.title) || AI_SPAM_PATTERNS.test(t.artist))) return false;
       return true;
     });
-  }, [results, blockedArtists, aiContentFilter]);
-
-  const activeSourceTab = (sourceFilter || 'all') as SearchSourceTab;
+  }, [results, blockedArtists, aiContentFilter, enabled, status]);
 
   return (
     <div className="screen">
@@ -256,7 +270,7 @@ export default function SearchPage() {
 
       {/* Source Filter Pills */}
       <div role="group" aria-label="Search sources" className="filter-group">
-        {SOURCE_TABS.map((tab) => {
+        {tabs.map((tab) => {
           const active = activeSourceTab === tab.id;
           return (
             <button

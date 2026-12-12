@@ -1,3 +1,5 @@
+import { available } from '../../shared/musicSources';
+import { useMusicStatus } from '../components/MusicAccounts';
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -17,6 +19,7 @@ import type { AudioSourceId, ProviderLatencyInfo } from '../types/electron';
 import SpotifyNativeStatus from '../components/SpotifyNativeStatus';
 
 export default function IntegrationsPage() {
+  const { status } = useMusicStatus();
   const {
     spotifyConnected,
     spotifyUser,
@@ -556,7 +559,7 @@ export default function IntegrationsPage() {
               className="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-bold text-primary focus:bg-surface-container-highest cursor-pointer transition-all"
             >
               <option value="auto">Auto (by priority)</option>
-              {sourceOrder.map((s) => (
+              {sourceOrder.filter(id => id !== 'apple' && enabledSources[id] !== false && available(id, status)).map((s) => (
                 <option key={s} value={s}>
                   Prefer: {s.toUpperCase()}
                 </option>

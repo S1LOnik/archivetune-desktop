@@ -1,7 +1,7 @@
 import { normalizeIsrc } from '../shared/recordingVersion';
 import type { ConnectTrack, LivePlaybackPatch, WsLiveSyncUpdateMessage } from '../shared/connectProtocol';
 
-const SOURCES = new Set(['youtube', 'spotify', 'local', 'soundcloud', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'apple']);
+const SOURCES = new Set(['youtube', 'spotify', 'local', 'soundcloud', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'apple', 'yandex', 'vk', 'zvuk']);
 const MODES = new Set(['none', 'level1', 'level2', 'manual']);
 const FIELDS = ['queue', 'lyrics', 'volume'] as const;
 type Field = typeof FIELDS[number];

@@ -1,3 +1,5 @@
+import MusicAccounts, { useMusicStatus } from '../components/MusicAccounts';
+import { available, musicIds, musicSources } from '../../shared/musicSources';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
@@ -109,6 +111,7 @@ const SPONSORBLOCK_CATEGORIES = [
 ];
 
 export default function SettingsPage() {
+  const { status: musicStatus } = useMusicStatus();
   const navigate = useNavigate();
   const { reducedMotion, presetId, panelTransition } = useInterfaceMotion();
   const [previewAtEnd, setPreviewAtEnd] = useState(false);
@@ -777,6 +780,8 @@ export default function SettingsPage() {
             </select>
           </div>
 
+          <MusicAccounts />
+
           <div>
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
               Preferred audio source
@@ -791,6 +796,7 @@ export default function SettingsPage() {
                   { id: 'youtube', label: 'YouTube Music' },
                   { id: 'deezer', label: 'Deezer' },
                   { id: 'jiosaavn', label: 'JioSaavn' },
+                  ...musicSources.filter(({ id }) => id !== 'apple' && enabledSources[id] !== false && available(id, musicStatus)),
                   { id: 'soundcloud', label: 'SoundCloud' },
                 ] as Array<{ id: 'auto' | AudioSourceId; label: string }>
               ).map((src) => (
@@ -1617,7 +1623,7 @@ export default function SettingsPage() {
                       Enabled audio providers (toggle any source):
                     </label>
                     <div className="flex flex-wrap gap-2">
-                      {(['tidal', 'qobuz', 'deezer', 'youtube', 'soundcloud', 'jiosaavn', 'apple', 'spotify'] as AudioSourceId[]).map((src) => {
+                      {(['tidal', 'qobuz', 'deezer', 'youtube', 'soundcloud', 'jiosaavn', 'spotify', ...musicIds] as AudioSourceId[]).map((src) => {
                         const active = enabledSources?.[src] !== false;
                         return (
                           <button

@@ -14,6 +14,9 @@ export type TrackSource =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple';
 export type RepeatMode = 'off' | 'one' | 'all';
 export type DevicePlatform = 'desktop' | 'android';

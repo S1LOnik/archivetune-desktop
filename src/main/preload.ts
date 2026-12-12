@@ -161,6 +161,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Multi-Source Providers & Universal Fallback Matrix
   providers: {
+    musicStatus: () => ipcRenderer.invoke('providers:musicStatus'),
+    configureMusic: (id: string, token?: string, country?: string) =>
+      ipcRenderer.invoke('providers:configureMusic', id, token, country),
+    appleEntities: (query: string) => ipcRenderer.invoke('providers:appleEntities', query),
     searchMulti: (query: string, source?: string) =>
       ipcRenderer.invoke('providers:searchMulti', query, source),
     resolveUniversal: (track: object, forceSource?: string, options?: { priority?: 'playback' | 'prebuffer' }) =>

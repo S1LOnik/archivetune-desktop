@@ -1352,7 +1352,7 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
     let temporaryDir: string | undefined;
     try {
       const prefix = track.id.split(':', 1)[0];
-      const knownSources = ['spotify', 'soundcloud', 'youtube', 'tidal', 'qobuz', 'deezer', 'jiosaavn'];
+      const knownSources = ['spotify', 'soundcloud', 'youtube', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'apple', 'yandex', 'vk', 'zvuk'];
       const source = track.source || (track.path && !track.path.startsWith('http') ? 'local' : knownSources.includes(prefix) ? prefix : 'youtube');
       await fs.promises.mkdir(directory, { recursive: true });
       temporaryDir = await fs.promises.mkdtemp(path.join(directory, '.archivetune-'));
