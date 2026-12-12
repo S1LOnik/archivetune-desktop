@@ -57,7 +57,7 @@ const {
   __resetDbCacheForTests,
 } = require('../dist/main/db.js');
 
-const { shouldRunLevel2Alignment } = require('../dist/main/lyrics.js');
+const { shouldRunLevel2Alignment, buildAlignedLyricsResult } = require('../dist/main/lyrics.js');
 const {
   cleanupWaybar,
   getWaybarDir,
@@ -457,6 +457,167 @@ test('SQLite/JSON per-track alignment persistence & safe repo default', async (t
     if (prevDir === undefined) delete process.env.ARCHIVETUNE_DATA_DIR;
     else process.env.ARCHIVETUNE_DATA_DIR = prevDir;
     await Promise.all(sqliteWrites);
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Wave 7 P0 Fix: Lyrics Archive exemption from automatic tempo scaling', () => {
+  // Simulate "nightcore-moonlight shadow" track with Whisper-synced lyrics from Lyrics Archive
+  const archiveLyrics = [
+    { time: 11.78, endTime: 17.23, text: 'The lab she saw him, carried away by a moonlight shadow' },
+    { time: 17.23, endTime: 22.57, text: 'He passed on worried and warming, carried away by a moonlight shadow' },
+    { time: 88.69, endTime: 94.55, text: 'Carried away by a moonlight shadow, singing song of sorrow and grieving' },
+    { time: 104.76, endTime: 106.88, text: 'And she couldn\'t find how to push through' },
+  ];
+
+  const lyricsArchiveResult = {
+    synced: archiveLyrics,
+    plain: archiveLyrics.map(l => l.text).join('\n'),
+    source: 'Lyrics Archive',
+    hasWordSync: true,
+    providerDurationSec: 160.044,
+  };
+
+  // Test case: nightcore track metadata would trigger 1.15x scaling without the fix
+  const result = buildAlignedLyricsResult(lyricsArchiveResult, {
+    trackId: 'yt:DJ2amY652G8',
+    title: 'nightcore-moonlight shadow',
+    artist: 'Magoři CZ',
+    trackDurationSec: 161.0,
+  });
+
+  // Assert: Lyrics Archive stays at 1.0x / 0ms (no automatic Level 1 scaling)
+  assert.equal(result.tempoRatio, 1.0, 'Lyrics Archive should not be auto-scaled');
+  assert.equal(result.offsetMs, 0, 'Lyrics Archive should not have automatic offset');
+  assert.equal(result.alignmentSource, 'none', 'Lyrics Archive should not trigger Level 1 alignment');
+  assert.equal(result.isTempoVariant, false, 'Lyrics Archive should not be marked as tempo variant');
+
+  // Assert: timestamps remain unchanged (not scaled)
+  assert.equal(result.synced[0].time, 11.78);
+  assert.equal(result.synced[3].time, 104.76);
+});
+
+test('Wave 7 P0 Fix: alignmentSource "none" does not apply scaling', () => {
+  // Simulate a third-party lyrics provider with "nightcore" in title
+  // but duration mismatch rejected by matchesDirection (sped_up expects ratio >= 1.0)
+  const thirdPartyLyrics = [
+    { time: 11.78, text: 'First line' },
+    { time: 30.36, text: 'Second line' },
+    { time: 88.69, text: 'Third line' },
+    { time: 104.76, text: 'Last line' },
+  ];
+
+  const regularLyricsResult = {
+    synced: thirdPartyLyrics,
+    plain: thirdPartyLyrics.map(l => l.text).join('\n'),
+    source: 'Third Party Provider',
+    hasWordSync: false,
+  };
+
+  // With nightcore tag but wrong direction (rawRatio 0.651 < 1.0 rejected for sped_up),
+  // computeLevel1TempoSync returns alignmentSource: 'none' with fallback tempoRatio: 1.15
+  // Before fix: line 951 would still apply scaleLyricsLines(..., 1.15, 0)
+  // After fix: alignmentSource === 'none' should NOT scale
+  const result = buildAlignedLyricsResult(regularLyricsResult, {
+    trackId: 'yt:test-track',
+    title: 'nightcore-moonlight shadow',
+    artist: 'Artist',
+    trackDurationSec: 161.0,
+  });
+
+  // Because this has nightcore tag, computeLevel1TempoSync will return tempoRatio: 1.15
+  // but alignmentSource: 'none' (direction mismatch: rawRatio 0.651 < 1.0 for sped_up)
+  // The fix should prevent scaling when alignmentSource is 'none'
+  assert.equal(result.synced[0].time, 11.78, 'Timestamps should not be scaled when alignmentSource is "none"');
+  assert.equal(result.synced[1].time, 30.36);
+  assert.equal(result.synced[3].time, 104.76);
+});
+
+test('Wave 7 P0 Fix: Lyrics Archive exemption from Level 2 audio alignment', () => {
+  // Test that shouldRunLevel2Alignment returns false for Lyrics Archive
+  const shouldRunArchive = shouldRunLevel2Alignment({
+    audioAlignEnabled: true,
+    isTempoVariant: true,
+    hasOverlayOpen: true,
+    hasWaybarConsumer: false,
+    existingAlignmentSource: 'none',
+    lyricsSource: 'Lyrics Archive',
+  });
+
+  assert.equal(shouldRunArchive, false, 'Level 2 should not run for Lyrics Archive');
+
+  // Test that forceRealign overrides the exemption (manual user action)
+  const shouldRunForced = shouldRunLevel2Alignment({
+    audioAlignEnabled: true,
+    isTempoVariant: true,
+    hasOverlayOpen: true,
+    hasWaybarConsumer: false,
+    existingAlignmentSource: 'none',
+    lyricsSource: 'Lyrics Archive',
+    forceRealign: true,
+  });
+
+  assert.equal(shouldRunForced, true, 'forceRealign should override Lyrics Archive exemption');
+
+  // Test that other sources still work normally
+  const shouldRunOther = shouldRunLevel2Alignment({
+    audioAlignEnabled: true,
+    isTempoVariant: true,
+    hasOverlayOpen: true,
+    hasWaybarConsumer: false,
+    existingAlignmentSource: 'none',
+    lyricsSource: 'Third Party Provider',
+  });
+
+  assert.equal(shouldRunOther, true, 'Level 2 should run for non-Archive sources');
+});
+
+test('Wave 7 P0 Fix: Manual user override still works for Lyrics Archive', async () => {
+  const tempDir = await mkdtemp(path.join(tmpdir(), 'at-manual-override-'));
+  const prevDir = process.env.ARCHIVETUNE_DATA_DIR;
+  process.env.ARCHIVETUNE_DATA_DIR = tempDir;
+  __resetDbCacheForTests();
+
+  try {
+    const archiveLyrics = [
+      { time: 11.78, text: 'First line' },
+      { time: 30.36, text: 'Second line' },
+    ];
+
+    const lyricsArchiveResult = {
+      synced: archiveLyrics,
+      plain: archiveLyrics.map(l => l.text).join('\n'),
+      source: 'Lyrics Archive',
+      hasWordSync: true,
+    };
+
+    // Simulate user manually setting tempo override
+    saveLyricsAlignment({
+      trackId: 'yt:manual-test',
+      tempoRatio: 1.25,
+      offsetMs: 500,
+      alignmentSource: 'manual',
+      confidence: 1.0,
+    });
+
+    const result = buildAlignedLyricsResult(lyricsArchiveResult, {
+      trackId: 'yt:manual-test',
+      title: 'Test Track',
+      artist: 'Artist',
+      trackDurationSec: 180.0,
+    });
+
+    // Assert: Manual override should apply even for Lyrics Archive
+    assert.equal(result.tempoRatio, 1.25, 'Manual tempo override should apply');
+    assert.equal(result.offsetMs, 500, 'Manual offset override should apply');
+    assert.equal(result.alignmentSource, 'manual');
+
+    // Timestamps should be scaled per manual override
+    assert.equal(result.synced[0].time, 9.924, 'Manual scaling should apply: (11.78 / 1.25) + 0.5 ≈ 9.924');
+  } finally {
+    __resetDbCacheForTests();
+    if (prevDir === undefined) delete process.env.ARCHIVETUNE_DATA_DIR;
+    else process.env.ARCHIVETUNE_DATA_DIR = prevDir;
     await rm(tempDir, { recursive: true, force: true });
   }
 });

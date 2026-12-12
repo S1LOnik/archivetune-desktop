@@ -825,17 +825,21 @@ export interface Level2GateInput {
   hasWaybarConsumer: boolean;
   existingAlignmentSource?: AlignmentSource;
   forceRealign?: boolean;
+  lyricsSource?: string;
 }
 
 /**
  * Strict-lazy gate for Level 2 audio-guided lyrics alignment.
  * NEVER triggers in the background when neither NowPlayingOverlay lyrics nor
  * the Waybar/Caelestia lyrics consumer is active.
+ * Exempts native audio-synced lyrics (Lyrics Archive) unless forceRealign is true.
  */
 export function shouldRunLevel2Alignment(input: Level2GateInput): boolean {
   if (!input.hasOverlayOpen && !input.hasWaybarConsumer) return false;
   if (input.forceRealign) return true;
   if (!input.audioAlignEnabled) return false;
+  // Exempt native audio-synced lyrics from automatic Level 2 alignment
+  if (input.lyricsSource === 'Lyrics Archive') return false;
   if (!input.isTempoVariant) return false;
   if (input.existingAlignmentSource === 'level2' || input.existingAlignmentSource === 'manual') {
     return false;
@@ -905,11 +909,39 @@ function clampTempoRatio(ratio: number): number {
   return Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, Math.round(ratio * 1000) / 1000));
 }
 
-function buildAlignedLyricsResult(
+export function buildAlignedLyricsResult(
   base: LyricsResult,
   opts: { trackId?: string; title: string; artist: string; trackDurationSec: number }
 ): LyricsResult {
   const { trackId, title, artist, trackDurationSec } = opts;
+
+  // Exempt native audio-synced lyrics (Lyrics Archive) from automatic tempo scaling
+  // unless user has explicitly set a manual override
+  const persisted = trackId ? getLyricsAlignment(trackId) : null;
+  const isNativeAudioSynced = base.source === 'Lyrics Archive';
+  const hasManualOverride = persisted && persisted.alignmentSource === 'manual';
+
+  if (isNativeAudioSynced && !hasManualOverride) {
+    // Lyrics Archive tracks are already Whisper-synced to their actual audio,
+    // so bypass automatic Level 1 tempo scaling and Level 2 audio alignment
+    return {
+      synced: base.synced,
+      plain: base.plain,
+      source: base.source,
+      hasWordSync: base.hasWordSync,
+      providerDurationSec: base.providerDurationSec,
+      lyricsDurationMs: base.synced.length > 0
+        ? Math.round(base.synced[base.synced.length - 1].time * 1000)
+        : undefined,
+      tempoRatio: 1.0,
+      offsetMs: 0,
+      alignmentSource: 'none',
+      alignmentConfidence: undefined,
+      isTempoVariant: false,
+      variantHint: 'none',
+    };
+  }
+
   const level1 = computeLevel1TempoSync({
     title,
     artist,
@@ -917,8 +949,6 @@ function buildAlignedLyricsResult(
     lines: base.synced,
     providerDurationSec: base.providerDurationSec,
   });
-
-  const persisted = trackId ? getLyricsAlignment(trackId) : null;
 
   let tempoRatio = level1.tempoRatio;
   let offsetMs = level1.offsetMs;
@@ -947,8 +977,10 @@ function buildAlignedLyricsResult(
     });
   }
 
+  // Fix: Do not scale lyrics when alignmentSource is 'none' (no valid tempo detected)
+  const shouldScale = alignmentSource !== 'none' && (tempoRatio !== 1.0 || offsetMs !== 0);
   const scaledSynced =
-    base.synced.length > 0 ? scaleLyricsLines(base.synced, tempoRatio, offsetMs) : base.synced;
+    base.synced.length > 0 && shouldScale ? scaleLyricsLines(base.synced, tempoRatio, offsetMs) : base.synced;
   const variantDirection = detectTempoVariantMetadata(title, artist).direction;
 
   return {
@@ -1023,6 +1055,7 @@ async function runLevel2AlignmentForContext(
     hasWaybarConsumer: isWaybarLyricsActive(),
     existingAlignmentSource: persisted?.alignmentSource,
     forceRealign,
+    lyricsSource: ctx.baseResult.source,
   });
   if (!canRun) {
     return { ok: false, reason: 'lazy_gate_closed' };
