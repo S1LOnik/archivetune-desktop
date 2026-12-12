@@ -346,7 +346,13 @@ class DualDeckMpvPlayer {
       const sock = net.createConnection(deck.ipcPath);
       deck.persistentSocket = sock;
 
+      deck.socketBuffer = '';
+      this.observations.delete(deck);
       sock.on('connect', () => {
+        if (deck.persistentSocket !== sock) return resolve(false);
+        this.properties.forEach((name, id) => {
+          sock.write(JSON.stringify({ command: ['observe_property', id, name] }) + '\n');
+        });
         if (!isSettled) {
           isSettled = true;
           resolve(true);
@@ -354,6 +360,7 @@ class DualDeckMpvPlayer {
       });
 
       sock.on('data', (chunk) => {
+        if (deck.persistentSocket !== sock) return;
         deck.socketBuffer += chunk.toString();
         const lines = deck.socketBuffer.split('\n');
         deck.socketBuffer = lines.pop() || '';
@@ -361,6 +368,12 @@ class DualDeckMpvPlayer {
           if (!line.trim()) continue;
           try {
             const parsed = JSON.parse(line);
+            if (parsed.event === 'start-file') this.observations.delete(deck);
+            if (parsed.event === 'property-change' && this.properties.includes(parsed.name)) {
+              const observation = this.observation(deck);
+              observation.values.set(parsed.name, parsed.data);
+              observation.dirty = true;
+            }
             if (parsed.event === 'file-loaded') deck.pendingLoad?.();
             if (parsed.event === 'end-file' && parsed.reason === 'eof') this.handleNaturalEnd(deck);
             if (parsed.event === 'end-file' && parsed.reason === 'error') {
@@ -383,6 +396,7 @@ class DualDeckMpvPlayer {
       });
 
       sock.on('error', () => {
+        if (deck.persistentSocket !== sock) return resolve(false);
         deck.persistentSocket = null;
         for (const req of deck.pendingRequests.values()) {
           clearTimeout(req.timer);
@@ -396,6 +410,7 @@ class DualDeckMpvPlayer {
       });
 
       sock.on('close', () => {
+        if (deck.persistentSocket !== sock) return resolve(false);
         deck.persistentSocket = null;
         for (const req of deck.pendingRequests.values()) {
           clearTimeout(req.timer);
@@ -411,6 +426,7 @@ class DualDeckMpvPlayer {
   }
 
   private async sendDeckCommand(deck: DeckInstance, cmd: unknown[]): Promise<any> {
+    if (cmd[0] === 'loadfile') this.observations.delete(deck);
     if (!deck.proc || deck.proc.killed) return null;
 
     if (!deck.persistentSocket || deck.persistentSocket.destroyed) {
@@ -495,11 +511,12 @@ class DualDeckMpvPlayer {
 
     // 6. 10-band Parametric Equalizer
     if (this.eqConfig.enabled) {
-      const eqParts = EQ_BAND_FREQS.map((freq, idx) => {
+      const eqParts = EQ_BAND_FREQS.flatMap((freq, idx) => {
         const gain = Math.max(-12, Math.min(12, this.eqConfig.bands[idx] ?? 0));
+        if (!Number.isFinite(gain) || Number(gain.toFixed(1)) === 0) return [];
         return `equalizer=f=${freq}:t=q:w=1.41:g=${gain.toFixed(1)}`;
       }).join(',');
-      filters.push(`lavfi=[${eqParts}]`);
+      if (eqParts) filters.push(`lavfi=[${eqParts}]`);
     }
 
     // 7. Loudness Normalization & Audio Compressor (pear-desktop port)
@@ -709,7 +726,7 @@ class DualDeckMpvPlayer {
         }, 3000);
       }
       this.loadSponsorBlockSegments(meta.id).catch(() => {});
-      this.startProgressPolling();
+      this.startProgressUpdates();
       return { ok: true };
     } catch (err: any) {
       getWarmedStreamCache().delete({ id: meta.id, source: meta.source });
@@ -822,7 +839,21 @@ class DualDeckMpvPlayer {
     }
   }
 
-  private startProgressPolling(): void {
+  private readonly properties = ['time-pos', 'duration', 'core-idle', 'eof-reached', 'cache-speed', 'paused-for-cache'];
+  private readonly observations = new WeakMap<DeckInstance, {
+    values: Map<string, unknown>; dirty: boolean; reconcileAt: number;
+  }>();
+
+  private observation(deck: DeckInstance) {
+    let state = this.observations.get(deck);
+    if (!state) {
+      state = { values: new Map(), dirty: false, reconcileAt: Date.now() + 5000 };
+      this.observations.set(deck, state);
+    }
+    return state;
+  }
+
+  private startProgressUpdates(): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(async () => {
       const deck = this.getActiveDeck();
@@ -835,30 +866,29 @@ class DualDeckMpvPlayer {
         && trackId === deck.currentTrackId
         && !deck.paused;
 
+      const state = this.observation(deck);
+      const reconcile = Date.now() >= state.reconcileAt;
+      if (!state.dirty && !reconcile) return;
       this.pollingProgress = true;
       try {
-        if (/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/i.test(deck.currentUrl ?? '')) {
-          // Telemetry must not block progress or end-of-track detection.
-          void Promise.all([
-            this.sendDeckCommand(deck, ['get_property', 'cache-speed']),
-            this.sendDeckCommand(deck, ['get_property', 'paused-for-cache']),
-          ]).then(([speed, buffering]) => {
-            if (isCurrent() && typeof buffering === 'boolean') {
-              observeStream(`${revision}:${trackId}`, buffering, typeof speed === 'number' ? speed : undefined);
-            }
-          }).catch(() => undefined);
+        if (reconcile) {
+          state.reconcileAt = Date.now() + 5000;
+          // Never let a slow reconciliation overwrite a newer notification.
+          await Promise.all(this.properties.map(async name => {
+            const previous = state.values.get(name);
+            const value = await this.sendDeckCommand(deck, ['get_property', name]);
+            if (value !== null && previous === state.values.get(name)) state.values.set(name, value);
+          }));
         }
-        const [pos, dur, idle, eof] = await Promise.all([
-          this.sendDeckCommand(deck, ['get_property', 'time-pos']),
-          this.sendDeckCommand(deck, ['get_property', 'duration']),
-          this.sendDeckCommand(deck, ['get_property', 'core-idle']),
-          this.sendDeckCommand(deck, ['get_property', 'eof-reached']),
-        ]);
-
-        if (!isCurrent()) return;
+        if (!isCurrent() || this.observations.get(deck) !== state) return;
+        state.dirty = false;
+        const [pos, dur, idle, eof, speed, buffering] = this.properties.map(name => state.values.get(name));
+        if (typeof buffering === 'boolean' && /^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/i.test(deck.currentUrl ?? '')) {
+          observeStream(`${revision}:${trackId}`, buffering, typeof speed === 'number' ? speed : undefined);
+        }
         if (typeof pos === 'number') {
           deck.position = pos;
-        } else if (!deck.paused) {
+        } else if (reconcile && !deck.paused) {
           // Unstick any paused-for-cache or initial stalled state
           await this.sendDeckCommand(deck, ['set_property', 'pause', false]);
           if (!isCurrent()) return;
@@ -928,7 +958,7 @@ class DualDeckMpvPlayer {
           return;
         }
 
-        if (eof === true || (idle === true && deck.duration > 1 && deck.position >= deck.duration - 1.5)) this.handleNaturalEnd(deck);
+        if (eof === true || (idle === true && buffering !== true && deck.duration > 1 && deck.position >= deck.duration - 1.5)) this.handleNaturalEnd(deck);
       } finally {
         this.pollingProgress = false;
       }

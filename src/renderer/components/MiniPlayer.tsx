@@ -92,8 +92,19 @@ export default function MiniPlayer() {
     };
     update();
     if (!remoteState.isPlaying) return;
-    const timer = setInterval(update, 250);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const syncVisibility = () => {
+      clearInterval(timer);
+      if (document.hidden) return;
+      update();
+      timer = setInterval(update, 250);
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
   }, [isRemoteControl, remoteState]);
 
   const debouncedRemoteSeekRef = useRef(

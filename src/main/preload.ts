@@ -329,7 +329,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateSettings: (patch: object) => ipcRenderer.invoke('connect:updateSettings', patch),
     regeneratePin: () => ipcRenderer.invoke('connect:regeneratePin'),
     unpairDevice: (deviceId: string) => ipcRenderer.invoke('connect:unpairDevice', deviceId),
-    updateLocalState: (state: object) => ipcRenderer.send('connect:updateLocalState', state),
+    updateLocalState: (state: object) => ipcRenderer.invoke('connect:updateLocalState', state),
     updateLiveSync: (patch: object) => ipcRenderer.send('connect:updateLiveSync', patch),
     sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
       ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),

@@ -51,6 +51,7 @@ const {
 const {
   DEFAULT_SETTINGS,
   getDb,
+  flushDb,
   getLyricsAlignment,
   saveLyricsAlignment,
   deleteLyricsAlignment,
@@ -407,19 +408,8 @@ test('Level 2 native Rust and TS fallback vocal-envelope alignment accuracy & sp
   assert.equal(extracted[0].endMs, 13000);
 });
 
-test('SQLite/JSON per-track alignment persistence & safe repo default', async (t) => {
+test('SQLite/JSON per-track alignment persistence & safe repo default', async () => {
   assert.equal(DEFAULT_SETTINGS.lyricsAudioAlignEnabled, true);
-
-  const childProcess = require('node:child_process');
-  const spawn = childProcess.spawn;
-  const sqliteWrites = [];
-  t.mock.method(childProcess, 'spawn', (...args) => {
-    const child = spawn(...args);
-    if (args[0] === 'sqlite3') {
-      sqliteWrites.push(new Promise((resolve) => child.once('close', resolve)));
-    }
-    return child;
-  });
 
   const tempDir = await mkdtemp(path.join(tmpdir(), 'at-lyrics-db-'));
   const prevDir = process.env.ARCHIVETUNE_DATA_DIR;
@@ -442,6 +432,7 @@ test('SQLite/JSON per-track alignment persistence & safe repo default', async (t
     assert.equal(saved.alignmentSource, 'level2');
 
     // Simulate restart by clearing in-memory cache (reloads from SQLite / JSON)
+    await flushDb();
     __resetDbCacheForTests();
     const reloaded = getLyricsAlignment('yt:sped-track-1');
     assert.ok(reloaded);
@@ -450,13 +441,13 @@ test('SQLite/JSON per-track alignment persistence & safe repo default', async (t
     assert.equal(reloaded.alignmentSource, 'level2');
 
     assert.equal(deleteLyricsAlignment('yt:sped-track-1'), true);
+    await flushDb();
     __resetDbCacheForTests();
     assert.equal(getLyricsAlignment('yt:sped-track-1'), null);
   } finally {
     __resetDbCacheForTests();
     if (prevDir === undefined) delete process.env.ARCHIVETUNE_DATA_DIR;
     else process.env.ARCHIVETUNE_DATA_DIR = prevDir;
-    await Promise.all(sqliteWrites);
     await rm(tempDir, { recursive: true, force: true });
   }
 });

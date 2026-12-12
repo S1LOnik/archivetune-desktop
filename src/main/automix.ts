@@ -15,9 +15,9 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { fileURLToPath } from 'node:url';
-import { runAudioDsp } from './audioDspClient';
+import { runAudioDsp, allocatePcmBuffer } from './audioDspClient';
 import { normalizeTrackTitleNative, scoreTrackMatchNative } from './archivetuneCore';
 import type { AcousticAuditResult } from '../shared/acousticAudit';
 
@@ -53,13 +53,22 @@ export function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 2
     if (lowPriority) args.push('-threads', '1');
     args.push('-i', source, '-t', String(maxSeconds), '-ac', '1', '-ar', String(sampleRate), '-f', 'f32le', 'pipe:1');
 
-    const child = execFile('ffmpeg', args, { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15000, signal }, (err, stdout) => {
-      if (err || !stdout || stdout.length < 4096 || signal?.aborted) {
+    const bytes = allocatePcmBuffer(maxSeconds, sampleRate);
+    if (!bytes) return resolve(null);
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000, signal });
+    let used = 0;
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (used + chunk.length > bytes.length) {
+        child.kill();
         return resolve(null);
       }
-      const alignedLen = stdout.length - (stdout.length % 4);
-      const floatView = new Float32Array(stdout.buffer, stdout.byteOffset, alignedLen / 4);
-      resolve(new Float32Array(floatView));
+      bytes.set(chunk, used);
+      used += chunk.length;
+    });
+    child.stdout.on('error', () => { child.kill(); resolve(null); });
+    child.on('close', code => {
+      if (code !== 0 || used < 4096 || used % 4 || signal?.aborted) return resolve(null);
+      resolve(new Float32Array(bytes.buffer, 0, used / 4));
     });
     if (lowPriority) lowerPriority(child.pid);
     child.on('error', () => resolve(null));
@@ -201,6 +210,7 @@ export async function analyzeAudioForAutomix(
   const samples = await decodePcmSegment(sourceUrlOrPath, 35, analysisRate, 0, signal, background);
   if (signal?.aborted || !samples || samples.length < fftSize * 4) return null;
 
+  const decodedSeconds = samples.length / analysisRate;
   const features = await runAudioDsp({ kind: 'automix', samples, sampleRate: analysisRate, fftSize }, background ? signal : undefined);
   if (signal?.aborted) return null;
 
@@ -223,7 +233,7 @@ export async function analyzeAudioForAutomix(
   }
 
   if ((identity && await readLocalIdentity(localPath) !== identity) || signal?.aborted) return null;
-  const durationMs = Math.max(1000, Math.round((Number.isFinite(durationSec) && durationSec > 0 ? durationSec : samples.length / analysisRate) * 1000));
+  const durationMs = Math.max(1000, Math.round((Number.isFinite(durationSec) && durationSec > 0 ? durationSec : decodedSeconds) * 1000));
   const result: AutoMixAnalysis = {
     trackId,
     durationMs,

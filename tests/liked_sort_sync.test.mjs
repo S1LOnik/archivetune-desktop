@@ -25,12 +25,14 @@ const {
 } = require('../dist/shared/libraryHelpers.js');
 const {
   getDb,
+  flushDb,
   upsertLikedSongsBatch,
   toggleLikeSong,
   __resetDbCacheForTests,
 } = require('../dist/main/db.js');
 
-test.after(() => {
+test.after(async () => {
+  await flushDb();
   __resetDbCacheForTests();
   return rm(root, { recursive: true, force: true });
 });

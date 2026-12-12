@@ -15,7 +15,9 @@ import { app, dialog, ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFileSync, spawn } from 'child_process';
+import { Worker } from 'node:worker_threads';
+import type { WriteRequest } from './dbWriter';
+import { execFileSync } from 'child_process';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../shared/lyricsArchiveConfig';
 import {
   getLikedTimestamp,
@@ -428,7 +430,6 @@ const DEFAULT_DB: DatabaseSchema = {
 
 let dbCache: DatabaseSchema | null = null;
 let saveDebounceTimer: NodeJS.Timeout | null = null;
-let sqliteSyncedOnce = false;
 let sqliteSavePending = false;
 
 function getDataDir(): string {
@@ -445,7 +446,6 @@ function getDataDir(): string {
 export function __resetDbCacheForTests(): void {
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = null;
-  sqliteSyncedOnce = false;
   sqliteSavePending = false;
   dbCache = null;
 }
@@ -495,6 +495,16 @@ export function getDb(): DatabaseSchema {
   if (dbCache) return dbCache;
   const jsonPath = getDbJsonPath();
   try {
+    const tmp = jsonPath + '.tmp';
+    if (fs.existsSync(tmp)) {
+      try {
+        const candidate = JSON.parse(fs.readFileSync(tmp, 'utf8'));
+        if (candidate?.settings && Array.isArray(candidate.likedSongs) &&
+            (!fs.existsSync(jsonPath) || fs.statSync(tmp).mtimeMs >= fs.statSync(jsonPath).mtimeMs)) {
+          fs.renameSync(tmp, jsonPath);
+        }
+      } catch { /* An incomplete temporary file leaves the committed snapshot intact. */ }
+    }
     if (fs.existsSync(jsonPath)) {
       const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
       dbCache = {
@@ -559,79 +569,59 @@ export function getDb(): DatabaseSchema {
   return dbCache!;
 }
 
-function sqlEscape(str: string | undefined | null): string {
-  return `'${String(str ?? '').replace(/'/g, "''")}'`;
+let writer: Worker | undefined;
+let revision = 0;
+let pending: WriteRequest | undefined;
+let active: Promise<void> | undefined;
+
+function write(request: WriteRequest): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const thread = writer ??= new Worker(path.join(__dirname, 'dbWriter.js'));
+    const finish = (error?: Error) => {
+      thread.off('error', fail);
+      thread.off('exit', exit);
+      thread.off('message', done);
+      thread.unref();
+      if (error) reject(error);
+      else resolve();
+    };
+    const fail = (error: Error) => { writer = undefined; finish(error); };
+    const exit = (code: number) => fail(new Error(`DB writer exited with code ${code}`));
+    const done = (reply: { revision: number; error?: string }) => {
+      if (reply.revision !== request.revision) return;
+      finish(reply.error ? new Error(reply.error) : undefined);
+    };
+    thread.once('error', fail);
+    thread.once('exit', exit);
+    thread.on('message', done);
+    thread.ref();
+    try { thread.postMessage(request); } catch (error) { finish(error as Error); }
+  });
 }
 
-function syncToSqlite(db: DatabaseSchema): void {
-  const sqliteFile = getSqlitePath();
-  const statements: string[] = [];
-  if (!sqliteSyncedOnce) {
-    statements.push(
-      `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);`,
-      `CREATE TABLE IF NOT EXISTS liked_songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT, thumbnail TEXT, duration INTEGER, source TEXT, liked_at INTEGER);`,
-      `CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, source TEXT, track_count INTEGER, updated_at INTEGER, data TEXT);`,
-      `CREATE TABLE IF NOT EXISTS history (pos INTEGER PRIMARY KEY, id TEXT, title TEXT, artist TEXT, source TEXT, data TEXT);`,
-      `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`,
-      `CREATE TABLE IF NOT EXISTS lyrics_alignments (track_id TEXT PRIMARY KEY, tempo_ratio REAL NOT NULL, offset_ms INTEGER NOT NULL, alignment_source TEXT NOT NULL, confidence REAL, updated_at INTEGER NOT NULL);`
-    );
-    sqliteSyncedOnce = true;
+async function drainWrites() {
+  while (pending) {
+    const request = pending;
+    pending = undefined;
+    try {
+      await write(request);
+    } catch (error) {
+      console.error('[DB] Failed to save revision', request.revision, error);
+    }
   }
-
-  statements.push(
-    `BEGIN IMMEDIATE TRANSACTION;`,
-    `INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ${sqlEscape(JSON.stringify(db.settings))});`,
-    `DELETE FROM liked_songs;`
-  );
-
-  for (const t of db.likedSongs.slice(0, 5000)) {
-    const likedAt = getLikedTimestamp(t);
-    statements.push(
-      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${likedAt > 0 ? likedAt : "NULL"});`
-    );
-  }
-
-  statements.push(`DELETE FROM playlists;`);
-  for (const pl of db.playlists.slice(0, 300)) {
-    statements.push(
-      `INSERT OR REPLACE INTO playlists (id, name, source, track_count, updated_at, data) VALUES (${sqlEscape(pl.id)}, ${sqlEscape(pl.name)}, ${sqlEscape(pl.source)}, ${pl.tracks.length}, ${pl.updatedAt || Date.now()}, ${sqlEscape(JSON.stringify(pl))});`
-    );
-  }
-
-  const alignments = Object.values(db.lyricsAlignments || {}).slice(0, 2000);
-  statements.push(`DELETE FROM lyrics_alignments;`);
-  for (const al of alignments) {
-    statements.push(
-      `INSERT OR REPLACE INTO lyrics_alignments (track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at) VALUES (${sqlEscape(al.trackId)}, ${clampTempoRatio(al.tempoRatio)}, ${Math.round(al.offsetMs || 0)}, ${sqlEscape(al.alignmentSource)}, ${al.confidence != null && Number.isFinite(al.confidence) ? al.confidence : 'NULL'}, ${Math.round(al.updatedAt || Date.now())});`
-    );
-  }
-
-  statements.push(`COMMIT;`);
-  try {
-    const child = spawn('sqlite3', [sqliteFile], { stdio: ['pipe', 'ignore', 'ignore'] });
-    child.on('error', () => {});
-    child.stdin.on('error', () => {});
-    child.stdin.end(statements.join('\n'));
-  } catch {
-    /* ignore */
-  }
+  active = undefined;
 }
 
 function persistDb(updateSqlite: boolean): void {
   if (!dbCache) return;
-  try {
-    const dir = getDataDir();
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const target = getDbJsonPath();
-    const tmp = `${target}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(dbCache, null, 2), 'utf-8');
-    fs.renameSync(tmp, target);
-    if (updateSqlite || (!sqliteSyncedOnce && !fs.existsSync(getSqlitePath()))) {
-      syncToSqlite(dbCache);
-    }
-  } catch (err) {
-    console.error('[DB] Failed to save DB:', err);
-  }
+  // Keep at most one snapshot in flight. A newer save subsumes all queued mutations.
+  pending = { revision: ++revision, dir: getDataDir(), db: dbCache, mirror: updateSqlite || !!pending?.mirror };
+  active ??= drainWrites();
+}
+
+export async function flushDb(): Promise<void> {
+  saveDbImmediate();
+  while (active) await active;
 }
 
 export function saveDbImmediate(): void {

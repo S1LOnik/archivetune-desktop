@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { version } from '../../package.json';
 import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
-import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
+import { setupDatabaseIPC, getDb, flushDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
 import { stopLocalAudioAnalysis } from './localAudioAnalysis';
 import { setupYTMusicIPC } from './ytmusic';
@@ -25,7 +25,7 @@ import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
 import { ConnectPrefetcher } from './connectPrefetch';
 import { getMergedRemoteHistory } from './remoteHistory';
-import type { ConnectStatsSongMeta, LivePlaybackPatch, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
+import type { ConnectStatsSongMeta, LivePlaybackPatch, LocalSnapshot, LocalUpdate, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
   cleanupWaybar,
   getWaybarJsonPath,
@@ -368,9 +368,19 @@ app.whenReady().then(async () => {
     connectServer?.unpairDevice(deviceId);
     return { ok: true };
   });
-  ipcMain.on(
+  let localState: LocalSnapshot | undefined;
+  let localRevision = -1;
+  ipcMain.handle(
     'connect:updateLocalState',
-    (_e, state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) => {
+    (_e, { revision, ...update }: LocalUpdate) => {
+      if ('queue' in update) {
+        localState = update;
+        localRevision = revision;
+      } else {
+        if (!localState || revision !== localRevision) return false;
+        localState = { ...localState, positionMs: update.positionMs, updatedAtMs: update.updatedAtMs };
+      }
+      const state = localState;
       connectServer?.updateDesktopState(state);
       const id = connectServer?.isDesktopActive() ? state.currentTrack?.id : undefined;
       const offset = getDb().settings.lyricsOffset;
@@ -379,6 +389,7 @@ app.whenReady().then(async () => {
       }
       liveTrackId = id;
       globalLyricsOffset = offset;
+      return true;
     }
   );
   ipcMain.on('connect:updateLiveSync', (_e, patch: LivePlaybackPatch) => connectServer?.updateDesktopLiveSync(patch));
@@ -492,7 +503,10 @@ app.whenReady().then(async () => {
   });
 });
 
+let flushed = false;
+let flushing = false;
 app.on('before-quit', () => {
+  if (isQuitting && flushing) return;
   isQuitting = true;
   stopLocalAudioAnalysis();
   connectPrefetcher?.dispose();
@@ -501,31 +515,28 @@ app.on('before-quit', () => {
   mprisService?.stop();
   trayService?.destroy();
   cleanupWaybar();
-  saveDbImmediate();
   playerInstance.shutdown();
   togetherManager.leaveRoom();
   desktopIntegration.destroy();
 });
 
-app.on('will-quit', () => {
+app.on('will-quit', event => {
+  if (flushed) return;
+  event.preventDefault();
+  if (flushing) return;
+  flushing = true;
   globalShortcut.unregisterAll();
-  connectPrefetcher?.dispose();
-  connectServer?.stop();
-  statsStore?.flush();
-  mprisService?.stop();
-  trayService?.destroy();
-  cleanupWaybar();
-  saveDbImmediate();
-  playerInstance.shutdown();
-  togetherManager.leaveRoom();
-  desktopIntegration.destroy();
+  void flushDb().finally(() => {
+    flushed = true;
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {
   if (closeToTray && trayService?.isActive() && !isQuitting) {
     return;
   }
-  saveDbImmediate();
+  if (!isQuitting) saveDbImmediate();
   playerInstance.shutdown();
   togetherManager.leaveRoom();
   desktopIntegration.destroy();

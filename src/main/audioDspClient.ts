@@ -4,6 +4,13 @@ import { loadAtNapi } from './archivetuneCore';
 import type { AcousticAuditReport } from './automix';
 import type { AutoMixFeatures } from './audioDsp';
 
+// A dedicated backing store transfers ownership to either DSP worker, even for short reads.
+export function allocatePcmBuffer(seconds: number, rate: number) {
+  const size = Math.ceil(seconds * rate) * Float32Array.BYTES_PER_ELEMENT;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > 64 * 1024 * 1024) return null;
+  return new Uint8Array(size);
+}
+
 type AudioInput = { samples: Float32Array<ArrayBuffer>; sampleRate: number };
 export type AudioDspJob =
   | { kind: 'audit-batch'; paths: string[]; maxParallel: number }

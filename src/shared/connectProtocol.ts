@@ -416,3 +416,6 @@ export interface PairV2FinishResponse {
   serverPlatform: DevicePlatform;
   serverFingerprint: string;
 }
+
+export type LocalSnapshot = Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>;
+export type LocalUpdate = { revision: number } & (LocalSnapshot | Pick<LocalSnapshot, 'positionMs' | 'updatedAtMs'>);

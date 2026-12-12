@@ -522,7 +522,7 @@ export function usePlayer() {
       if (useAccountsStore.getState().together.role === 'host') {
         window.electronAPI?.together?.syncHostState({ position: seconds });
       }
-      window.electronAPI?.connect?.updateLocalState(buildLocalSnapshot());
+      publishLocalState();
     },
     [setPosition]
   );
@@ -662,6 +662,18 @@ function buildLocalSnapshot(): Omit<PlaybackState, 'deviceId' | 'deviceName' | '
   };
 }
 
+let localRevision = 0;
+function publishLocalState(heartbeat = false) {
+  const connect = window.electronAPI?.connect;
+  if (!connect) return;
+  const update = heartbeat && localRevision
+    ? { revision: localRevision, positionMs: Math.max(0, Math.round(usePlayerStore.getState().position * 1000)), updatedAtMs: Date.now() }
+    : { revision: ++localRevision, ...buildLocalSnapshot() };
+  void connect.updateLocalState(update).then(accepted => {
+    if (!accepted && heartbeat && update.revision === localRevision) publishLocalState();
+  }).catch(error => console.warn('Connect state update failed', error));
+}
+
 interface ActivePlaySession {
   eventUuid: string;
   songId: string;
@@ -766,7 +778,7 @@ export function usePlayerEvents() {
     const api = window.electronAPI;
     if (!api?.connect) return;
     const timer = setTimeout(() => {
-      api.connect.updateLocalState(buildLocalSnapshot());
+      publishLocalState();
     }, 80);
     return () => clearTimeout(timer);
   }, [currentTrack?.id, isPlaying, queue, queueIndex, volume, repeat, shuffle, lyricsOffset]);
@@ -791,7 +803,7 @@ export function usePlayerEvents() {
     const api = window.electronAPI;
     if (!api?.connect || !isPlaying) return;
     const interval = setInterval(() => {
-      api.connect.updateLocalState(buildLocalSnapshot());
+      publishLocalState(true);
     }, 5000);
     return () => clearInterval(interval);
   }, [isPlaying]);
@@ -803,7 +815,12 @@ export function usePlayerEvents() {
     useConnectStore.getState().fetchStatus();
     useConnectStore.getState().fetchStatsSummary();
 
+    let online = new Set<string>();
     const unsubConnectStatus = api.connect?.onStatusChanged((status) => {
+      const peers = status.devices.filter(d => d.isOnline && d.deviceId !== status.deviceId).map(d => d.deviceId);
+      const joined = peers.some(id => !online.has(id));
+      online = new Set(peers);
+      if (joined) publishLocalState();
       useConnectStore.getState().setStatus(status);
     });
     const unsubStatsUpdated = api.connect?.onStatsUpdated(() => {

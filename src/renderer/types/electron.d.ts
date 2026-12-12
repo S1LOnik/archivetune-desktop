@@ -8,7 +8,7 @@ import type {
   ConnectStatsSongMeta,
   ConnectTrack,
   LivePlaybackPatch,
-  PlaybackState,
+  LocalUpdate,
   RemoteAction,
   StatsSummary,
 } from '../../shared/connectProtocol';
@@ -563,9 +563,7 @@ declare global {
         }) => Promise<ConnectServerStatus>;
         regeneratePin: () => Promise<string | null>;
         unpairDevice: (deviceId: string) => Promise<{ ok: boolean }>;
-        updateLocalState: (
-          state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>
-        ) => void;
+        updateLocalState: (state: LocalUpdate) => Promise<boolean>;
         updateLiveSync: (patch: LivePlaybackPatch) => void;
         sendCommand: (
           targetDeviceId: string,
