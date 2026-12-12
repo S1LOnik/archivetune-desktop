@@ -10,11 +10,26 @@
  * - Full Backup / Restore (.json) + SQLite mirror (archivetune.db)
  */
 
+import { streamDefaults, type StreamPreferences } from '../shared/streamPolicy';
+import { localDay, type ListeningStats } from '../shared/wrapped';
+export type { ListeningStats, TrackListenStat } from '../shared/wrapped';
+import { decodeHistory, encodeHistory } from './historyBackup';
 import { app, dialog, ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
+import { DEFAULT_LYRICS_GITHUB_REPO } from '../shared/lyricsArchiveConfig';
+import {
+  getLikedTimestamp,
+  reconcileLikedTimestamps,
+  sortLikedByAddedAt,
+} from '../shared/libraryHelpers';
+import {
+  clampTempoRatio,
+  type AlignmentSource,
+  type LyricsAlignmentRecord,
+} from '../shared/lyricsTempoSync';
 
 export type PlayerStyleId =
   | 'flamingo'
@@ -49,7 +64,9 @@ export interface PersistedTrack {
   path?: string;
   spotifyUri?: string;
   isrc?: string;
+  addedAt?: number;
   likedAt?: number;
+  timestampEstimated?: boolean;
   codec?: string;
   bitrate?: number;
   sampleRate?: number;
@@ -71,26 +88,6 @@ export interface PersistedPlaylist {
   updatedAt: number;
 }
 
-export interface TrackListenStat {
-  id: string;
-  title: string;
-  artist: string;
-  album?: string;
-  thumbnail?: string;
-  source: string;
-  count: number;
-  totalSec: number;
-  lastPlayedAt: number;
-}
-
-export interface ListeningStats {
-  totalPlays: number;
-  totalSeconds: number;
-  tracks: Record<string, TrackListenStat>;
-  dailyMinutes: Record<string, number>; // YYYY-MM-DD -> minutes
-  hourlyCounts: number[]; // 24 buckets
-}
-
 export interface RecognitionHistoryItem {
   id: string;
   title: string;
@@ -101,7 +98,7 @@ export interface RecognitionHistoryItem {
   source: 'shazam';
 }
 
-export interface AppSettings {
+export interface AppSettings extends StreamPreferences {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
   dynamicColorFromArt: boolean;
@@ -119,6 +116,7 @@ export interface AppSettings {
   stereoWidener: number; // 0 to 1.0
   crossfade: number; // 0 to 20 seconds
   smartDjAutomix: boolean;
+  smartDjBackgroundAnalysis: boolean;
   automixMode: AutomixMode;
   gaplessAlbum: boolean;
   silenceSkip: boolean;
@@ -156,6 +154,9 @@ export interface AppSettings {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
+  lyricsAudioAlignEnabled: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
 
   // Downloads
   downloadFormat: 'mp3' | 'flac' | 'opus';
@@ -235,6 +236,7 @@ export interface DatabaseSchema {
   history: PersistedTrack[];
   blockedArtists: string[];
   recognitionHistory: RecognitionHistoryItem[];
+  lyricsAlignments: Record<string, LyricsAlignmentRecord>;
   stats: ListeningStats;
   youtubeAuth: {
     activeAccountId: string | null;
@@ -262,6 +264,7 @@ export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  ...streamDefaults,
   theme: 'dark',
   seedColor: '#cbb9f5',
   dynamicColorFromArt: true,
@@ -279,6 +282,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   stereoWidener: 0,
   crossfade: 6,
   smartDjAutomix: true,
+  smartDjBackgroundAnalysis: false,
   automixMode: 'auto',
   gaplessAlbum: true,
   silenceSkip: false,
@@ -321,7 +325,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsWordByWord: true,
   lyricsRomanize: true,
   lyricsTranslate: false,
-  lyricsTranslateLang: 'ru',
+  lyricsTranslateLang: 'en',
+  lyricsAudioAlignEnabled: true,
+  lyricsGithubEnabled: true,
+  lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
 
   downloadFormat: 'flac',
   downloadPath: '',
@@ -381,6 +388,7 @@ const DEFAULT_DB: DatabaseSchema = {
   history: [],
   blockedArtists: [],
   recognitionHistory: [],
+  lyricsAlignments: {},
   stats: { ...DEFAULT_STATS, hourlyCounts: new Array(24).fill(0) },
   youtubeAuth: {
     activeAccountId: null,
@@ -406,11 +414,55 @@ let sqliteSyncedOnce = false;
 let sqliteSavePending = false;
 
 function getDataDir(): string {
+  if (process.env.ARCHIVETUNE_DATA_DIR) {
+    return process.env.ARCHIVETUNE_DATA_DIR;
+  }
   try {
     return app.getPath('userData');
   } catch {
     return path.join(os.homedir(), '.config', 'archivetune-desktop');
   }
+}
+
+export function __resetDbCacheForTests(): void {
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = null;
+  sqliteSyncedOnce = false;
+  sqliteSavePending = false;
+  dbCache = null;
+}
+
+function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsAlignmentRecord> {
+  const out: Record<string, LyricsAlignmentRecord> = {};
+  if (!fs.existsSync(sqliteFile)) return out;
+  try {
+    const raw = execFileSync(
+      'sqlite3',
+      [
+        '-json',
+        sqliteFile,
+        'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at FROM lyrics_alignments;',
+      ],
+      { encoding: 'utf-8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const rows = JSON.parse(raw || '[]');
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (!row?.track_id) continue;
+        out[String(row.track_id)] = {
+          trackId: String(row.track_id),
+          tempoRatio: clampTempoRatio(Number(row.tempo_ratio ?? 1)),
+          offsetMs: Math.round(Number(row.offset_ms ?? 0)),
+          alignmentSource: (row.alignment_source as AlignmentSource) || 'none',
+          confidence: row.confidence != null ? Number(row.confidence) : undefined,
+          updatedAt: Number(row.updated_at || Date.now()),
+        };
+      }
+    }
+  } catch {
+    // Table may not exist yet or sqlite3 CLI unavailable; safe to ignore.
+  }
+  return out;
 }
 
 function getDbJsonPath(): string {
@@ -461,17 +513,31 @@ export function getDb(): DatabaseSchema {
           ...DEFAULT_DB.soundcloudAuth,
           ...(raw.soundcloudAuth || {}),
         },
+        lyricsAlignments:
+          raw.lyricsAlignments && typeof raw.lyricsAlignments === 'object'
+            ? raw.lyricsAlignments
+            : hydrateAlignmentsFromSqlite(getSqlitePath()),
         queueState: {
           ...DEFAULT_DB.queueState,
           ...(raw.queueState || {}),
         },
       };
-      return dbCache!;
+      const loaded = dbCache!;
+      const normalizedLiked = normalizeLikedTracks(loaded.likedSongs);
+      if (hasLikedChanges(loaded.likedSongs, normalizedLiked)) {
+        loaded.likedSongs = normalizedLiked;
+        scheduleSaveDb(250, true);
+      }
+      return loaded;
     }
   } catch (err) {
     console.warn('[DB] Failed to read state JSON, using defaults:', err);
   }
   dbCache = JSON.parse(JSON.stringify(DEFAULT_DB));
+  const sqliteAlignments = hydrateAlignmentsFromSqlite(getSqlitePath());
+  if (Object.keys(sqliteAlignments).length > 0) {
+    dbCache!.lyricsAlignments = sqliteAlignments;
+  }
   return dbCache!;
 }
 
@@ -488,7 +554,8 @@ function syncToSqlite(db: DatabaseSchema): void {
       `CREATE TABLE IF NOT EXISTS liked_songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT, thumbnail TEXT, duration INTEGER, source TEXT, liked_at INTEGER);`,
       `CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, source TEXT, track_count INTEGER, updated_at INTEGER, data TEXT);`,
       `CREATE TABLE IF NOT EXISTS history (pos INTEGER PRIMARY KEY, id TEXT, title TEXT, artist TEXT, source TEXT, data TEXT);`,
-      `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`
+      `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`,
+      `CREATE TABLE IF NOT EXISTS lyrics_alignments (track_id TEXT PRIMARY KEY, tempo_ratio REAL NOT NULL, offset_ms INTEGER NOT NULL, alignment_source TEXT NOT NULL, confidence REAL, updated_at INTEGER NOT NULL);`
     );
     sqliteSyncedOnce = true;
   }
@@ -499,9 +566,10 @@ function syncToSqlite(db: DatabaseSchema): void {
     `DELETE FROM liked_songs;`
   );
 
-  for (const t of db.likedSongs.slice(0, 1500)) {
+  for (const t of db.likedSongs.slice(0, 5000)) {
+    const likedAt = getLikedTimestamp(t);
     statements.push(
-      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${t.likedAt || Date.now()});`
+      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${likedAt > 0 ? likedAt : "NULL"});`
     );
   }
 
@@ -509,6 +577,14 @@ function syncToSqlite(db: DatabaseSchema): void {
   for (const pl of db.playlists.slice(0, 300)) {
     statements.push(
       `INSERT OR REPLACE INTO playlists (id, name, source, track_count, updated_at, data) VALUES (${sqlEscape(pl.id)}, ${sqlEscape(pl.name)}, ${sqlEscape(pl.source)}, ${pl.tracks.length}, ${pl.updatedAt || Date.now()}, ${sqlEscape(JSON.stringify(pl))});`
+    );
+  }
+
+  const alignments = Object.values(db.lyricsAlignments || {}).slice(0, 2000);
+  statements.push(`DELETE FROM lyrics_alignments;`);
+  for (const al of alignments) {
+    statements.push(
+      `INSERT OR REPLACE INTO lyrics_alignments (track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at) VALUES (${sqlEscape(al.trackId)}, ${clampTempoRatio(al.tempoRatio)}, ${Math.round(al.offsetMs || 0)}, ${sqlEscape(al.alignmentSource)}, ${al.confidence != null && Number.isFinite(al.confidence) ? al.confidence : 'NULL'}, ${Math.round(al.updatedAt || Date.now())});`
     );
   }
 
@@ -523,7 +599,7 @@ function syncToSqlite(db: DatabaseSchema): void {
   }
 }
 
-function persistDb(updateSqlite: boolean): void {
+function persistDb(updateSqlite: boolean, strict = false): void {
   if (!dbCache) return;
   try {
     const dir = getDataDir();
@@ -536,6 +612,7 @@ function persistDb(updateSqlite: boolean): void {
       syncToSqlite(dbCache);
     }
   } catch (err) {
+    if (strict) throw err;
     console.error('[DB] Failed to save DB:', err);
   }
 }
@@ -571,32 +648,122 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   return db.settings;
 }
 
+function likedTrackKey(track: Pick<PersistedTrack, 'id' | 'source'>): string {
+  return `${track.source}:${track.id}`;
+}
+
+function collectReferenceTimestamps(tracks: readonly PersistedTrack[]): number[] {
+  const realRefs: number[] = [];
+  const allRefs: number[] = [];
+  for (const t of tracks) {
+    const ts = getLikedTimestamp(t);
+    if (ts > 0) {
+      allRefs.push(ts);
+      if (!t.timestampEstimated) {
+        realRefs.push(ts);
+      }
+    }
+  }
+  return realRefs.length > 0 ? realRefs : allRefs;
+}
+
+function groupBySource(tracks: readonly PersistedTrack[]): Map<string, PersistedTrack[]> {
+  const groups = new Map<string, PersistedTrack[]>();
+  for (const track of tracks) {
+    const src = track.source || 'unknown';
+    const list = groups.get(src);
+    if (list) list.push(track);
+    else groups.set(src, [track]);
+  }
+  return groups;
+}
+
+function normalizeLikedTracks(
+  tracks: readonly PersistedTrack[],
+  previousByKey?: ReadonlyMap<string, PersistedTrack>,
+  now = Date.now(),
+): PersistedTrack[] {
+  if (tracks.length === 0) return [];
+  const referenceTimestamps = collectReferenceTimestamps(tracks);
+  const reconciled: PersistedTrack[] = [];
+  for (const sourceTracks of groupBySource(tracks).values()) {
+    reconciled.push(
+      ...reconcileLikedTimestamps(sourceTracks, {
+        previousByKey,
+        referenceTimestamps,
+        now,
+      }),
+    );
+  }
+  return sortLikedByAddedAt(reconciled);
+}
+
+function hasLikedChanges(before: readonly PersistedTrack[], after: readonly PersistedTrack[]): boolean {
+  if (before.length !== after.length) return true;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i];
+    const b = after[i];
+    if (
+      a.id !== b.id ||
+      a.source !== b.source ||
+      a.addedAt !== b.addedAt ||
+      a.likedAt !== b.likedAt ||
+      Boolean(a.timestampEstimated) !== Boolean(b.timestampEstimated)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = false): PersistedTrack[] {
   const db = getDb();
+  const now = Date.now();
+  const previous = new Map(db.likedSongs.map((track) => [likedTrackKey(track), track]));
+
   if (replaceAll) {
-    db.likedSongs = tracks.map((t, idx) => ({ ...t, likedAt: t.likedAt || Date.now() - idx * 1000 }));
+    db.likedSongs = normalizeLikedTracks(tracks, previous, now);
   } else {
-    // When incoming batch is from a single platform (e.g. all 'youtube' or all 'spotify'),
-    // replace existing tracks of that source with the authoritative ordered list from that platform,
-    // and keep other sources intact!
+    // Reconcile per-platform tracks chronologically (mirroring Android SyncUtils)
+    // and keep all platforms interleaved by date added.
     const sources = new Set(tracks.map((t) => t.source).filter(Boolean));
     if (sources.size === 1) {
       const src = Array.from(sources)[0];
       const otherTracks = db.likedSongs.filter((t) => t.source !== src);
-      const freshSourceTracks = tracks.map((t, idx) => ({
-        ...t,
-        likedAt: t.likedAt || Date.now() - idx * 1000,
-      }));
-      db.likedSongs = [...freshSourceTracks, ...otherTracks];
+      const otherRefs = collectReferenceTimestamps(otherTracks);
+      const reconciledIncoming = reconcileLikedTimestamps(tracks, {
+        previousByKey: previous,
+        referenceTimestamps: otherRefs,
+        now,
+      });
+
+      const combinedRefs = collectReferenceTimestamps([...reconciledIncoming, ...otherTracks]);
+      const updatedOther: PersistedTrack[] = [];
+      for (const otherGroup of groupBySource(otherTracks).values()) {
+        const hasEstimated = otherGroup.some((t) => t.timestampEstimated);
+        if (hasEstimated && combinedRefs.length > 0) {
+          updatedOther.push(
+            ...reconcileLikedTimestamps(otherGroup, {
+              previousByKey: previous,
+              referenceTimestamps: combinedRefs,
+              now,
+            }),
+          );
+        } else {
+          updatedOther.push(...otherGroup);
+        }
+      }
+      db.likedSongs = sortLikedByAddedAt([...reconciledIncoming, ...updatedOther]);
     } else {
-      const map = new Map<string, PersistedTrack>();
+      const merged = new Map<string, PersistedTrack>();
       for (const t of tracks) {
-        map.set(t.id, { ...t, likedAt: t.likedAt || Date.now() });
+        merged.set(likedTrackKey(t), t);
       }
       for (const existing of db.likedSongs) {
-        if (!map.has(existing.id)) map.set(existing.id, existing);
+        const key = likedTrackKey(existing);
+        if (!merged.has(key)) merged.set(key, existing);
       }
-      db.likedSongs = Array.from(map.values());
+      db.likedSongs = normalizeLikedTracks(Array.from(merged.values()), previous, now);
     }
   }
   saveDbImmediate();
@@ -605,28 +772,32 @@ export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = fal
 
 export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSongs: PersistedTrack[] } {
   const db = getDb();
-  const idx = db.likedSongs.findIndex((t) => t.id === track.id);
-  if (idx >= 0) {
-    db.likedSongs.splice(idx, 1);
+  const idx = db.likedSongs.findIndex((t) => t.id === track.id && t.source === track.source);
+  const fallbackIdx = idx >= 0 ? idx : db.likedSongs.findIndex((t) => t.id === track.id);
+  if (fallbackIdx >= 0) {
+    db.likedSongs.splice(fallbackIdx, 1);
     saveDbImmediate();
     return { liked: false, likedSongs: db.likedSongs };
   }
-  db.likedSongs.unshift({ ...track, likedAt: Date.now() });
+  const now = Date.now();
+  const nextTrack: PersistedTrack = { ...track, addedAt: now, likedAt: now };
+  delete nextTrack.timestampEstimated;
+  db.likedSongs = sortLikedByAddedAt([nextTrack, ...db.likedSongs]);
   saveDbImmediate();
   return { liked: true, likedSongs: db.likedSongs };
 }
 
-export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: number): ListeningStats {
+export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: number, newPlay = true): ListeningStats {
   const db = getDb();
   const sec = Math.max(0, Math.round(secondsListened ?? (track.duration > 0 ? Math.min(track.duration, 180) : 30)));
   const now = new Date();
-  const dayKey = now.toISOString().slice(0, 10);
+  const dayKey = localDay(now);
   const hour = now.getHours();
 
-  db.stats.totalPlays += 1;
+  if (newPlay) db.stats.totalPlays += 1;
   db.stats.totalSeconds += sec;
-  db.stats.dailyMinutes[dayKey] = (db.stats.dailyMinutes[dayKey] || 0) + Math.round(sec / 60);
-  db.stats.hourlyCounts[hour] = (db.stats.hourlyCounts[hour] || 0) + 1;
+  db.stats.dailyMinutes[dayKey] = (db.stats.dailyMinutes[dayKey] || 0) + sec / 60;
+  if (newPlay) db.stats.hourlyCounts[hour] = (db.stats.hourlyCounts[hour] || 0) + 1;
 
   const existing = db.stats.tracks[track.id];
   db.stats.tracks[track.id] = {
@@ -636,7 +807,7 @@ export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: nu
     album: track.album,
     thumbnail: track.thumbnail,
     source: track.source,
-    count: (existing?.count || 0) + 1,
+    count: (existing?.count || 0) + Number(newPlay),
     totalSec: (existing?.totalSec || 0) + sec,
     lastPlayedAt: Date.now(),
   };
@@ -658,13 +829,49 @@ export function addRecognitionHistory(item: RecognitionHistoryItem): Recognition
 export const addRecognitionResult = addRecognitionHistory;
 export const saveDb = saveDbImmediate;
 
-export function setupDatabaseIPC(): void {
+export function getLyricsAlignment(trackId: string): LyricsAlignmentRecord | null {
+  if (!trackId) return null;
+  const db = getDb();
+  return db.lyricsAlignments?.[trackId] ?? null;
+}
+
+export function saveLyricsAlignment(
+  record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
+): LyricsAlignmentRecord {
+  const db = getDb();
+  if (!db.lyricsAlignments) db.lyricsAlignments = {};
+  const normalized: LyricsAlignmentRecord = {
+    trackId: record.trackId,
+    tempoRatio: clampTempoRatio(record.tempoRatio),
+    offsetMs: Math.round(record.offsetMs || 0),
+    alignmentSource: record.alignmentSource,
+    confidence: record.confidence,
+    updatedAt: record.updatedAt ?? Date.now(),
+  };
+  db.lyricsAlignments[record.trackId] = normalized;
+  saveDbImmediate();
+  return normalized;
+}
+
+export function deleteLyricsAlignment(trackId: string): boolean {
+  if (!trackId) return false;
+  const db = getDb();
+  if (!db.lyricsAlignments || !(trackId in db.lyricsAlignments)) return false;
+  delete db.lyricsAlignments[trackId];
+  saveDbImmediate();
+  return true;
+}
+
+export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void, onMirrorEnabled?: () => void): void {
   ipcMain.handle('db:getInitialState', () => {
     return getDb();
   });
 
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
-    return updateSettings(partial);
+    const previous = getDb().settings;
+    const saved = updateSettings(partial);
+    if (saved.mirrorEnabled && (!previous.mirrorEnabled || previous.mirrorUrl !== saved.mirrorUrl)) onMirrorEnabled?.();
+    return saved;
   });
 
   ipcMain.handle('db:saveQueueState', (_e, queueState: DatabaseSchema['queueState']) => {
@@ -696,7 +903,9 @@ export function setupDatabaseIPC(): void {
   });
 
   ipcMain.handle('db:toggleLike', (_e, track: PersistedTrack) => {
-    return toggleLikeSong(track);
+    const result = toggleLikeSong(track);
+    if (result.liked) onTrackLiked?.(track);
+    return result;
   });
 
   ipcMain.handle('db:upsertLikedBatch', (_e, tracks: PersistedTrack[], replaceAll = false) => {
@@ -742,8 +951,8 @@ export function setupDatabaseIPC(): void {
     return db.blockedArtists;
   });
 
-  ipcMain.handle('db:recordStats', (_e, track: PersistedTrack, seconds?: number) => {
-    return recordTrackPlayStats(track, seconds);
+  ipcMain.handle('db:recordStats', (_e, track: PersistedTrack, seconds?: number, newPlay = true) => {
+    return recordTrackPlayStats(track, seconds, newPlay);
   });
 
   ipcMain.handle('db:getStats', () => {
@@ -761,6 +970,46 @@ export function setupDatabaseIPC(): void {
     };
     saveDbImmediate();
     return db.stats;
+  });
+
+  ipcMain.handle('db:getLyricsAlignment', (_e, trackId: string) => {
+    return getLyricsAlignment(trackId);
+  });
+
+  ipcMain.handle(
+    'db:saveLyricsAlignment',
+    (
+      _e,
+      record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
+    ) => {
+      return saveLyricsAlignment(record);
+    },
+  );
+
+  ipcMain.handle('db:deleteLyricsAlignment', (_e, trackId: string) => {
+    return deleteLyricsAlignment(trackId);
+  });
+
+  const filters = [{ name: 'ArchiveTune History', extensions: ['json'] }];
+  ipcMain.handle('db:backupHistory', async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog({ filters, defaultPath: 'ArchiveTune-History.json' });
+    if (canceled || !filePath) return false;
+    await fs.promises.writeFile(filePath, encodeHistory(getDb()));
+    return true;
+  });
+  ipcMain.handle('db:restoreHistory', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({ filters, properties: ['openFile'] });
+    if (canceled || !filePaths.length) return null;
+    const restored = decodeHistory(await fs.promises.readFile(filePaths[0], 'utf8'));
+    const choice = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Replace history'],
+      defaultId: 0, cancelId: 0, message: 'Replace local stats and recent history with this backup?' });
+    if (choice.response !== 1) return null;
+    const db = getDb();
+    const previous = { stats: db.stats, history: db.history };
+    Object.assign(db, restored);
+    try { persistDb(true, true); }
+    catch (error) { Object.assign(db, previous); throw error; }
+    return restored;
   });
 
   ipcMain.handle('db:exportBackup', async () => {

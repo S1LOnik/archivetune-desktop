@@ -10,15 +10,44 @@
  * + Built-in Romanization (Japanese/CJK/Cyrillic) & Cloud Translation
  */
 
-import { ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import https from 'https';
 import http from 'http';
 import { version } from '../../package.json';
 import { DESKTOP_REPOSITORY_URL } from '../shared/desktopUpdater';
-import { getDb } from './db';
+import { bestLyricsSearchResult, cleanLyricsArtist as cleanArtist, cleanLyricsTitle as cleanTitle, lyricsSearchQueries } from '../shared/lyricsSearch';
+import {
+  computeLevel1TempoSync,
+  detectTempoVariantMetadata,
+  estimateLyricsSpanSec,
+  extractLyricIntervalsMs,
+  scaleLyricsLines,
+  TEMPO_MAX,
+  TEMPO_MIN,
+  type AlignmentSource,
+  type LyricsAlignmentRecord,
+} from '../shared/lyricsTempoSync';
+import {
+  deleteLyricsAlignment,
+  getDb,
+  getLyricsAlignment,
+  saveLyricsAlignment,
+  type PersistedTrack,
+} from './db';
+import { writeFile } from 'node:fs/promises';
+import { LanMirror } from './lanMirror';
+import type { EditorLine, EditAction } from '../shared/lrcEditor';
+import { editedRecord, mirrorRecord, type LyricsTrack, LyricsArchive, type LyricsArchiveRecord } from './lyricsArchive';
+import { recordingVersionTokens } from '../shared/recordingVersion';
+import { decodePcmSegment } from './automix';
+import { playerInstance } from './player';
 import { getValidSpotifyTokenOrNull } from './spotify';
 import { spotifyTrackId } from './spotifyNative';
-import { romanizeTextNative } from './archivetuneCore';
+import { romanizeTextNative, type alignLyricsToAudioNative } from './archivetuneCore';
+import { isWaybarLyricsActive, onWaybarLyricsDemand } from './waybar';
+import type { LiveLyricsSync } from '../shared/connectProtocol';
 
 export interface LyricWord {
   text: string;
@@ -38,13 +67,103 @@ export interface LyricLine {
 
 export interface LyricsResult {
   synced: LyricLine[];
+  rawSynced?: LyricLine[];
   plain: string;
   source: string;
   hasWordSync: boolean;
+  providerDurationSec?: number;
+  lyricsDurationMs?: number;
+  tempoRatio?: number;
+  offsetMs?: number;
+  alignmentSource?: AlignmentSource;
+  alignmentConfidence?: number;
+  isTempoVariant?: boolean;
+  variantHint?: 'sped_up' | 'slowed' | 'none';
+}
+
+export interface LyricsAlignmentUpdatePayload {
+  trackId: string;
+  tempoRatio: number;
+  offsetMs: number;
+  alignmentSource: AlignmentSource;
+  alignmentConfidence?: number;
+  isTempoVariant: boolean;
+  synced: LyricLine[];
 }
 
 const lyricsCache = new Map<string, { result: LyricsResult; expiresAt: number }>();
 const lyricsInFlight = new Map<string, Promise<LyricsResult>>();
+
+let lyricsArchive: LyricsArchive | undefined;
+// Coalesce repeated archive writes while a slow NAS is still accepting a snapshot.
+let pendingSnapshot: { mirrorUrl: string; content: string } | undefined;
+let publishing = false;
+async function publishPending() {
+  if (publishing) return;
+  publishing = true;
+  try {
+    while (pendingSnapshot) {
+      const { mirrorUrl, content } = pendingSnapshot;
+      pendingSnapshot = undefined;
+      const settings = getDb().settings;
+      if (settings.mirrorUrl === mirrorUrl) await new LanMirror(settings).uploadLyrics(content);
+    }
+  } finally { publishing = false; }
+}
+
+export function mirrorLyricsSnapshot() {
+  getLyricsArchive().publishSnapshot();
+}
+const getLyricsArchive = () => lyricsArchive ??= new LyricsArchive(path.join(app.getPath('userData'), 'lyrics-archive.jsonl'),
+  undefined, undefined, content => {
+    const { mirrorEnabled, mirrorUrl } = getDb().settings;
+    if (!mirrorEnabled) return;
+    pendingSnapshot = { mirrorUrl, content };
+    void publishPending().catch(() => {});
+  });
+
+async function lookupArchive(track: LyricsTrack, repo?: string) {
+  const archive = getLyricsArchive();
+  const local = archive.lookupLocal(track, !!repo);
+  if (local) return local;
+  const content = track.id && await new LanMirror(getDb().settings).lyrics(track.id);
+  if (content) {
+    try {
+      const match = mirrorRecord(track, content);
+      if (match) return match;
+    } catch { /* Invalid mirror record. Continue with the configured archive. */ }
+  }
+  return archive.lookup(track, repo);
+}
+
+export function prefetchLyricsArchive(track: PersistedTrack): Promise<LyricsArchiveRecord | undefined> {
+  const { lyricsGithubEnabled, lyricsGithubRepo } = getDb().settings;
+  if (!lyricsGithubEnabled && !getDb().settings.mirrorEnabled) return Promise.resolve(undefined);
+  const reference = track.source !== 'spotify' && recordingVersionTokens(track).length
+    ? { ...track, spotifyUri: undefined } : track;
+  return lookupArchive(reference, lyricsGithubEnabled ? lyricsGithubRepo : undefined);
+}
+
+function archiveLyrics(record: LyricsArchiveRecord): LyricsResult {
+  const parsed = record.syncedLyrics ? parseLRC(record.syncedLyrics) : { lines: [], hasWordSync: false };
+  if (record.pipeline?.words?.length && parsed.lines.length) {
+    let index = 0;
+    for (const word of record.pipeline.words) {
+      while (index + 1 < parsed.lines.length && parsed.lines[index + 1].time * 1000 <= word.start_ms) index++;
+      const line = parsed.lines[index];
+      (line.words ??= []).push({ text: word.text, startTime: word.start_ms / 1000, endTime: word.end_ms / 1000 });
+      line.endTime = Math.max(line.endTime ?? 0, word.end_ms / 1000);
+    }
+    parsed.hasWordSync = true;
+  }
+  return {
+    synced: parsed.lines,
+    plain: record.plainLyrics ?? parsed.lines.map(line => line.text).join('\n'),
+    source: 'Lyrics Archive',
+    hasWordSync: parsed.hasWordSync,
+    providerDurationSec: record.duration || undefined,
+  };
+}
 function cacheLyrics(key: string, res: LyricsResult, spotifyId?: string): void {
   if (lyricsCache.size >= 100) {
     lyricsCache.delete(lyricsCache.keys().next().value!);
@@ -91,36 +210,6 @@ function fetchUrl(urlStr: string, timeoutMs = 8000): Promise<string> {
       reject(new Error('timeout'));
     });
   });
-}
-
-function cleanTitle(rawTitle: string): string {
-  let t = rawTitle
-    .replace(
-      /\s*[(\[](?:Official\s*(?:Music\s*)?(?:Video|Audio|Visualizer|Lyric\s*Video)?|Lyrics|HD|HQ|Remastered|4K|Full\s*Song|Video|Audio|slowed|reverb|sped up|nightcore)[)\]]/gi,
-      ''
-    )
-    .replace(/\s*[(\[]From\s*["'].*?["'][)\]]/gi, '')
-    .replace(/\s*[(\[](?:feat|ft|with)\..*?[)\]]/gi, '')
-    .replace(/\|\s*.*$/g, '')
-    .trim();
-
-  const parts = t.split(/\s+[-–—]\s+/);
-  if (parts.length > 1) {
-    t = parts[parts.length - 1].trim();
-  }
-  return t || rawTitle.trim();
-}
-
-function cleanArtist(rawArtist: string): string {
-  return (
-    rawArtist
-      .replace(/\s*-\s*Topic$/i, '')
-      .replace(/VEVO$/i, '')
-      .replace(/\s*Official$/i, '')
-      .replace(/\s*and\s*\d+\s*more$/i, '')
-      .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]
-      .trim() || rawArtist.trim()
-  );
 }
 
 async function fetchSpotifyLyrics(id: string, rejectedToken?: string): Promise<LyricsResult | null> {
@@ -191,7 +280,7 @@ function parseTimeTagToSeconds(tag: string): number {
 export function parseLRC(lrc: string): { lines: LyricLine[]; hasWordSync: boolean } {
   const lines: LyricLine[] = [];
   let hasWordSync = false;
-  const lineRe = /^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/;
+  const lineRe = /^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/;
   const wordTagRe = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
 
   for (const rawLine of lrc.split('\n')) {
@@ -351,6 +440,13 @@ async function fetchYouLyPlus(
     const raw = await fetchUrl(`https://lyricsplus.binimum.org/v2/lyrics/get?${params.toString()}`, 6500);
     const data = JSON.parse(raw);
     if (Array.isArray(data?.lyrics) && data.lyrics.length > 0) {
+      const rawDuration = Number(data?.metadata?.duration ?? data?.duration ?? 0);
+      const providerDurationSec =
+        Number.isFinite(rawDuration) && rawDuration > 0
+          ? rawDuration > 1000
+            ? rawDuration / 1000
+            : rawDuration
+          : undefined;
       const isWordType = String(data.type || '').toLowerCase() === 'word';
       let hasWordSync = false;
       const synced: LyricLine[] = [];
@@ -395,6 +491,7 @@ async function fetchYouLyPlus(
           plain: synced.map((l) => l.text).join('\n'),
           source: hasWordSync ? 'YouLyPlus Word-Sync' : 'YouLyPlus Synced',
           hasWordSync,
+          providerDurationSec,
         };
       }
     }
@@ -460,60 +557,49 @@ async function fetchBetterLyrics(
 /**
  * Provider 3: LRCLib (Cleaned Exact Match + Search Fallback)
  */
-async function fetchLRCLib(
+export async function fetchLRCLib(
   title: string,
   artist: string,
-  duration: number
+  duration: number,
+  request: (url: string) => Promise<string> = fetchUrl,
 ): Promise<LyricsResult | null> {
-  const cleanT = cleanTitle(title);
-  const cleanA = cleanArtist(artist);
+  const query = lyricsSearchQueries(title, artist);
+  const readResult = (record: { syncedLyrics?: string; plainLyrics?: string; duration?: number }): LyricsResult | null => {
+    if (!(record?.syncedLyrics || record?.plainLyrics)) return null;
+    const parsed = record.syncedLyrics ? parseLRC(record.syncedLyrics) : { lines: [], hasWordSync: false };
+    const source = parsed.hasWordSync ? 'LRCLib Word-Sync' : parsed.lines.length ? 'LRCLib Synced' : 'LRCLib Plain';
+    const dur = Number(record.duration);
+    return {
+      synced: parsed.lines,
+      plain: record.plainLyrics ?? parsed.lines.map(line => line.text).join('\n'),
+      source,
+      hasWordSync: parsed.hasWordSync,
+      providerDurationSec: Number.isFinite(dur) && dur > 0 ? dur : undefined,
+    };
+  };
 
-  try {
-    const params = new URLSearchParams({
-      track_name: cleanT,
-      artist_name: cleanA,
-    });
-    if (duration > 0) params.append('duration', String(Math.round(duration)));
-
-    const data = await fetchUrl(`https://lrclib.net/api/get?${params.toString()}`);
-    const json = JSON.parse(data);
-    if (json.syncedLyrics) {
-      const { lines, hasWordSync } = parseLRC(json.syncedLyrics);
-      return {
-        synced: lines,
-        plain: json.plainLyrics ?? lines.map((l) => l.text).join('\n'),
-        source: hasWordSync ? 'LRCLib Word-Sync' : 'LRCLib Synced',
-        hasWordSync,
-      };
-    }
-  } catch {
-    /* fall through to search */
+  let plain: LyricsResult | null = null;
+  if (query.artist) {
+    try {
+      const params = new URLSearchParams({ track_name: query.title, artist_name: query.artist });
+      if (duration > 0) params.set('duration', String(Math.round(duration)));
+      plain = readResult(JSON.parse(await request(`https://lrclib.net/api/get?${params}`)));
+      if (plain?.synced.length) return plain;
+    } catch { /* Continue with search. */ }
   }
 
-  try {
-    const params = new URLSearchParams({ q: `${cleanA} ${cleanT}` });
-    const data = await fetchUrl(`https://lrclib.net/api/search?${params.toString()}`);
-    const results = JSON.parse(data);
-    if (Array.isArray(results) && results.length > 0) {
-      const syncedBest = results.find((r: any) => r.syncedLyrics);
-      const best = syncedBest || results[0];
-      if (best.syncedLyrics) {
-        const { lines, hasWordSync } = parseLRC(best.syncedLyrics);
-        return {
-          synced: lines,
-          plain: best.plainLyrics ?? lines.map((l) => l.text).join('\n'),
-          source: 'LRCLib Synced',
-          hasWordSync,
-        };
-      }
-      if (best.plainLyrics) {
-        return { synced: [], plain: best.plainLyrics, source: 'LRCLib Plain', hasWordSync: false };
-      }
-    }
-  } catch {
-    /* fall through */
+  for (const [index, q] of query.queries.entries()) {
+    try {
+      const params = new URLSearchParams({ q });
+      const results = JSON.parse(await request(`https://lrclib.net/api/search?${params}`));
+      if (!Array.isArray(results)) continue;
+      const best = bestLyricsSearchResult(results, query.title, index === 0 ? query.artist : '', duration);
+      const result = best && readResult(best);
+      if (result?.synced.length) return result;
+      if (result && !plain) plain = result;
+    } catch { /* Continue with the remaining query. */ }
   }
-  return null;
+  return plain;
 }
 
 /**
@@ -575,11 +661,14 @@ async function fetchNetEase(title: string, artist: string): Promise<LyricsResult
       if (lrcText && lrcText.includes('[')) {
         const { lines, hasWordSync } = parseLRC(lrcText);
         if (lines.length > 0) {
+          const rawDurMs = Number(song?.duration ?? song?.dt ?? 0);
           return {
             synced: lines,
             plain: lines.map((l) => l.text).join('\n'),
             source: 'NetEase Synced',
             hasWordSync,
+            providerDurationSec:
+              Number.isFinite(rawDurMs) && rawDurMs > 0 ? rawDurMs / 1000 : undefined,
           };
         }
       }
@@ -740,7 +829,7 @@ async function enrichLyricsWithRomanizationAndTranslation(
 
   if (settings.lyricsTranslate && result.synced.length <= 120) {
     try {
-      const targetLang = settings.lyricsTranslateLang || 'ru';
+      const targetLang = settings.lyricsTranslateLang || 'en';
       const joined = result.synced.map((l) => l.text).join('\n');
       const params = new URLSearchParams({
         client: 'gtx',
@@ -772,23 +861,548 @@ async function enrichLyricsWithRomanizationAndTranslation(
   return result;
 }
 
-export function setupLyricsIPC(): void {
+export interface Level2GateInput {
+  audioAlignEnabled: boolean;
+  isTempoVariant: boolean;
+  hasOverlayOpen: boolean;
+  hasWaybarConsumer: boolean;
+  existingAlignmentSource?: AlignmentSource;
+  forceRealign?: boolean;
+  lyricsSource?: string;
+}
+
+/**
+ * Strict-lazy gate for Level 2 audio-guided lyrics alignment.
+ * NEVER triggers in the background when neither NowPlayingOverlay lyrics nor
+ * the Waybar/Caelestia lyrics consumer is active.
+ * Exempts native audio-synced lyrics (Lyrics Archive) unless forceRealign is true.
+ */
+export function shouldRunLevel2Alignment(input: Level2GateInput): boolean {
+  if (!input.hasOverlayOpen && !input.hasWaybarConsumer) return false;
+  if (input.forceRealign) return true;
+  if (!input.audioAlignEnabled) return false;
+  // Exempt native audio-synced lyrics from automatic Level 2 alignment
+  if (input.lyricsSource === 'Lyrics Archive') return false;
+  if (!input.isTempoVariant) return false;
+  if (input.existingAlignmentSource === 'level2' || input.existingAlignmentSource === 'manual') {
+    return false;
+  }
+  return true;
+}
+
+interface ActiveLyricsContext {
+  trackId: string;
+  title: string;
+  artist: string;
+  duration: number;
+  baseResult: LyricsResult;
+  isTempoVariant: boolean;
+  initialTempoRatio: number;
+  lyricsDurationMs?: number;
+}
+
+const baseLyricsByTrackId = new Map<string, ActiveLyricsContext>();
+let activeLyricsContext: ActiveLyricsContext | null = null;
+let overlayLyricsVisible = false;
+let level2InFlight: { trackId: string; controller: AbortController } | undefined;
+
+function cancelLevel2(trackId?: string): void {
+  if (!level2InFlight || (trackId && level2InFlight.trackId !== trackId)) return;
+  const { controller } = level2InFlight;
+  level2InFlight = undefined;
+  controller.abort();
+}
+
+function alignInWorker(
+  args: Parameters<typeof alignLyricsToAudioNative>,
+  signal: AbortSignal
+): Promise<ReturnType<typeof alignLyricsToAudioNative>> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const worker = new Worker(path.join(__dirname, 'lyricsAlignmentWorker.js'), {
+      workerData: args,
+      transferList: [args[0].buffer as ArrayBuffer],
+    });
+    const abort = () => {
+      void worker.terminate();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', code => {
+      signal.removeEventListener('abort', abort);
+      reject(new Error(`Lyrics alignment worker exited before sending a result (code ${code})`));
+    });
+  });
+}
+let waybarDemandUnsub: (() => void) | null = null;
+
+function rememberBaseLyricsContext(ctx: ActiveLyricsContext): void {
+  if (baseLyricsByTrackId.size >= 50) {
+    const oldestKey = baseLyricsByTrackId.keys().next().value;
+    if (oldestKey) baseLyricsByTrackId.delete(oldestKey);
+  }
+  baseLyricsByTrackId.set(ctx.trackId, ctx);
+  if (playerInstance.getStatus().currentTrackId === ctx.trackId) activeLyricsContext = ctx;
+}
+
+function clampTempoRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return 1;
+  return Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, Math.round(ratio * 1000) / 1000));
+}
+
+export function buildAlignedLyricsResult(
+  base: LyricsResult,
+  opts: { trackId?: string; title: string; artist: string; trackDurationSec: number }
+): LyricsResult {
+  const { trackId, title, artist, trackDurationSec } = opts;
+
+  // Exempt native audio-synced lyrics (Lyrics Archive) from automatic tempo scaling
+  // unless user has explicitly set a manual override
+  const persisted = trackId ? getLyricsAlignment(trackId) : null;
+  const isNativeAudioSynced = base.source === 'Lyrics Archive';
+  const hasManualOverride = persisted && persisted.alignmentSource === 'manual';
+
+  if (isNativeAudioSynced && !hasManualOverride) {
+    // Lyrics Archive tracks are already Whisper-synced to their actual audio,
+    // so bypass automatic Level 1 tempo scaling and Level 2 audio alignment
+    return {
+      synced: base.synced,
+      plain: base.plain,
+      source: base.source,
+      hasWordSync: base.hasWordSync,
+      providerDurationSec: base.providerDurationSec,
+      lyricsDurationMs: base.synced.length > 0
+        ? Math.round(base.synced[base.synced.length - 1].time * 1000)
+        : undefined,
+      tempoRatio: 1.0,
+      offsetMs: 0,
+      alignmentSource: 'none',
+      alignmentConfidence: undefined,
+      isTempoVariant: false,
+      variantHint: 'none',
+    };
+  }
+
+  const level1 = computeLevel1TempoSync({
+    title,
+    artist,
+    trackDurationSec,
+    lines: base.synced,
+    providerDurationSec: base.providerDurationSec,
+  });
+
+  let tempoRatio = level1.tempoRatio;
+  let offsetMs = level1.offsetMs;
+  let alignmentSource: AlignmentSource = level1.alignmentSource;
+  let alignmentConfidence: number | undefined =
+    level1.alignmentSource === 'level1' ? level1.confidence : undefined;
+
+  if (persisted) {
+    tempoRatio = clampTempoRatio(persisted.tempoRatio);
+    offsetMs = Math.round(persisted.offsetMs);
+    alignmentSource = persisted.alignmentSource;
+    alignmentConfidence = persisted.confidence;
+  } else if (trackId && base.synced.length > 0 && level1.alignmentSource === 'level1') {
+    const saved = saveLyricsAlignment({
+      trackId,
+      tempoRatio: level1.tempoRatio,
+      offsetMs: level1.offsetMs,
+      alignmentSource: 'level1',
+      confidence: level1.confidence,
+      updatedAt: Date.now(),
+    });
+    onLocalAlignment?.({
+      trackId, tempoRatio: saved.tempoRatio, offsetMs: saved.offsetMs,
+      alignmentSource: saved.alignmentSource, alignmentConfidence: saved.confidence,
+      isTempoVariant: level1.isTempoVariant, synced: [],
+    });
+  }
+
+  // Fix: Do not scale lyrics when alignmentSource is 'none' (no valid tempo detected)
+  const shouldScale = alignmentSource !== 'none' && (tempoRatio !== 1.0 || offsetMs !== 0);
+  const scaledSynced =
+    base.synced.length > 0 && shouldScale ? scaleLyricsLines(base.synced, tempoRatio, offsetMs) : base.synced;
+  const variantDirection = detectTempoVariantMetadata(title, artist).direction;
+
+  return {
+    synced: scaledSynced,
+    plain: base.plain,
+    source: base.source,
+    hasWordSync: base.hasWordSync,
+    providerDurationSec: base.providerDurationSec,
+    lyricsDurationMs: level1.lyricsDurationMs,
+    tempoRatio,
+    offsetMs,
+    alignmentSource,
+    alignmentConfidence,
+    isTempoVariant: level1.isTempoVariant || alignmentSource !== 'none',
+    variantHint: variantDirection !== 'none'
+      ? variantDirection
+      : tempoRatio > 1.04
+        ? 'sped_up'
+        : tempoRatio < 0.96
+          ? 'slowed'
+          : 'none',
+  };
+}
+
+let onLocalAlignment: ((payload: LyricsAlignmentUpdatePayload) => void) | undefined;
+
+function broadcastAlignmentUpdate(payload: LyricsAlignmentUpdatePayload, publish = true): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('lyrics:alignmentUpdated', payload);
+    }
+  }
+  if (publish) onLocalAlignment?.(payload);
+}
+
+export function readLiveLyricsSync(trackId: string): LiveLyricsSync {
+  const saved = getLyricsAlignment(trackId);
+  return {
+    trackId, offsetMs: (saved?.offsetMs ?? 0) + getDb().settings.lyricsOffset,
+    tempoRatio: saved?.tempoRatio ?? 1, tempoMode: saved?.alignmentSource ?? 'none',
+  };
+}
+
+export function applyLiveLyricsSync(lyrics: LiveLyricsSync): void {
+  cancelLevel2(lyrics.trackId);
+  const saved = saveLyricsAlignment({
+    trackId: lyrics.trackId,
+    tempoRatio: lyrics.tempoRatio,
+    offsetMs: lyrics.offsetMs - getDb().settings.lyricsOffset,
+    alignmentSource: lyrics.tempoMode,
+    updatedAt: Date.now(),
+  });
+  const ctx = baseLyricsByTrackId.get(lyrics.trackId);
+  if (!ctx) return;
+  broadcastAlignmentUpdate({
+    trackId: lyrics.trackId, tempoRatio: saved.tempoRatio, offsetMs: saved.offsetMs,
+    alignmentSource: saved.alignmentSource, isTempoVariant: saved.tempoRatio !== 1 || saved.offsetMs !== 0,
+    synced: scaleLyricsLines(ctx.baseResult.synced, saved.tempoRatio, saved.offsetMs),
+  }, false);
+}
+
+async function runLevel2AlignmentForContext(
+  ctx: ActiveLyricsContext,
+  forceRealign: boolean
+): Promise<{ ok: boolean; payload?: LyricsAlignmentUpdatePayload; reason?: string }> {
+  const settings = getDb().settings;
+  const persisted = getLyricsAlignment(ctx.trackId);
+  const canRun = shouldRunLevel2Alignment({
+    audioAlignEnabled: Boolean(settings.lyricsAudioAlignEnabled),
+    isTempoVariant: ctx.isTempoVariant,
+    hasOverlayOpen: overlayLyricsVisible,
+    hasWaybarConsumer: isWaybarLyricsActive(),
+    existingAlignmentSource: persisted?.alignmentSource,
+    forceRealign,
+    lyricsSource: ctx.baseResult.source,
+  });
+  if (!canRun) {
+    return { ok: false, reason: 'lazy_gate_closed' };
+  }
+  if (ctx.baseResult.synced.length < 3) {
+    return { ok: false, reason: 'insufficient_synced_lines' };
+  }
+  if (level2InFlight?.trackId === ctx.trackId) {
+    return { ok: false, reason: 'already_in_flight' };
+  }
+
+  const status = playerInstance.getStatus();
+  if (!status.currentUrl || status.currentTrackId !== ctx.trackId) {
+    return { ok: false, reason: 'audio_stream_not_ready' };
+  }
+
+  cancelLevel2();
+  const job = { trackId: ctx.trackId, controller: new AbortController() };
+  const { signal } = job.controller;
+  level2InFlight = job;
+  try {
+    const trackDurationSec = status.duration > 0 ? status.duration : ctx.duration;
+    const sampleRate = 11025;
+    const decodeSec = Math.min(360, Math.max(45, Math.ceil(trackDurationSec || 240)));
+    const pcm = await decodePcmSegment(status.currentUrl, decodeSec, sampleRate, 0, signal);
+    signal.throwIfAborted();
+    if (!pcm || pcm.length === 0) {
+      return { ok: false, reason: 'pcm_decode_failed' };
+    }
+
+    const trackDurationMs =
+      trackDurationSec > 0
+        ? Math.round(trackDurationSec * 1000)
+        : Math.round((pcm.length / sampleRate) * 1000);
+    const intervals = extractLyricIntervalsMs(ctx.baseResult.synced, (trackDurationMs * 1.8) || undefined);
+    if (intervals.length < 2) {
+      return { ok: false, reason: 'insufficient_lyric_intervals' };
+    }
+
+    const initialRatio = persisted?.tempoRatio ?? ctx.initialTempoRatio ?? 1;
+    const { result: aligned, engine } = await alignInWorker(
+      [pcm, sampleRate, intervals, trackDurationMs, initialRatio], signal
+    );
+    signal.throwIfAborted();
+    const current = playerInstance.getStatus();
+    if (current.currentTrackId !== ctx.trackId || current.currentUrl !== status.currentUrl) {
+      return { ok: false, reason: 'track_superseded' };
+    }
+    if ((!overlayLyricsVisible && !isWaybarLyricsActive()) ||
+        (!forceRealign && !getDb().settings.lyricsAudioAlignEnabled)) {
+      return { ok: false, reason: 'lazy_gate_closed' };
+    }
+
+    if (!Number.isFinite(aligned.tempoRatio) || aligned.tempoRatio <= 0 ||
+        !Number.isFinite(aligned.offsetMs) || !Number.isFinite(aligned.confidence) ||
+        aligned.confidence <= 0 || aligned.confidence > 1) {
+      return { ok: false, reason: 'insufficient_alignment_confidence' };
+    }
+
+    const safeRatio = clampTempoRatio(aligned.tempoRatio);
+    const safeOffset = Math.round(aligned.offsetMs);
+
+    saveLyricsAlignment({
+      trackId: ctx.trackId,
+      tempoRatio: safeRatio,
+      offsetMs: safeOffset,
+      alignmentSource: 'level2',
+      confidence: aligned.confidence,
+      updatedAt: Date.now(),
+    });
+
+    const synced = scaleLyricsLines(ctx.baseResult.synced, safeRatio, safeOffset);
+    const payload: LyricsAlignmentUpdatePayload = {
+      trackId: ctx.trackId,
+      tempoRatio: safeRatio,
+      offsetMs: safeOffset,
+      alignmentSource: 'level2',
+      alignmentConfidence: aligned.confidence,
+      isTempoVariant: true,
+      synced,
+    };
+
+    console.info(
+      `[LyricsAlign] Level 2 (${engine}) ${ctx.trackId}: ratio=${safeRatio.toFixed(3)}x offset=${safeOffset}ms conf=${aligned.confidence.toFixed(2)}`
+    );
+    broadcastAlignmentUpdate(payload);
+    return { ok: true, payload };
+  } catch (err) {
+    if (signal.aborted) return { ok: false, reason: 'cancelled' };
+    console.warn('[LyricsAlign] Level 2 failed:', err);
+    return { ok: false, reason: err instanceof Error ? err.message : 'align_error' };
+  } finally {
+    if (level2InFlight === job) level2InFlight = undefined;
+  }
+}
+
+export function notifyLyricsTrackReady(trackId?: string): void {
+  if (level2InFlight?.trackId !== trackId) cancelLevel2();
+  activeLyricsContext = trackId ? (baseLyricsByTrackId.get(trackId) ?? null) : null;
+  if (activeLyricsContext) void runLevel2AlignmentForContext(activeLyricsContext, false);
+}
+
+function updateSurfaceDemand(): void {
+  if (!overlayLyricsVisible && !isWaybarLyricsActive()) {
+    cancelLevel2();
+  } else if (activeLyricsContext) {
+    void runLevel2AlignmentForContext(activeLyricsContext, false);
+  }
+}
+
+export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayload) => void): void {
+  onLocalAlignment = onAlignment;
+  ipcMain.handle('lyrics:edit', async (_event, track: LyricsTrack, lines: EditorLine[], action: EditAction) => {
+    try {
+      const record = editedRecord(track, lines);
+      const jsonl = JSON.stringify(record.pipeline) + '\n';
+      if (action === 'save') {
+        getLyricsArchive().saveEdit(record);
+        lyricsCache.clear();
+        if (track.id) {
+          deleteLyricsAlignment(track.id);
+          void new LanMirror(getDb().settings).uploadLyrics(jsonl, track.id);
+        }
+      } else {
+        if (action !== 'lrc' && action !== 'jsonl') throw new Error('Unknown export format');
+        const result = await dialog.showSaveDialog({ title: 'Export lyrics', defaultPath: 'lyrics.' + action,
+          filters: [{ name: action.toUpperCase(), extensions: [action] }] });
+        if (result.canceled || !result.filePath) return { canceled: true };
+        await writeFile(result.filePath, action === 'lrc' ? record.pipeline.lrc : jsonl);
+      }
+      return { ok: true };
+    } catch (error) { return { error: (error as Error).message }; }
+  });
+  if (!waybarDemandUnsub) {
+    waybarDemandUnsub = onWaybarLyricsDemand(active => {
+      updateSurfaceDemand();
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('desktop:lyricsDemand', active);
+      }
+    });
+  }
+
+  ipcMain.handle('desktop:getLyricsDemand', () => isWaybarLyricsActive());
+  ipcMain.on('lyrics:setOverlayOpen', (_e, open: boolean) => {
+    overlayLyricsVisible = Boolean(open);
+    updateSurfaceDemand();
+  });
+
+  ipcMain.handle(
+    'lyrics:updateAlignment',
+    (
+      _e,
+      trackId: string,
+      patch: { tempoRatio?: number; offsetMs?: number; alignmentSource?: AlignmentSource }
+    ): LyricsAlignmentUpdatePayload | null => {
+      if (!trackId) return null;
+      cancelLevel2(trackId);
+      const ctx = baseLyricsByTrackId.get(trackId) ?? (activeLyricsContext?.trackId === trackId ? activeLyricsContext : null);
+      const existing = getLyricsAlignment(trackId);
+      const tempoRatio = clampTempoRatio(
+        typeof patch?.tempoRatio === 'number'
+          ? patch.tempoRatio
+          : (existing?.tempoRatio ?? ctx?.initialTempoRatio ?? 1)
+      );
+      const offsetMs = Math.round(
+        typeof patch?.offsetMs === 'number' ? patch.offsetMs : (existing?.offsetMs ?? 0)
+      );
+      const alignmentSource: AlignmentSource = patch?.alignmentSource ?? 'manual';
+      const saved: LyricsAlignmentRecord = saveLyricsAlignment({
+        trackId,
+        tempoRatio,
+        offsetMs,
+        alignmentSource,
+        confidence: existing?.confidence,
+        updatedAt: Date.now(),
+      });
+
+      const synced = ctx?.baseResult.synced.length
+        ? scaleLyricsLines(ctx.baseResult.synced, saved.tempoRatio, saved.offsetMs)
+        : [];
+      const payload: LyricsAlignmentUpdatePayload = {
+        trackId,
+        tempoRatio: saved.tempoRatio,
+        offsetMs: saved.offsetMs,
+        alignmentSource: saved.alignmentSource,
+        alignmentConfidence: saved.confidence,
+        isTempoVariant: Boolean(ctx?.isTempoVariant) || saved.tempoRatio !== 1 || saved.offsetMs !== 0,
+        synced,
+      };
+      broadcastAlignmentUpdate(payload);
+      return payload;
+    }
+  );
+
+  ipcMain.handle('lyrics:resetAlignment', (_e, trackId: string): LyricsAlignmentUpdatePayload | null => {
+    if (!trackId) return null;
+    cancelLevel2(trackId);
+    deleteLyricsAlignment(trackId);
+    const ctx = baseLyricsByTrackId.get(trackId) ?? (activeLyricsContext?.trackId === trackId ? activeLyricsContext : null);
+    if (!ctx) {
+      const payload: LyricsAlignmentUpdatePayload = {
+        trackId,
+        tempoRatio: 1,
+        offsetMs: 0,
+        alignmentSource: 'none',
+        isTempoVariant: false,
+        synced: [],
+      };
+      broadcastAlignmentUpdate(payload);
+      return payload;
+    }
+    const aligned = buildAlignedLyricsResult(ctx.baseResult, {
+      trackId,
+      title: ctx.title,
+      artist: ctx.artist,
+      trackDurationSec: ctx.duration,
+    });
+    const payload: LyricsAlignmentUpdatePayload = {
+      trackId,
+      tempoRatio: aligned.tempoRatio ?? 1,
+      offsetMs: aligned.offsetMs ?? 0,
+      alignmentSource: aligned.alignmentSource ?? 'none',
+      alignmentConfidence: aligned.alignmentConfidence,
+      isTempoVariant: Boolean(aligned.isTempoVariant),
+      synced: aligned.synced,
+    };
+    broadcastAlignmentUpdate(payload);
+    return payload;
+  });
+
+  ipcMain.handle('lyrics:realign', async (_e, trackId?: string, force = true) => {
+    const id = trackId || activeLyricsContext?.trackId;
+    if (!id) return { ok: false, reason: 'no_active_track' };
+    const ctx = baseLyricsByTrackId.get(id) ?? (activeLyricsContext?.trackId === id ? activeLyricsContext : null);
+    if (!ctx) return { ok: false, reason: 'no_cached_lyrics' };
+    return runLevel2AlignmentForContext(ctx, force);
+  });
+
   ipcMain.handle(
     'lyrics:get',
-    async (_e, title: string, artist: string, duration: number, trackId?: string, spotifyRef?: string) => {
-      const spotifyId = spotifyTrackId(spotifyRef) || (/^(spotify:|https:\/\/open\.spotify\.com\/)/.test(trackId || '') ? spotifyTrackId(trackId) : undefined);
+    async (_e, title: string, artist: string, duration: number, trackId?: string, spotifyRef?: string, isrc?: string) => {
+      const spotifyId =
+        spotifyTrackId(spotifyRef) ||
+        (/^(spotify:|https:\/\/open\.spotify\.com\/)/.test(trackId || '') ? spotifyTrackId(trackId) : undefined);
       const videoId = trackId?.replace(/^youtube:/, '');
       const settings = getDb().settings;
       const cacheKey = `${spotifyId || ''}:${trackId || ''}:${title}:${artist}:${duration}:${settings.lyricsTranslate}:${settings.lyricsRomanize}:${settings.lyricsTranslateLang}`;
-      const cached = lyricsCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) return cached.result;
+      const archive = getLyricsArchive();
+      const isSpotifyTrack = /^(spotify:|https:\/\/open\.spotify\.com\/)/.test(trackId || '');
+      const track = { id: trackId, title, artist, duration, isrc, spotifyUri: spotifyId };
+      const localRecord = archive.lookupLocal(track, settings.lyricsGithubEnabled);
+      const archiveLookup = lookupArchive(track, settings.lyricsGithubEnabled ? settings.lyricsGithubRepo : undefined)
+        .catch(() => undefined);
 
-      const inFlight = lyricsInFlight.get(cacheKey);
-      if (inFlight) return inFlight;
+      const finalizeResult = (base: LyricsResult): LyricsResult => {
+        const aligned = buildAlignedLyricsResult(base, {
+          trackId,
+          title,
+          artist,
+          trackDurationSec: duration,
+        });
+        if (trackId && base.synced.length > 0) {
+          const spanSec = estimateLyricsSpanSec(base.synced) || base.providerDurationSec;
+          const ctx: ActiveLyricsContext = {
+            trackId,
+            title,
+            artist,
+            duration,
+            baseResult: base,
+            isTempoVariant: Boolean(aligned.isTempoVariant),
+            initialTempoRatio: aligned.tempoRatio ?? 1,
+            lyricsDurationMs: spanSec ? Math.round(spanSec * 1000) : aligned.lyricsDurationMs,
+          };
+          rememberBaseLyricsContext(ctx);
+          void runLevel2AlignmentForContext(ctx, false);
+        }
+        return aligned;
+      };
+
+      if (localRecord) {
+        return finalizeResult(await enrichLyricsWithRomanizationAndTranslation(archiveLyrics(localRecord)));
+      }
+
+      const cached = lyricsCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return finalizeResult(cached.result);
+      }
+
+      const existingInFlight = lyricsInFlight.get(cacheKey);
+      if (existingInFlight) {
+        const base = await existingInFlight;
+        return finalizeResult(base);
+      }
 
       const lookup = (async (): Promise<LyricsResult> => {
         try {
-          const spotify = spotifyId ? await fetchSpotifyLyrics(spotifyId) : null;
+          const archiveRecord = await archiveLookup;
+          if (archiveRecord) return enrichLyricsWithRomanizationAndTranslation(archiveLyrics(archiveRecord));
+          const isTempoVariantTitle = detectTempoVariantMetadata(title, artist).isVariant;
+          // A linked Spotify original may have canonical timings, but its lyrics response has no
+          // original duration for aligning a sped-up or slowed recording.
+          const spotify = spotifyId && (!isTempoVariantTitle || isSpotifyTrack)
+            ? await fetchSpotifyLyrics(spotifyId)
+            : null;
           if (spotify?.synced.length) {
             const enriched = await enrichLyricsWithRomanizationAndTranslation(spotify);
             cacheLyrics(cacheKey, enriched, spotifyId);
@@ -796,10 +1410,13 @@ export function setupLyricsIPC(): void {
           }
           // Waterfall: YouLyPlus (Word-Sync) -> BetterLyrics (TTML Word-Sync) -> Paxsenix (Word-Sync) -> LRCLib -> SimpMusic -> NetEase
           const providers: Array<() => Promise<LyricsResult | null>> = [
+            ...(isTempoVariantTitle ? [() => fetchLRCLib(title, artist, duration)] : []),
             () => fetchYouLyPlus(title, artist, duration),
+            ...(isTempoVariantTitle && duration > 0 ? [() => fetchYouLyPlus(title, artist, 0)] : []),
             () => fetchBetterLyrics(title, artist, duration),
+            ...(isTempoVariantTitle && duration > 0 ? [() => fetchBetterLyrics(title, artist, 0)] : []),
             () => fetchPaxsenix(title, artist),
-            () => fetchLRCLib(title, artist, duration),
+            ...(!isTempoVariantTitle ? [() => fetchLRCLib(title, artist, duration)] : []),
             ...(videoId && /^[\w-]{11}$/.test(videoId) ? [() => fetchSimpMusic(videoId, duration)] : []),
             () => fetchNetEase(title, artist),
           ];
@@ -808,7 +1425,7 @@ export function setupLyricsIPC(): void {
           for (const runProvider of providers) {
             const res = await runProvider();
             if (res && res.synced.length > 0) {
-              if (res.hasWordSync) {
+              if (res.hasWordSync || isTempoVariantTitle) {
                 const enriched = await enrichLyricsWithRomanizationAndTranslation(res);
                 cacheLyrics(cacheKey, enriched, spotifyId);
                 return enriched;
@@ -830,10 +1447,43 @@ export function setupLyricsIPC(): void {
 
         return { synced: [], plain: '', source: 'none', hasWordSync: false };
       })().finally(() => lyricsInFlight.delete(cacheKey));
+
       lyricsInFlight.set(cacheKey, lookup);
-      return lookup;
+      const baseResult = await lookup;
+      return finalizeResult(baseResult);
     }
   );
+
+  ipcMain.handle('lyrics:importArchive', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'Lyrics database', extensions: ['jsonl', 'json'] }],
+    });
+    if (canceled || !filePaths[0]) return { canceled: true };
+    try {
+      const file = filePaths[0];
+      return { count: getLyricsArchive().importFile(file, path.extname(file).toLowerCase() === '.json' ? 'json' : 'jsonl') };
+    } catch (error) {
+      return { error: error instanceof SyntaxError ? 'The file contains invalid JSON' : (error as Error).message };
+    }
+  });
+
+  ipcMain.handle('lyrics:exportArchive', async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: 'archivetune-lyrics.jsonl',
+      filters: [
+        { name: 'JSON Lines', extensions: ['jsonl'] },
+        { name: 'JSON', extensions: ['json'] },
+      ],
+    });
+    if (canceled || !filePath) return { canceled: true };
+    try {
+      const output = path.extname(filePath) ? filePath : filePath + '.jsonl';
+      return { count: getLyricsArchive().exportFile(output, path.extname(output).toLowerCase() === '.json' ? 'json' : 'jsonl') };
+    } catch {
+      return { error: 'Could not export the lyrics database' };
+    }
+  });
 
   ipcMain.handle(
     'lyrics:searchCandidates',

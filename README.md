@@ -70,3 +70,15 @@ npm run dist:linux
 The audio-analysis build uses Rust/WASM when the Rust toolchain (1.85+) has the
 `wasm32-unknown-unknown` target installed (`rustup target add wasm32-unknown-unknown`).
 Otherwise AutoMix and acoustic quality analysis use the TypeScript worker.
+
+### Adaptive streaming and LAN Mirror
+
+In Audio settings, Provider settings preserves existing routing. Auto Quality targets a tier based on measured transfer speed and response latency. It requires two consistent readings and a 30-second cooldown between changes. The badge shows the target. Actual codecs and rates depend on enabled services, subscription and recording availability. Auto samples a stream range every 15 seconds during playback and uses a 96 KiB Cloudflare speed probe for indirect streams or rejected ranges. Max Quality requests lossless without the bandwidth guard.
+
+LAN Mirror is off by default. Configure a trusted private IPv4 HTTP(S) origin (default `http://192.168.178.53:8090`). HTTP sends data unencrypted. This client expects a separate NAS service supporting the following paths, with `key` equal to the lowercase SHA-256 hex digest of the UTF-8 ArchiveTune track ID.
+
+- `GET /audio/<key>.flac` supports byte ranges, including a four-byte FLAC signature check. Downloads can populate the same path via PUT.
+- `GET /lyrics/<key>.jsonl` returns the matching lyrics record. Local edits PUT a pipeline JSONL record there.
+- `PUT /lyrics/archive.jsonl` replaces a snapshot of the desktop lyrics archive when enabled or updated. Use a dedicated destination per writer. No conflict resolution or server installation is included.
+
+Return 404 for misses. Initial reads time out after 450 ms. Background uploads are best effort. Use a trusted network with access controls as the client sends no authentication credentials.

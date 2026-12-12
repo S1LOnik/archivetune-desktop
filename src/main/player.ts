@@ -20,12 +20,16 @@ import {
   analyzeAudioForAutomix,
   auditTrackAcousticQuality,
 } from './automix';
+import { network, probeStream } from './adaptiveQuality';
+import { LanMirror } from './lanMirror';
 import { getDb, updateSettings } from './db';
 import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
 import { ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
+import { saveResolvedAudio } from './downloadRouting';
 import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
+import { setupLocalAudioAnalysisIPC, smartDjPreAnalyzer } from './localAudioAnalysis';
 import { setupNativeSpotifyIPC } from './spotifyNative';
 import { getSpotifyAudioCredentials } from './spotify';
 
@@ -33,6 +37,7 @@ export { shouldEmitPlayerEnded };
 
 export interface PlayerHooks {
   onTrackStart?: (meta: TrackPlayMeta) => void;
+  onTrackStop?: () => void;
   onProgressUpdate?: (info: { position: number; duration: number; isPlaying: boolean }) => void;
   onSeek?: (seconds: number) => void;
   onVolumeChange?: (volume: number) => void;
@@ -115,7 +120,7 @@ export const EQ_PRESETS: Record<string, number[]> = {
 function createSocketPath(deckId: 'A' | 'B'): string {
   return process.platform === 'win32'
     ? `\\\\.\\pipe\\archivetune-mpv-${process.pid}-${deckId}`
-    : path.join(os.tmpdir(), `archivetune-mpv-${process.pid}-${deckId}.sock`);
+    : path.join(os.tmpdir(), `at-${process.pid}-${deckId}.sock`);
 }
 
 function createEmptyDeck(id: 'A' | 'B'): DeckInstance {
@@ -193,14 +198,15 @@ class DualDeckMpvPlayer {
   private async recoverStream(revision: number, position: number): Promise<{ ok: boolean; error?: string }> {
     const meta = this.activeMeta;
     const trackId = meta?.id;
-    if (!meta || !meta.title || !meta.artist || meta.source === 'local' || meta.strictSource || this.recoveryRevision === revision) {
+    if (!meta || !meta.title || !meta.artist || (meta.source === 'local' && (!meta.originalSource || meta.originalSource === 'local')) || meta.strictSource || this.recoveryRevision === revision) {
       if (revision === this.playbackRevision && this.recoveryRevision !== revision) {
-        this.notifyRecovery(revision, trackId, { loading: false, error: 'Аудиопоток недоступен' });
+        this.notifyRecovery(revision, trackId, { loading: false, error: 'Audio stream unavailable' });
       }
       return { ok: false, error: 'Audio stream unavailable' };
     }
     this.recoveryRevision = revision;
     this.notifyRecovery(revision, trackId, { loading: true });
+    const resumeAnalysis = smartDjPreAnalyzer.pause();
     try {
       const resolveOpts = {
         id: meta.id, title: meta.title, artist: meta.artist, album: meta.album,
@@ -230,7 +236,7 @@ class DualDeckMpvPlayer {
         this.failedSources.add(meta.source || 'youtube');
         replacement = await resolveUniversalStream(resolveOpts, undefined, [...this.failedSources]);
         if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
-        if (!replacement.streamUrl) throw new Error('Доступные источники не смогли восстановить трек');
+        if (!replacement.streamUrl) throw new Error('Available sources could not recover playback');
         result = await this.playAttempt(replacement.streamUrl, {
           ...meta, source: replacement.actualSource, headers: replacement.headers, spotifyId: replacement.spotifyId,
         });
@@ -250,10 +256,12 @@ class DualDeckMpvPlayer {
       return { ok: false, error: error.message };
     } finally {
       if (this.recoveryRevision === revision) this.recoveryRevision = null;
+      resumeAnalysis();
     }
   }
   private nextPrepared: NextQueueTrackData | null = null;
   private isAutomixing = false;
+  private resumeAnalysisAfterAutomix?: () => void;
   private automixInterval: NodeJS.Timeout | null = null;
   private currentPlan: AutoMixPlan | null = null;
 
@@ -490,14 +498,14 @@ class DualDeckMpvPlayer {
       filters.push(`lavfi=[${eqParts}]`);
     }
 
-    // 7. Loudness Normalization & Audio Compressor (pear-desktop port)
-    if (this.normalizationEnabled) {
-      filters.push('lavfi=[dynaudnorm=f=150:g=15:p=0.95]');
-    }
+    // Normalize after compression so makeup gain cannot raise the peak again.
     if (this.compressorEnabled) {
       filters.push('lavfi=[acompressor=threshold=-18dB:ratio=3:attack=20:release=250:makeup=2]');
     }
 
+    if (this.normalizationEnabled) {
+      filters.push('lavfi=[loudnorm=I=-14:TP=-1.5:LRA=11]');
+    }
     return filters.join(',');
   }
 
@@ -589,6 +597,12 @@ class DualDeckMpvPlayer {
   }
 
   public async play(url: string, meta: TrackPlayMeta): Promise<{ ok: boolean; error?: string }> {
+    const resumeAnalysis = smartDjPreAnalyzer.pause();
+    try { return await this.playNewTrack(url, meta); }
+    finally { resumeAnalysis(); }
+  }
+
+  private async playNewTrack(url: string, meta: TrackPlayMeta): Promise<{ ok: boolean; error?: string }> {
     const revision = ++this.playbackRevision;
     ++this.prebufferRevision;
     this.cancelAnalysis(true);
@@ -639,6 +653,7 @@ class DualDeckMpvPlayer {
       active.bassCut = false;
       active.lowpassHz = undefined;
       this.activeMeta = meta;
+      this.appliedTier = getDb().settings.qualityMode === 'auto' ? network.current() : undefined;
 
       // Pipeline deck properties without sequential awaiting
       void this.sendDeckCommand(active, ['set_property', 'volume', this.mpvVolume()]);
@@ -675,6 +690,7 @@ class DualDeckMpvPlayer {
           if (revision !== this.playbackRevision || this.getActiveDeck().paused) return;
           const controller = new AbortController();
           this.analysisController = controller;
+          const resumeAnalysis = smartDjPreAnalyzer.pause();
           analyzeAudioForAutomix(meta.id, url, meta.duration || 180, controller.signal)
             .then((res) => {
               if (revision === this.playbackRevision && this.activeMeta?.id === meta.id && res) {
@@ -685,6 +701,7 @@ class DualDeckMpvPlayer {
             .catch(() => {})
             .finally(() => {
               if (this.analysisController === controller) this.analysisController = null;
+              resumeAnalysis();
             });
         }, 3000);
       }
@@ -704,6 +721,13 @@ class DualDeckMpvPlayer {
   }
 
   public async prebufferNext(nextData: NextQueueTrackData | null): Promise<{ ok: boolean }> {
+    if (!nextData || !getDb().settings.prebufferNextTrack) return this.prepareNext(nextData);
+    const resumeAnalysis = smartDjPreAnalyzer.pause();
+    try { return await this.prepareNext(nextData); }
+    finally { resumeAnalysis(); }
+  }
+
+  private async prepareNext(nextData: NextQueueTrackData | null): Promise<{ ok: boolean }> {
     const revision = ++this.prebufferRevision;
     this.prebufferAnalysisController?.abort();
     this.prebufferAnalysisController = null;
@@ -740,6 +764,7 @@ class DualDeckMpvPlayer {
     if (this.smartDjEnabled) {
       const controller = new AbortController();
       this.prebufferAnalysisController = controller;
+      const resumeAnalysis = smartDjPreAnalyzer.pause();
       analyzeAudioForAutomix(nextData.meta.id, nextData.url, nextData.meta.duration || 180, controller.signal)
         .then((res) => {
           if (revision === this.prebufferRevision && this.nextPrepared?.meta.id === nextData.meta.id && res) {
@@ -750,6 +775,7 @@ class DualDeckMpvPlayer {
         .catch(() => {})
         .finally(() => {
           if (this.prebufferAnalysisController === controller) this.prebufferAnalysisController = null;
+          resumeAnalysis();
         });
     }
     return { ok: true };
@@ -793,11 +819,58 @@ class DualDeckMpvPlayer {
     }
   }
 
+  private appliedTier?: ReturnType<typeof network.current>;
+  private nextProbeAt = 0;
+  private probing = false;
+
+  private async adaptQuality(deck: DeckInstance) {
+    const meta = this.activeMeta;
+    const url = deck.currentUrl;
+    if (!url || !meta?.title || !meta.artist || meta.strictSource || meta.source === 'local' ||
+        getDb().settings.qualityMode !== 'auto') return;
+    const revision = this.playbackRevision;
+    const current = () => revision === this.playbackRevision && this.activeMeta === meta &&
+      !deck.paused && !deck.pendingLoad && !this.isAutomixing && this.recoveryRevision === null &&
+      (!deck.duration || deck.duration - deck.position > 12) && getDb().settings.qualityMode === 'auto';
+    if (!current()) return;
+    await probeStream(url);
+    const target = network.current();
+    if (!current() || this.appliedTier === target) return;
+    const next = await resolveUniversalStream({
+      id: meta.id, title: meta.title, artist: meta.artist, album: meta.album, duration: meta.duration,
+      source: meta.originalSource || meta.source || 'youtube', spotifyUri: meta.spotifyUri,
+    }, undefined, [...this.failedSources]);
+    if (!current() || !next.streamUrl) return;
+    this.appliedTier = target;
+    if (next.streamUrl === url ||
+        (next.actualSource === meta.source && !['tidal', 'qobuz'].includes(next.actualSource))) return;
+    const prepared = this.nextPrepared;
+    const position = deck.position;
+    const replacement = { ...meta, source: next.actualSource, headers: next.headers,
+      spotifyId: next.spotifyId, startSec: position, autoPlay: true };
+    const result = await this.play(next.streamUrl, replacement);
+    if (revision + 1 !== this.playbackRevision) return;
+    if (!result.ok) {
+      await this.play(url, { ...meta, startSec: position });
+      return;
+    }
+    if (this.activeMeta === replacement) {
+      this.notifyRecovery(this.playbackRevision, meta.id, { loading: false, source: next.actualSource,
+        badge: next.qualityLabel, lossless: next.lossless, spotifyId: next.spotifyId });
+    }
+    if (prepared && !this.nextPrepared) void this.prebufferNext(prepared);
+  }
+
   private startProgressPolling(): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(async () => {
       const deck = this.getActiveDeck();
       if (!deck.proc || !deck.currentTrackId || deck.paused || deck.pendingLoad || this.pollingProgress) return;
+      if (!this.probing && Date.now() >= this.nextProbeAt) {
+        this.nextProbeAt = Date.now() + 15000;
+        this.probing = true;
+        void this.adaptQuality(deck).catch(() => {}).finally(() => { this.probing = false; });
+      }
 
       const revision = this.playbackRevision;
       const trackId = deck.currentTrackId;
@@ -833,7 +906,7 @@ class DualDeckMpvPlayer {
             await this.sendDeckCommand(deck, ['set_property', 'time-pos', hit.end]);
             if (!isCurrent()) return;
             deck.position = hit.end;
-            this.emitToast(`SponsorBlock: пропущено (${hit.category})`, 'sponsorblock');
+            this.emitToast(`SponsorBlock: skipped (${hit.category})`, 'sponsorblock');
           }
         }
 
@@ -901,6 +974,7 @@ class DualDeckMpvPlayer {
 
     const revision = this.playbackRevision;
     this.isAutomixing = true;
+    this.resumeAnalysisAfterAutomix = smartDjPreAnalyzer.pause();
     const outDeck = this.getActiveDeck();
     const inDeck = this.getStandbyDeck();
     const outMeta = this.activeMeta;
@@ -945,65 +1019,76 @@ class DualDeckMpvPlayer {
     const outRhythm = SmartDjAutomixManager.resolveRhythmSync(outMeta.id, outMeta.title, outMeta.artist, outMeta.bpm);
     const inRhythm = SmartDjAutomixManager.resolveRhythmSync(inData.meta.id, inData.meta.title, inData.meta.artist, inData.meta.bpm);
 
-    this.automixInterval = setInterval(async () => {
-      if (revision !== this.playbackRevision) {
-        this.cancelAutomix();
-        return;
-      }
-      const elapsed = Date.now() - startMs;
-      const progress = Math.min(1, elapsed / fadeMs);
-      const gains = SmartDjAutomixManager.calculateAutomixGains(progress, plan.bassSwapFraction, plan.style);
+    let tickRunning = false;
+    const isCurrent = () => revision === this.playbackRevision && this.automixInterval === interval;
+    const interval = setInterval(async () => {
+      if (!isCurrent() || tickRunning) return;
+      tickRunning = true;
+      try {
+        const elapsed = Date.now() - startMs;
+        const progress = Math.min(1, elapsed / fadeMs);
+        const gains = SmartDjAutomixManager.calculateAutomixGains(progress, plan.bassSwapFraction, plan.style);
 
-      await this.sendDeckCommand(outDeck, ['set_property', 'volume', this.mpvVolume(gains.outgoingGain)]);
-      await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume(gains.incomingGain)]);
-      if (revision !== this.playbackRevision) { this.cancelAutomix(); return; }
+        await this.sendDeckCommand(outDeck, ['set_property', 'volume', this.mpvVolume(gains.outgoingGain)]);
+        await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume(gains.incomingGain)]);
+        if (!isCurrent()) return;
 
-      if (plan.style === 'DJ_BLEND' && this.smartDjEnabled) {
-        const warp = SmartDjAutomixManager.calculateTempoWarpParameters(progress, outRhythm.bpm, inRhythm.bpm);
-        await this.sendDeckCommand(outDeck, ['set_property', 'speed', warp.outgoingSpeed * this.currentSpeed]);
-        await this.sendDeckCommand(inDeck, ['set_property', 'speed', warp.incomingSpeed * this.currentSpeed]);
-      }
-
-      if (gains.outgoingBassCut !== outDeck.bassCut || gains.outgoingLowpassHz !== outDeck.lowpassHz) {
-        outDeck.bassCut = gains.outgoingBassCut;
-        outDeck.lowpassHz = gains.outgoingLowpassHz;
-        await this.applyFiltersToDeck(outDeck);
-      }
-      if (gains.incomingBassCut !== inDeck.bassCut) {
-        inDeck.bassCut = gains.incomingBassCut;
-        await this.applyFiltersToDeck(inDeck);
-      }
-
-      if (progress >= 1 && revision === this.playbackRevision) {
-        this.cancelAutomix();
-        await this.sendDeckCommand(outDeck, ['stop']);
-        outDeck.paused = true;
-        outDeck.bassCut = false;
-        outDeck.lowpassHz = undefined;
-
-        inDeck.bassCut = false;
-        await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]);
-        await this.sendDeckCommand(inDeck, ['set_property', 'speed', this.currentSpeed]);
-        await this.applyFiltersToDeck(inDeck);
-
-        this.activeDeckId = inDeck.id;
-        this.activeMeta = inData.meta;
-        this.currentAnalysis = this.nextAnalysis;
-        this.nextPrepared = null;
-        this.nextAnalysis = null;
-        this.currentPlan = null;
-        this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
-
-        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-          this.mainWindow.webContents.send('player:automixTransition', {
-            fromTrackId: outMeta.id,
-            nextTrackId: inData.meta.id,
-            spotifyId: inData.meta.spotifyId,
-            revision,
-          });
+        if (plan.style === 'DJ_BLEND' && this.smartDjEnabled) {
+          const warp = SmartDjAutomixManager.calculateTempoWarpParameters(progress, outRhythm.bpm, inRhythm.bpm);
+          await this.sendDeckCommand(outDeck, ['set_property', 'speed', warp.outgoingSpeed * this.currentSpeed]);
+          await this.sendDeckCommand(inDeck, ['set_property', 'speed', warp.incomingSpeed * this.currentSpeed]);
         }
+
+        if (gains.outgoingBassCut !== outDeck.bassCut || gains.outgoingLowpassHz !== outDeck.lowpassHz) {
+          outDeck.bassCut = gains.outgoingBassCut;
+          outDeck.lowpassHz = gains.outgoingLowpassHz;
+          await this.applyFiltersToDeck(outDeck);
+        }
+        if (gains.incomingBassCut !== inDeck.bassCut) {
+          inDeck.bassCut = gains.incomingBassCut;
+          await this.applyFiltersToDeck(inDeck);
+        }
+
+        if (progress >= 1 && isCurrent()) {
+          await this.sendDeckCommand(outDeck, ['stop']);
+          outDeck.paused = true;
+          outDeck.bassCut = false;
+          outDeck.lowpassHz = undefined;
+
+          inDeck.bassCut = false;
+          await this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]);
+          await this.sendDeckCommand(inDeck, ['set_property', 'speed', this.currentSpeed]);
+          await this.applyFiltersToDeck(inDeck);
+
+          if (!isCurrent()) return;
+          this.cancelAutomix();
+          this.activeDeckId = inDeck.id;
+          this.activeMeta = inData.meta;
+          this.appliedTier = getDb().settings.qualityMode === 'auto' ? network.current() : undefined;
+          this.currentAnalysis = this.nextAnalysis;
+          this.nextPrepared = null;
+          this.nextAnalysis = null;
+          this.currentPlan = null;
+          this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
+
+          playerHooks.onTrackStart?.(inData.meta);
+          if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+            this.mainWindow.webContents.send('player:automixTransition', {
+              fromTrackId: outMeta.id,
+              nextTrackId: inData.meta.id,
+              spotifyId: inData.meta.spotifyId,
+              revision,
+            });
+          }
+        }
+      } catch (error) {
+        if (isCurrent()) this.cancelAutomix();
+        console.warn('Automix fade failed:', error);
+      } finally {
+        tickRunning = false;
       }
     }, 65);
+    this.automixInterval = interval;
   }
 
   private cancelAutomix(): void {
@@ -1012,6 +1097,8 @@ class DualDeckMpvPlayer {
       this.automixInterval = null;
     }
     this.isAutomixing = false;
+    this.resumeAnalysisAfterAutomix?.();
+    this.resumeAnalysisAfterAutomix = undefined;
   }
 
   public async pause(): Promise<void> {
@@ -1038,6 +1125,7 @@ class DualDeckMpvPlayer {
     this.cancelAnalysis(true);
     cancelPrebufferResolution();
     this.cancelAutomix();
+    playerHooks.onTrackStop?.();
     this.nextPrepared = null;
     for (const id of ['A', 'B'] as const) {
       const d = this.decks[id];
@@ -1177,7 +1265,7 @@ class DualDeckMpvPlayer {
           this.sleepTimerEndMs = null;
           await this.pause();
           await this.sendDeckCommand(this.getActiveDeck(), ['set_property', 'volume', this.mpvVolume()]);
-          this.emitToast('Таймер сна: воспроизведение остановлено', 'info');
+          this.emitToast('Sleep timer: playback paused', 'info');
         }
         this.emitSleepUpdate();
       }, 1000);
@@ -1236,15 +1324,18 @@ export const playerInstance = new DualDeckMpvPlayer();
 let playerHooks: PlayerHooks = {};
 
 export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): void {
+  setupLocalAudioAnalysisIPC(() => playerInstance.getStatus().isPlaying);
   playerHooks = hooks;
-  setupOfflineIPC(track => resolveUniversalStream(track));
+  setupOfflineIPC((track, excluded) => resolveUniversalStream(track, undefined, excluded, { priority: 'download' }));
   setupPlaybackCacheIPC();
   setupNativeSpotifyIPC(getSpotifyAudioCredentials);
   if (win) playerInstance.setWindow(win);
   playerInstance.prewarm();
   ipcMain.handle('player:play', async (_e, url: string, meta: TrackPlayMeta) => {
     const res = await playerInstance.play(url, meta);
-    playerHooks.onTrackStart?.(meta || { id: 'unknown' });
+    if (res.ok && playerInstance.getStatus().currentTrackId === meta?.id) {
+      playerHooks.onTrackStart?.(meta);
+    }
     return res;
   });
   ipcMain.handle('player:prebufferNext', (_e, nextData: NextQueueTrackData | null) => playerInstance.prebufferNext(nextData));
@@ -1291,7 +1382,7 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   };
   ipcMain.handle('player:downloadTrack', async (_event, track: {
     id: string; title: string; artist: string; album?: string; duration?: number;
-    source?: string; path?: string; spotifyUri?: string; streamUrl?: string; headers?: Record<string, string>;
+    source?: string; path?: string; spotifyUri?: string;
     format?: 'mp3' | 'flac' | 'opus'; lrc?: string;
   }) => {
     const settings = getDb().settings;
@@ -1302,22 +1393,15 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
     const filePath = path.join(directory, `${name}.${format}`);
     let temporaryDir: string | undefined;
     try {
-      let url = track.streamUrl;
-      let headers = track.headers;
       const prefix = track.id.split(':', 1)[0];
       const knownSources = ['spotify', 'soundcloud', 'youtube', 'tidal', 'qobuz', 'deezer', 'jiosaavn'];
       const source = track.source || (track.path && !track.path.startsWith('http') ? 'local' : knownSources.includes(prefix) ? prefix : 'youtube');
-      if (!url) {
-        const resolved = await resolveUniversalStream({ ...track, source });
-        url = resolved.streamUrl || undefined;
-        headers = resolved.headers;
-      }
       await fs.promises.mkdir(directory, { recursive: true });
       temporaryDir = await fs.promises.mkdtemp(path.join(directory, '.archivetune-'));
       const audio = path.join(temporaryDir, `audio.${format}`);
       const options = { timeout: 180000 };
-      if (url) {
-        const args = ['-nostdin', '-v', 'error', '-y'];
+      const save = async (url: string, headers?: Record<string, string>) => {
+        const args = ['-nostdin', '-v', 'error', '-xerror', '-y'];
         if (/^https?:/i.test(url) && headers && Object.keys(headers).length) {
           args.push('-headers', Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join(''));
         }
@@ -1327,18 +1411,25 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           if (track.album) args.push('-metadata', `album=${track.album}`);
         }
         args.push(...encoders[format], audio);
-        try {
-          await runFile('ffmpeg', args, options);
-        } catch (error) {
+        await runFile('ffmpeg', args, options);
+        return true;
+      };
+      let saved;
+      try {
+        saved = await saveResolvedAudio(
+          excluded => resolveUniversalStream({ ...track, source }, undefined, excluded, { priority: 'download' }),
+          save,
+        );
+      } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-            return { ok: false, error: 'FFmpeg не установлен' };
+            return { ok: false, error: 'FFmpeg is not installed' };
           }
-          return { ok: false, error: 'FFmpeg не удалось сохранить аудио из выбранного источника' };
-        }
-      } else {
+          return { ok: false, error: 'FFmpeg failed to save audio from the selected source' };
+      }
+      if (!saved) {
         const id = track.id.replace(/^youtube:/, '');
         if ((source !== 'youtube' && !track.id.startsWith('youtube:')) || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
-          return { ok: false, error: 'Не найден доступный аудиопоток для скачивания' };
+          return { ok: false, error: 'No downloadable audio stream found' };
         }
         const args = ['-x', '--audio-format', format, '-o', path.join(temporaryDir, 'audio.%(ext)s')];
         if (format === 'mp3') args.push('--audio-quality', '320K');
@@ -1349,23 +1440,24 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
           return {
             ok: false,
             error: (error as NodeJS.ErrnoException).code === 'ENOENT'
-              ? 'yt-dlp не установлен'
-              : 'YouTube не предоставил аудио для скачивания',
+              ? 'yt-dlp is not installed'
+              : 'YouTube did not provide downloadable audio',
           };
         }
       }
-      if (!(await fs.promises.stat(audio)).size) return { ok: false, error: 'Загруженный аудиофайл пуст' };
+      if (!(await fs.promises.stat(audio)).size) return { ok: false, error: 'Downloaded audio file is empty' };
       await fs.promises.rename(audio, filePath);
+      if (format === 'flac') void new LanMirror(settings).uploadAudio(track.id, filePath);
       if (track.lrc && settings.embedMetadataAndLyrics) {
         try {
           await fs.promises.writeFile(path.join(directory, `${name}.lrc`), track.lrc, 'utf8');
         } catch {
-          return { ok: true, filePath, warning: 'Не удалось сохранить текст песни' };
+          return { ok: true, filePath, warning: 'Failed to save lyrics file' };
         }
       }
       return { ok: true, filePath };
     } catch {
-      return { ok: false, error: 'Не удалось записать аудиофайл в папку загрузок' };
+      return { ok: false, error: 'Failed to write audio file to the downloads folder' };
     } finally {
       if (temporaryDir) await fs.promises.rm(temporaryDir, { recursive: true, force: true }).catch(() => {});
     }

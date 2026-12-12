@@ -30,7 +30,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   desktop: {
     updatePlaybackMode: (mode: unknown) => ipcRenderer.send('desktop:updatePlaybackMode', mode),
     onPlaybackMode: (cb: (mode: unknown) => void) => subscribe('desktop:playbackMode', cb),
-    updateLyrics: (trackId: string, lines: unknown[]) => ipcRenderer.send('desktop:updateLyrics', trackId, lines),
+    updateLyrics: (trackId: string, lines: unknown[], alignment?: unknown) =>
+      ipcRenderer.send('desktop:updateLyrics', trackId, lines, alignment),
     updatePosition: (position: number, seeked = false, trackId?: string) => ipcRenderer.send('desktop:updatePosition', position, seeked, trackId),
     updatePresence: (trackInfo: unknown) => ipcRenderer.invoke('desktop:updatePresence', trackInfo),
     listenBrainzNowPlaying: (trackInfo: unknown) =>
@@ -41,7 +42,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     readArtworkThumbnail: (imageUrl: string) => ipcRenderer.invoke('desktop:readArtworkThumbnail', imageUrl),
     setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('desktop:setCloseToTray', enabled),
     setWaybarExport: (enabled: boolean) => ipcRenderer.invoke('desktop:setWaybarExport', enabled),
-    setActiveLyric: (line: string) => ipcRenderer.send('desktop:setActiveLyric', line),
+    getLyricsDemand: (): Promise<boolean> => ipcRenderer.invoke('desktop:getLyricsDemand'),
+    onLyricsDemand: (cb: (active: boolean) => void) => {
+      const listener = (_event: unknown, active: boolean) => cb(active);
+      ipcRenderer.on('desktop:lyricsDemand', listener);
+      return () => ipcRenderer.removeListener('desktop:lyricsDemand', listener);
+    },
     getWaybarPath: () => ipcRenderer.invoke('desktop:getWaybarPath'),
   },
 
@@ -61,12 +67,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deletePlaylist: (playlistId: string) => ipcRenderer.invoke('db:deletePlaylist', playlistId),
     toggleBlockArtist: (artistName: string) =>
       ipcRenderer.invoke('db:toggleBlockArtist', artistName),
-    recordStats: (track: unknown, seconds?: number) =>
-      ipcRenderer.invoke('db:recordStats', track, seconds),
+    backupHistory: () => ipcRenderer.invoke('db:backupHistory'),
+    restoreHistory: () => ipcRenderer.invoke('db:restoreHistory'),
+    recordStats: (track: unknown, seconds?: number, newPlay = true) =>
+      ipcRenderer.invoke('db:recordStats', track, seconds, newPlay),
     getStats: () => ipcRenderer.invoke('db:getStats'),
     resetStats: () => ipcRenderer.invoke('db:resetStats'),
     exportBackup: () => ipcRenderer.invoke('db:exportBackup'),
     importBackup: () => ipcRenderer.invoke('db:importBackup'),
+    getLyricsAlignment: (trackId: string) => ipcRenderer.invoke('db:getLyricsAlignment', trackId),
+    saveLyricsAlignment: (record: unknown) => ipcRenderer.invoke('db:saveLyricsAlignment', record),
+    deleteLyricsAlignment: (trackId: string) => ipcRenderer.invoke('db:deleteLyricsAlignment', trackId),
   },
 
   // Dual-Deck mpv Audio Player, Smart Automix, SponsorBlock & DSP
@@ -76,10 +87,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     clear: () => ipcRenderer.invoke('cache:clear'),
   },
   offline: {
+    upgrade: (id: string) => ipcRenderer.invoke('offline:upgrade', id),
     list: () => ipcRenderer.invoke('offline:list'),
     find: (id: string) => ipcRenderer.invoke('offline:find', id),
     save: (track: unknown) => ipcRenderer.invoke('offline:save', track),
     remove: (id: string) => ipcRenderer.invoke('offline:remove', id),
+    auditStatus: () => ipcRenderer.invoke('offline:auditStatus'),
+    startAudit: () => ipcRenderer.invoke('offline:startAudit'),
+    cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
+  },
+  smartDjBackground: {
+    autoSet: (profile: string) => ipcRenderer.invoke('smartDjBackground:autoSet', profile),
+    status: () => ipcRenderer.invoke('smartDjBackground:status'),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke('smartDjBackground:setEnabled', enabled),
   },
   player: {
     play: (url: string, meta: object) => ipcRenderer.invoke('player:play', url, meta),
@@ -147,6 +167,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   providers: {
     searchMulti: (query: string, source?: string) =>
       ipcRenderer.invoke('providers:searchMulti', query, source),
+    networkStatus: () => ipcRenderer.invoke('providers:networkStatus'),
     resolveUniversal: (track: object, forceSource?: string, options?: { priority?: 'playback' | 'prebuffer' }) =>
       ipcRenderer.invoke('providers:resolveUniversal', track, forceSource, options),
     findAlternatives: (track: object) => ipcRenderer.invoke('providers:findAlternatives', track),
@@ -275,9 +296,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Multi-Provider Lyrics & Motion Canvas
   lyrics: {
-    get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string) =>
-      ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId),
+    edit: (track: unknown, lines: unknown, action: string) => ipcRenderer.invoke('lyrics:edit', track, lines, action),
+    get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string, isrc?: string) =>
+      ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId, isrc),
+    importArchive: () => ipcRenderer.invoke('lyrics:importArchive'),
+    exportArchive: () => ipcRenderer.invoke('lyrics:exportArchive'),
     searchCandidates: (query: string) => ipcRenderer.invoke('lyrics:searchCandidates', query),
+    setOverlayOpen: (open: boolean) => ipcRenderer.send('lyrics:setOverlayOpen', open),
+    updateAlignment: (
+      trackId: string,
+      patch: { tempoRatio?: number; offsetMs?: number; alignmentSource?: string },
+    ) => ipcRenderer.invoke('lyrics:updateAlignment', trackId, patch),
+    resetAlignment: (trackId: string) => ipcRenderer.invoke('lyrics:resetAlignment', trackId),
+    realign: (trackId?: string, force = true) => ipcRenderer.invoke('lyrics:realign', trackId, force),
+    onAlignmentUpdated: (cb: (payload: unknown) => void) => subscribe('lyrics:alignmentUpdated', cb),
   },
   canvas: {
     get: (track: { id: string; title: string; artist: string }) =>
@@ -299,6 +331,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     regeneratePin: () => ipcRenderer.invoke('connect:regeneratePin'),
     unpairDevice: (deviceId: string) => ipcRenderer.invoke('connect:unpairDevice', deviceId),
     updateLocalState: (state: object) => ipcRenderer.send('connect:updateLocalState', state),
+    updateLiveSync: (patch: object) => ipcRenderer.send('connect:updateLiveSync', patch),
     sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
       ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),
     transferPlayback: (targetDeviceId: string, playImmediately = true) =>

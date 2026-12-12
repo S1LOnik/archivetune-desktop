@@ -10,20 +10,55 @@
  * - acoustics/AcousticQualityAuditor.kt
  */
 
+import { localAudioIdentity } from './audioFileIdentity';
+export { localAudioIdentity } from './audioFileIdentity';
 import { app } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
+import { fileURLToPath } from 'node:url';
 import { runAudioDsp } from './audioDspClient';
 import { normalizeTrackTitleNative, scoreTrackMatchNative } from './archivetuneCore';
+import type { AcousticAuditResult } from '../shared/acousticAudit';
 
-function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer> | null> {
+function lowerPriority(pid?: number): void {
+  if (!pid) return;
+  try { os.setPriority(pid, os.constants.priority.PRIORITY_LOW); } catch { /* The process may already have exited. */ }
+}
+
+export function probeLocalAudio(filePath: string, signal?: AbortSignal, lowPriority = false): Promise<{ duration?: number; codec?: string; sampleRate?: number; bitDepth?: number }> {
+  if (signal?.aborted) return Promise.resolve({});
+  return new Promise(resolve => {
+    const args = ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bits_per_raw_sample,bits_per_sample:format=duration', '-of', 'json', filePath];
+    const child = execFile('ffprobe', args, { maxBuffer: 64 * 1024, timeout: 5000, signal }, (error, stdout) => {
+      if (error || signal?.aborted) return resolve({});
+      try {
+        const info = JSON.parse(stdout);
+        const duration = Number(info.format?.duration);
+        const stream = info.streams?.[0];
+        resolve({
+          duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
+          codec: stream?.codec_name,
+          sampleRate: Number(stream?.sample_rate) || undefined,
+          bitDepth: Number(stream?.bits_per_raw_sample) || Number(stream?.bits_per_sample) || undefined,
+        });
+      } catch { resolve({}); }
+    });
+    if (lowPriority) lowerPriority(child.pid);
+  });
+}
+
+export function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, startSec = 0, signal?: AbortSignal, lowPriority = false): Promise<Float32Array<ArrayBuffer> | null> {
   if (signal?.aborted) return Promise.resolve(null);
+  if (/^file:\/\//i.test(source)) {
+    try { source = fileURLToPath(source); } catch { return Promise.resolve(null); }
+  }
   return new Promise((resolve) => {
-    const args: string[] = ['-v', 'quiet'];
+    const args: string[] = ['-nostdin', '-v', 'quiet'];
     if (startSec > 0) args.push('-ss', String(startSec));
+    if (lowPriority) args.push('-threads', '1');
     args.push('-i', source, '-t', String(maxSeconds), '-ac', '1', '-ar', String(sampleRate), '-f', 'f32le', 'pipe:1');
 
     const child = execFile('ffmpeg', args, { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15000, signal }, (err, stdout) => {
@@ -34,6 +69,7 @@ function decodePcmSegment(source: string, maxSeconds = 45, sampleRate = 22050, s
       const floatView = new Float32Array(stdout.buffer, stdout.byteOffset, alignedLen / 4);
       resolve(new Float32Array(floatView));
     });
+    if (lowPriority) lowerPriority(child.pid);
     child.on('error', () => resolve(null));
   });
 }
@@ -50,6 +86,12 @@ export interface AutoMixAnalysis {
   beatIntervalMs: number;
   firstDownbeatMs: number;
   onsetMs: number;
+  camelotKey: string | null;
+  introCueMs: number;
+  outroCueMs: number;
+  introPhraseMs?: number;
+  outroPhraseMs?: number;
+  localFileIdentity?: string;
   trailingSilenceMs: number;
   energyCurve: number[]; // sampled every 500ms
   vocalCurve: number[]; // 300-3400Hz band ratio every 500ms
@@ -85,37 +127,80 @@ function getAutomixStoreDir(): string {
   }
 }
 
-export async function analyzeAudioForAutomix(trackId: string, sourceUrlOrPath: string, durationSec: number, signal?: AbortSignal): Promise<AutoMixAnalysis | null> {
-  if (!trackId || !sourceUrlOrPath || signal?.aborted) return null;
+function automixCacheFile(trackId: string, version = 3): string {
+  const safeHash = crypto.createHash('md5').update(trackId).digest('hex');
+  return path.join(getAutomixStoreDir(), `v${version}-${safeHash}.json`);
+}
+
+// Estimate four-bar phrase boundaries from the detected beat grid. Keep the
+// measured onset and end separately for short tracks and non-beatmatched fades.
+function addPhraseCues(track: AutoMixAnalysis): void {
+  const beat = track.beatIntervalMs;
+  if (!(beat > 0) || track.beatConfidence < 0.45) return;
+  const first = track.firstDownbeatMs;
+  const intro = first + Math.max(0, Math.ceil((track.introCueMs - first) / beat)) * beat;
+  const phrase = beat * 16;
+  const count = Math.floor((track.outroCueMs - intro) / phrase);
+  if (count < 2) return;
+  track.introPhraseMs = Math.round(intro);
+  track.outroPhraseMs = Math.round(intro + (count - 1) * phrase);
+}
+
+export function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {
   const cached = analysisCache.get(trackId);
   if (cached) return cached;
-
-  const storeDir = getAutomixStoreDir();
-  const safeHash = crypto.createHash('md5').update(trackId).digest('hex');
-  const cacheFile = path.join(storeDir, `${safeHash}.json`);
-
   try {
-    if (fs.existsSync(cacheFile)) {
-      const disk = JSON.parse(fs.readFileSync(cacheFile, 'utf-8')) as AutoMixAnalysis;
+    const disk = JSON.parse(fs.readFileSync(automixCacheFile(trackId), 'utf-8')) as AutoMixAnalysis;
+    if (disk.trackId === trackId && Array.isArray(disk.energyCurve) && Number.isFinite(disk.outroCueMs)) {
+      addPhraseCues(disk);
       analysisCache.set(trackId, disk);
       return disk;
     }
-  } catch { /* ignore */ }
+  } catch { /* Missing or incomplete cache. */ }
+  return undefined;
+}
 
-  const isLocal = !/^https?:\/\//i.test(sourceUrlOrPath) && fs.existsSync(sourceUrlOrPath);
+export function hasLocalAutomixAnalysis(trackId: string, identity: string): boolean {
+  return getAutomixAnalysis(trackId)?.localFileIdentity === identity;
+}
+
+export async function analyzeAudioForAutomix(
+  trackId: string, sourceUrlOrPath: string, durationSec: number, signal?: AbortSignal, background = false,
+): Promise<AutoMixAnalysis | null> {
+  if (!trackId || !sourceUrlOrPath || signal?.aborted) return null;
+  let localPath = sourceUrlOrPath;
+  if (/^file:\/\//i.test(sourceUrlOrPath)) {
+    try { localPath = fileURLToPath(sourceUrlOrPath); } catch { return null; }
+  }
+  const identity = /^https?:\/\//i.test(localPath) ? undefined : localAudioIdentity(localPath);
+  if (background && !identity) return null;
+  const cached = getAutomixAnalysis(trackId);
+  if (cached && (!identity || cached.localFileIdentity === identity)) return cached;
+  if (!identity && !background) {
+    try {
+      const previous = JSON.parse(fs.readFileSync(automixCacheFile(trackId, 2), 'utf8')) as AutoMixAnalysis;
+      if (previous.trackId === trackId && Array.isArray(previous.energyCurve)) {
+        return { ...previous, camelotKey: null, introCueMs: previous.onsetMs, outroCueMs: Math.max(0, previous.durationMs - previous.trailingSilenceMs) };
+      }
+    } catch { /* Decode when a previous analysis is unavailable. */ }
+  }
+  const isLocal = Boolean(identity);
   const analysisRate = isLocal ? 22050 : 11025;
   const fftSize = isLocal ? 1024 : 512;
 
-  const samples = await decodePcmSegment(sourceUrlOrPath, 35, analysisRate, 0, signal);
+  const samples = await decodePcmSegment(sourceUrlOrPath, 35, analysisRate, 0, signal, background);
   if (signal?.aborted || !samples || samples.length < fftSize * 4) return null;
 
-  const features = await runAudioDsp({ kind: 'automix', samples, sampleRate: analysisRate, fftSize });
+  const features = await runAudioDsp({ kind: 'automix', samples, sampleRate: analysisRate, fftSize }, background ? signal : undefined);
   if (signal?.aborted) return null;
 
   // Measure trailing silence on local files
   let trailingSilenceMs = 900;
-  if (isLocal && durationSec > 10) {
-    const tail = await decodePcmSegment(sourceUrlOrPath, 8, 11025, Math.max(0, durationSec - 8), signal);
+  if (isLocal && (!Number.isFinite(durationSec) || durationSec <= 0)) {
+    durationSec = (await probeLocalAudio(localPath, signal, background)).duration ?? 0;
+  }
+  if (isLocal && durationSec > 0) {
+    const tail = await decodePcmSegment(sourceUrlOrPath, 8, 11025, Math.max(0, durationSec - 8), signal, background);
     if (signal?.aborted) return null;
     if (tail && tail.length > 0) {
       let silentSamples = 0;
@@ -127,19 +212,33 @@ export async function analyzeAudioForAutomix(trackId: string, sourceUrlOrPath: s
     }
   }
 
+  if (signal?.aborted || (identity && localAudioIdentity(localPath) !== identity)) return null;
+  const durationMs = Math.max(1000, Math.round((Number.isFinite(durationSec) && durationSec > 0 ? durationSec : samples.length / analysisRate) * 1000));
   const result: AutoMixAnalysis = {
     trackId,
-    durationMs: Math.max(1000, Math.round(durationSec * 1000)),
+    durationMs,
     ...features,
     trailingSilenceMs,
+    introCueMs: features.onsetMs,
+    outroCueMs: Math.max(0, durationMs - trailingSilenceMs),
+    localFileIdentity: identity,
     isUsable: features.bpm >= 55 && features.bpm <= 200 && features.energyCurve.length >= 4,
   };
 
-  analysisCache.set(trackId, result);
+  addPhraseCues(result);
+
+  // Keep the result from a downloaded file if foreground stream analysis just finished too.
+  const latest = getAutomixAnalysis(trackId);
+  if (!identity && latest?.localFileIdentity) return latest;
+  const cacheFile = automixCacheFile(trackId);
   try {
-    if (!fs.existsSync(storeDir)) fs.mkdirSync(storeDir, { recursive: true });
-    fs.writeFileSync(cacheFile, JSON.stringify(result), 'utf-8');
-  } catch { /* ignore */ }
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(result), 'utf-8');
+    fs.renameSync(cacheFile + '.tmp', cacheFile);
+  } catch {
+    if (background) return null;
+  }
+  analysisCache.set(trackId, result);
 
   return result;
 }
@@ -249,7 +348,7 @@ export const AutoMixPlanner = {
         transitionStartMs: startMs,
         transitionEndMs: startMs + finalFadeMs,
         fadeMs: finalFadeMs,
-        incomingCueMs: nxt.onsetMs,
+        incomingCueMs: nxt.introPhraseMs ?? nxt.onsetMs,
         incomingPlaybackRate: rateAlignment,
         bassSwap: true,
         bassSwapFraction: quietFrac,
@@ -722,23 +821,47 @@ export const TrackMatching = {
 // 5. AcousticQualityAuditor (Direct port of AcousticQualityAuditor.kt)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export interface AcousticAuditReport {
-  verdict: 'TRUE_LOSSLESS' | 'UPSCALED_LOSSY' | 'SUSPECTED_FAKE';
-  cutoffHz: number;
-  rollOffHz: number;
-  nyquistHz: number;
-  sampleRate: number;
-  highBandEnergyRatio: number;
-  isTrueLossless: boolean;
-}
+export type AcousticAuditReport = AcousticAuditResult;
 
-export async function auditTrackAcousticQuality(sourceUrlOrPath: string): Promise<AcousticAuditReport | null> {
-  const sampleRate = 44100;
-  const samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, 15);
-  if (!samples || samples.length < 4096 * 4) {
-    const fallbackSamples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, 0);
-    if (!fallbackSamples || fallbackSamples.length < 4096 * 2) return null;
-    return runAudioDsp({ kind: 'audit', samples: fallbackSamples, sampleRate });
+export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?: AbortSignal, requireRust = false): Promise<AcousticAuditReport | null> {
+  let native: AcousticAuditReport | null = null;
+  let localPath: string | undefined;
+  try {
+    const source = /^file:/i.test(sourceUrlOrPath) ? fileURLToPath(sourceUrlOrPath) : sourceUrlOrPath;
+    if (path.isAbsolute(source) || !/^[a-z][a-z\d+.-]*:/i.test(source)) {
+      localPath = path.resolve(source);
+      native = await runAudioDsp({ kind: 'audit-file', filePath: localPath, verdictOnly: !!signal }, signal);
+      if (native && (native.spectrogram || (signal && (native.declaredLossless === false || native.verdict !== 'UNKNOWN')))) {
+        return signal && native.declaredLossless === false
+          ? { ...native, verdict: 'HIGH_QUALITY_LOSSY', isTrueLossless: false } : native;
+      }
+    }
+  } catch {
+    // Decode the original source through FFmpeg when native file audit fails.
   }
-  return runAudioDsp({ kind: 'audit', samples, sampleRate });
+  const info = signal && localPath ? await probeLocalAudio(localPath, signal, true) : undefined;
+  const sampleRate = info?.sampleRate || native?.sampleRate || 44100;
+  let startSec = 15;
+  if (signal?.aborted) return null;
+  let samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, startSec, signal, !!signal);
+  if (!samples || samples.length < 4096 * 4) {
+    startSec = 0;
+    samples = await decodePcmSegment(sourceUrlOrPath, 25, sampleRate, startSec, signal, !!signal);
+    if (!samples || samples.length < 4096 * 2) return native;
+  }
+  try {
+    const decoded = await runAudioDsp({ kind: 'audit', samples, sampleRate, startSec, requireRust, verdictOnly: !!signal }, signal);
+    if (signal && localPath) {
+      const codec = info?.codec ?? native?.codec;
+      if (signal.aborted) return null;
+      if (codec && /^(?:aac|ac3|eac3|mp[123]|opus|vorbis|wmav[12])$/.test(codec)) {
+        return { ...decoded, codec, declaredLossless: false, verdict: 'HIGH_QUALITY_LOSSY', isTrueLossless: false };
+      }
+      return { ...native, ...decoded, codec, bitDepth: info?.bitDepth ?? native?.bitDepth };
+    }
+    return native ? { ...native, spectrogram: decoded.spectrogram } : decoded;
+  } catch (error) {
+    if (native) return native;
+    throw error;
+  }
 }

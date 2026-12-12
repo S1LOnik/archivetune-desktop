@@ -16,7 +16,7 @@ export default function SpotifyNativeStatus() {
       const s = await window.electronAPI.spotify.nativeStatus();
       setState(s);
     } catch {
-      setError('Статус нативного движка недоступен');
+      setError('Native engine status unavailable');
     }
   };
 
@@ -30,11 +30,11 @@ export default function SpotifyNativeStatus() {
     try {
       const result = await window.electronAPI.spotify.nativeConnect();
       if (!result.ok) {
-        setError(result.error || 'Не удалось активировать нативный аудиопоток');
+        setError(result.error || 'Failed to activate native audio stream');
       }
       await refresh();
     } catch (e: any) {
-      setError(e.message || 'Ошибка проверки нативного соединения');
+      setError(e.message || 'Native connection check failed');
     } finally {
       setBusy(false);
     }
@@ -62,21 +62,21 @@ export default function SpotifyNativeStatus() {
           </div>
           <div>
             <h4 className="text-xs font-bold text-on-surface flex items-center gap-2">
-              Нативный Vorbis-движок (Librespot)
+              Native Vorbis Engine (Librespot)
               {isEnabled ? (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold inline-flex items-center gap-1">
-                  <CheckCircle2 size={10} /> Активен
+                  <CheckCircle2 size={10} /> Active
                 </span>
               ) : (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                  Выключен
+                  Disabled
                 </span>
               )}
             </h4>
             <p className="text-[11px] text-on-surface-variant">
               {isEnabled
-                ? 'Прямое воспроизведение OGG Vorbis из Spotify CDN с автоматическим YouTube Fallback.'
-                : 'Прямой аудиопоток через Librespot без внешних перекодировок.'}
+                ? 'Direct OGG Vorbis playback from Spotify CDN with automatic YouTube fallback.'
+                : 'Direct audio stream via Librespot without external transcoding.'}
             </p>
           </div>
         </div>
@@ -93,14 +93,14 @@ export default function SpotifyNativeStatus() {
           {busy ? (
             <>
               <RefreshCw size={12} className="animate-spin" />
-              <span>Проверка...</span>
+              <span>Checking...</span>
             </>
           ) : isEnabled ? (
-            <span>Отключить</span>
+            <span>Disable</span>
           ) : (
             <>
               <Zap size={12} />
-              <span>Проверить и включить</span>
+              <span>Verify and Enable</span>
             </>
           )}
         </button>

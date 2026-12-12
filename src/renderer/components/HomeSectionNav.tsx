@@ -38,7 +38,7 @@ export default function HomeSectionNav({ introRef, sections }: {
     <nav
       className="home-section-nav"
       data-docked={docked}
-      aria-label="Разделы главной"
+      aria-label="Home sections"
       onKeyDown={(event) => {
         if (event.code === 'Space') event.stopPropagation();
       }}
@@ -54,8 +54,8 @@ export default function HomeSectionNav({ introRef, sections }: {
         type="button"
         className="home-section-nav-top"
         onClick={backToTop}
-        title="В начало главной"
-        aria-label="В начало главной"
+        title="Back to top of Home"
+        aria-label="Back to top of Home"
       >
         <ArrowUp size={16} aria-hidden="true" />
       </button>

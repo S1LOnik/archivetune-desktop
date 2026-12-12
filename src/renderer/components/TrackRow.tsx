@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play, Pause, Loader2, Plus, Heart, MoreVertical } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
+import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
 import type { Track } from '../types/electron';
 
@@ -25,7 +26,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
   const hasError = usePlayerStore((state) => Boolean(state.playbackError) && state.currentTrack?.id === track.id && !state.loading);
   const liked = usePlayerStore((state) => state.isTrackLiked(track));
   const { addToQueue } = usePlayerStore.getState();
-  const { setContextMenu, pushToast } = useUIStore.getState();
+  const { pushToast } = useUIStore.getState();
   const { playTrack, retryCurrentTrack, playFromQueue, pause, resume, toggleLikeCurrent } = usePlayer();
 
   const handleClick = async () => {
@@ -60,12 +61,6 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
     }
   };
 
-  const openMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setContextMenu({ x: e.clientX, y: e.clientY, track });
-  };
-
   const badgeText =
     track.qualityBadge ||
     track.qualityLabel ||
@@ -78,7 +73,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
-      onContextMenu={openMenu}
+      onContextMenu={(event) => openTrackContextMenu(event, track)}
       aria-busy={isLoading || undefined}
       aria-label={`${track.title} — ${track.artist}`}
       className={`track-row group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
@@ -89,7 +84,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
     >
       <div className="w-6 text-center flex-shrink-0">
         {isLoading ? (
-          <Loader2 size={14} className="mx-auto text-primary animate-spin playback-spinner" aria-label="Запускаем трек" />
+          <Loader2 size={14} className="mx-auto text-primary animate-spin playback-spinner" aria-label="Starting track" />
         ) : isActive ? (
           isPlaying ? (
             <Pause size={14} className="mx-auto text-primary" />
@@ -128,11 +123,11 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
           </p>
           {isLoading ? (
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-primary/20 text-primary">
-              Запуск…
+              Starting…
             </span>
           ) : hasError ? (
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-red-500/20 text-red-300">
-              Ошибка · повторить
+              Error · retry
             </span>
           ) : badgeText ? (
             <span
@@ -170,7 +165,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
             ? 'text-pink-400 opacity-100'
             : 'text-on-surface-variant opacity-0 group-hover:opacity-100 hover:text-on-surface'
         }`}
-        title={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
+        title={liked ? 'Remove from Liked' : 'Add to Liked'}
       >
         <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
       </button>
@@ -179,18 +174,18 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
         onClick={(e) => {
           e.stopPropagation();
           addToQueue(track);
-          pushToast(`"${track.title}" добавлен в очередь`, 'info');
+          pushToast(`"${track.title}" added to queue`, 'info');
         }}
         className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-        title="В очередь"
+        title="Add to Queue"
       >
         <Plus size={14} />
       </button>
 
       <button
-        onClick={openMenu}
+        onClick={(event) => openTrackContextMenu(event, track)}
         className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-        title="Действия (ПКМ)"
+        title="Actions (Right-click)"
       >
         <MoreVertical size={14} />
       </button>

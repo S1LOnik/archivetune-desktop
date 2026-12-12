@@ -84,6 +84,33 @@ export interface WsHelloMessage {
   deviceName: string;
   platform: DevicePlatform;
   state: PlaybackState;
+  capabilities?: { liveSync?: boolean };
+}
+
+export interface LiveLyricsSync {
+  trackId: string;
+  offsetMs: number;
+  tempoRatio: number;
+  tempoMode: 'none' | 'level1' | 'level2' | 'manual';
+}
+
+export interface LivePlaybackPatch {
+  queue?: { tracks: ConnectTrack[]; currentIndex: number };
+  lyrics?: LiveLyricsSync;
+  volume?: number;
+}
+
+export interface WsLiveSyncMessage {
+  type: 'live_sync';
+  sequence: number;
+  patch: LivePlaybackPatch;
+}
+
+export interface WsLiveSyncUpdateMessage {
+  type: 'live_sync_update';
+  revision: number;
+  originPeerId: string;
+  patch: LivePlaybackPatch;
 }
 
 export interface WsWelcomeMessage {
@@ -93,6 +120,7 @@ export interface WsWelcomeMessage {
   activeDeviceId: string | null;
   devices: ConnectDeviceInfo[];
   states: Record<string, PlaybackState>;
+  liveSync?: { revision: number; patch: LivePlaybackPatch };
 }
 
 export interface WsPingMessage {
@@ -210,6 +238,8 @@ export type WsWireMessage =
   | WsStatsSyncHintMessage
   | WsQueueOpMessage
   | WsQueueStateMessage
+  | WsLiveSyncMessage
+  | WsLiveSyncUpdateMessage
   | WsErrorMessage;
 
 export interface ConnectStatsSongMeta {
@@ -338,6 +368,7 @@ export interface ConnectCapabilities {
   clipSync: boolean;
   scheduledHandoff: boolean;
   cacheServe: boolean;
+  liveSync?: boolean;
 }
 
 export interface ConnectInfoV2Response {

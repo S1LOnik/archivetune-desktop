@@ -17,6 +17,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useConnectStore } from '../store/connectStore';
 import { useUIStore } from '../store';
+import { deduplicateConnectDevices } from '../../shared/connectDisplay';
 import QrCodeSvg from './QrCodeSvg';
 
 interface ConnectDevicePopoverProps {
@@ -46,8 +47,8 @@ export default function ConnectDevicePopover({
   const setShowNowPlaying = useUIStore((s) => s.setShowNowPlaying);
 
   const status = useConnectStore((s) => s.status);
-  const devices = status?.devices ?? [];
   const activeDeviceId = status?.activeDeviceId ?? status?.deviceId ?? null;
+  const devices = deduplicateConnectDevices(status?.devices ?? [], activeDeviceId);
   const localDeviceId = status?.deviceId ?? null;
 
   const remoteOnline = devices.some((d) => d.deviceId !== localDeviceId && d.isOnline);
@@ -159,10 +160,10 @@ export default function ConnectDevicePopover({
       if (result?.ok) {
         setOpen(false);
       } else {
-        setTransferError(result?.error ?? 'Не удалось переключить воспроизведение');
+        setTransferError(result?.error ?? 'Failed to transfer playback');
       }
     } catch {
-      setTransferError('Не удалось переключить воспроизведение');
+      setTransferError('Failed to transfer playback');
     } finally {
       setTransferringId(null);
     }
@@ -231,7 +232,7 @@ export default function ConnectDevicePopover({
                     />
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-on-surface truncate">
-                        {isLocal ? `Этот ПК (${dev.deviceName})` : dev.deviceName}
+                        {isLocal ? `This PC (${dev.deviceName})` : dev.deviceName}
                       </p>
                       <p className="text-[10px] text-on-surface-variant flex items-center gap-1 truncate">
                         <span
@@ -241,9 +242,9 @@ export default function ConnectDevicePopover({
                         />
                         {isActive
                           ? devState?.currentTrack
-                            ? `${devState.isPlaying ? 'Играет' : 'На паузе'}: ${devState.currentTrack.title}`
-                            : 'Активно'
-                          : dev.isOnline ? 'Онлайн' : 'Офлайн'}
+                            ? `${devState.isPlaying ? 'Playing' : 'Paused'}: ${devState.currentTrack.title}`
+                            : 'Active'
+                          : dev.isOnline ? 'Online' : 'Offline'}
                       </p>
                     </div>
                   </div>
@@ -252,11 +253,11 @@ export default function ConnectDevicePopover({
                     <button
                       onClick={() => handleTransfer(dev.deviceId)}
                       disabled={transferringId !== null}
-                      aria-label={`Переключить воспроизведение на ${dev.deviceName}`}
+                      aria-label={`Transfer playback to ${dev.deviceName}`}
                       className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all disabled:opacity-50"
                     >
                       <ArrowRightLeft size={11} />
-                      Переключить сюда
+                      Transfer Here
                     </button>
                   )}
                 </div>
@@ -329,9 +330,9 @@ export default function ConnectDevicePopover({
                     <button
                       onClick={() => setSelectedIpIndex((i) => (i + 1) % addresses.length)}
                       className="text-primary hover:underline font-medium shrink-0"
-                      title="Переключить сетевой интерфейс"
+                      title="Switch network interface"
                     >
-                      Сменить IP
+                      Switch IP
                     </button>
                   )}
                 </div>
@@ -352,13 +353,13 @@ export default function ConnectDevicePopover({
 
             {!remoteOnline && (
               <div className="px-2.5 py-2 rounded-xl bg-surface-container/60 text-[11px] text-on-surface-variant space-y-1">
-                <p>Телефон не подключён.</p>
+                <p>Phone is not connected.</p>
                 <div className="flex items-center justify-between">
                   <button
                     onClick={() => setShowQr((v) => !v)}
                     className="text-[#1DB954] hover:underline font-medium"
                   >
-                    {showQr ? 'Скрыть QR' : 'Показать QR и PIN'}
+                    {showQr ? 'Hide QR' : 'Show QR & PIN'}
                   </button>
                   <button
                     onClick={() => {
@@ -367,7 +368,7 @@ export default function ConnectDevicePopover({
                     }}
                     className="text-primary hover:underline font-medium"
                   >
-                    Настройки →
+                    Settings →
                   </button>
                 </div>
               </div>

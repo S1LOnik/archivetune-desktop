@@ -1,3 +1,5 @@
+import VisualLrcEditor, { GlowLine } from './VisualLrcEditor';
+import { AutoBadge } from './StreamSettings';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   X,
@@ -30,6 +32,7 @@ import {
   Repeat1,
   Rewind,
   FastForward,
+  Smartphone,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { REPEAT_LABELS } from '../lib/interfaceText';
@@ -38,6 +41,7 @@ import SeekBar from './SeekBar';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { usePlayerStore, useUIStore, PlayerStyleId, generateMaterialYouScheme, hexToRgb } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import { useEffectivePlayback } from '../lib/useEffectivePlayback';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
 import AudioVisualizer from './AudioVisualizer';
 import ConnectDevicePopover from './ConnectDevicePopover';
@@ -75,12 +79,12 @@ function formatTimecode(seconds: number): string {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SLEEP_TIMER_OPTIONS: Array<{ label: string; value: number | 'track' | null }> = [
-  { label: 'Выключить', value: null },
-  { label: '15 мин', value: 15 },
-  { label: '30 мин', value: 30 },
-  { label: '45 мин', value: 45 },
-  { label: '60 мин', value: 60 },
-  { label: 'До конца трека', value: 'track' },
+  { label: 'Off', value: null },
+  { label: '15 min', value: 15 },
+  { label: '30 min', value: 30 },
+  { label: '45 min', value: 45 },
+  { label: '60 min', value: 60 },
+  { label: 'End of track', value: 'track' },
 ];
 
 const PLAYER_STYLES: Array<{ id: PlayerStyleId; label: string; badge: string }> = [
@@ -109,16 +113,11 @@ export default function NowPlayingOverlay() {
   const { reducedMotion, panelTransition, controlTransition, press } = useInterfaceMotion();
   const {
     currentTrack,
-    isPlaying,
     loading,
     loadingStage,
     playbackError,
     automixing,
-    position,
-    duration,
     resolvedSourceBadge,
-    repeat,
-    shuffle,
     speed,
     normalization,
     smartDjAutomix,
@@ -140,9 +139,6 @@ export default function NowPlayingOverlay() {
     lyricsWordByWord,
     lyricsRomanize,
     lyricsTranslate,
-    queue,
-    setRepeat,
-    toggleShuffle,
     setSmartDjAutomix,
     setEqualizerState,
     setSleepTimer,
@@ -173,25 +169,80 @@ export default function NowPlayingOverlay() {
   const setLyricsRomanize = (val: boolean) => setLyricsSettings({ lyricsRomanize: val });
   const setLyricsTranslate = (val: boolean) => setLyricsSettings({ lyricsTranslate: val });
   const {
-    pause,
-    resume,
     retryCurrentTrack,
-    seek,
-    skipNext,
-    skipPrev,
     changeSpeed,
     toggleNormalization,
     toggleLikeCurrent,
     downloadCurrentTrack,
   } = usePlayer();
 
+  const {
+    isRemoteControl,
+    remoteDevice,
+    effectiveTrack,
+    effectiveIsPlaying,
+    effectiveDuration,
+    displayPosition,
+    effectiveShuffle,
+    effectiveRepeat,
+    effectiveQueue,
+    effectiveQueueIndex,
+    scrubPosition,
+    previewSeek,
+    commitSeek,
+    togglePlay,
+    skipPrev,
+    skipNext,
+    toggleShuffle,
+    cycleRepeat,
+    jumpToQueueIndex,
+    transferToPc,
+  } = useEffectivePlayback();
+
+  const [editorTrack, setEditorTrack] = useState<string>();
+  const [editVersion, setEditVersion] = useState(0);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState('');
   const [lyricsSource, setLyricsSource] = useState('');
   const [hasWordSync, setHasWordSync] = useState(false);
+  const [tempoRatio, setTempoRatio] = useState(1);
+  const [trackOffsetMs, setTrackOffsetMs] = useState(0);
+  const [alignmentSource, setAlignmentSource] = useState<'none' | 'level1' | 'level2' | 'manual'>('none');
+  const [alignmentConfidence, setAlignmentConfidence] = useState<number | undefined>(undefined);
+  const [isTempoVariant, setIsTempoVariant] = useState(false);
+  const [isRealigning, setIsRealigning] = useState(false);
+  const lyricsAudioAlignEnabled = usePlayerStore((s) => s.lyricsAudioAlignEnabled);
   const [canvasData, setCanvasData] = useState<{ videoUrl: string; source: string } | null>(null);
 
   const [showQueue, setShowQueue] = useState(false);
+
+  useEffect(() => {
+    window.electronAPI?.lyrics?.setOverlayOpen?.(!showQueue);
+    return () => {
+      window.electronAPI?.lyrics?.setOverlayOpen?.(false);
+    };
+  }, [showQueue]);
+
+  useEffect(() => {
+    const trackId = effectiveTrack?.id;
+    const subscribeAlign = window.electronAPI?.lyrics?.onAlignmentUpdated;
+    if (showQueue || !trackId || !subscribeAlign) return;
+    return subscribeAlign((payload) => {
+      if (payload.trackId !== trackId) return;
+      window.electronAPI.desktop.updateLyrics(trackId, payload.synced, {
+        tempoRatio: payload.tempoRatio,
+        offsetMs: payload.offsetMs,
+        source: payload.alignmentSource,
+      });
+      setLyrics(payload.synced || []);
+      setTempoRatio(typeof payload.tempoRatio === 'number' ? payload.tempoRatio : 1);
+      setTrackOffsetMs(typeof payload.offsetMs === 'number' ? payload.offsetMs : 0);
+      setAlignmentSource(payload.alignmentSource || 'none');
+      setAlignmentConfidence(payload.alignmentConfidence);
+      setIsTempoVariant(Boolean(payload.isTempoVariant));
+      setIsRealigning(false);
+    });
+  }, [effectiveTrack?.id, showQueue]);
   const [showDspModal, setShowDspModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedShareLines, setSelectedShareLines] = useState<number[]>([]);
@@ -202,23 +253,21 @@ export default function NowPlayingOverlay() {
     'idle'
   );
   const [downloadMsg, setDownloadMsg] = useState('');
-  const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [arrowPulse, setArrowPulse] = useState<'prev' | 'next' | null>(null);
 
   const activeLyricRef = useRef<HTMLButtonElement>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
 
-  const displayPosition = scrubPosition ?? position;
   const effectivePosition = displayPosition + lyricsOffset / 1000;
-  const activeIndex = lyrics.reduce((acc, line, i) => {
+  const activeIndex = showQueue ? -1 : lyrics.reduce((acc, line, i) => {
     if (line.time <= effectivePosition) return i;
     return acc;
   }, -1);
 
-  const spotifyLyricsId = useSpotifyLyricsId(currentTrack);
+  const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : effectiveTrack);
 
   useEffect(() => {
-    if (!currentTrack) return;
+    if (!effectiveTrack || showQueue) return;
     let cancelled = false;
     setLyrics([]);
     setSelectedShareLines([]);
@@ -226,14 +275,30 @@ export default function NowPlayingOverlay() {
     setLyricsSource('Searching 10+ providers...');
     setHasWordSync(false);
 
+    setTempoRatio(1);
+    setTrackOffsetMs(0);
+    setAlignmentSource('none');
+    setAlignmentConfidence(undefined);
+    setIsTempoVariant(false);
+    setIsRealigning(false);
     window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId)
+      .get(effectiveTrack.title, effectiveTrack.artist, effectiveTrack.duration, effectiveTrack.id, spotifyLyricsId, effectiveTrack.isrc)
       .then((res) => {
         if (cancelled) return;
+        window.electronAPI.desktop.updateLyrics(effectiveTrack.id, res.synced, {
+          tempoRatio: res.tempoRatio,
+          offsetMs: res.offsetMs,
+          source: res.alignmentSource,
+        });
         setLyrics(res.synced || []);
         setPlainLyrics(res.plain || '');
         setLyricsSource(res.source || 'none');
         setHasWordSync(Boolean(res.hasWordSync));
+        setTempoRatio(typeof res.tempoRatio === 'number' ? res.tempoRatio : 1);
+        setTrackOffsetMs(typeof res.offsetMs === 'number' ? res.offsetMs : 0);
+        setAlignmentSource(res.alignmentSource || 'none');
+        setAlignmentConfidence(res.alignmentConfidence);
+        setIsTempoVariant(Boolean(res.isTempoVariant));
         if (res.synced && res.synced.length > 0) {
           setSelectedShareLines([0, Math.min(1, res.synced.length - 1)]);
         }
@@ -242,10 +307,10 @@ export default function NowPlayingOverlay() {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId, lyricsTranslate, lyricsRomanize]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, effectiveTrack?.duration, effectiveTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue, editVersion]);
 
   useEffect(() => {
-    if (!currentTrack || !canvasEnabled || reducedMotion) {
+    if (!effectiveTrack || !canvasEnabled || reducedMotion) {
       setCanvasData(null);
       return;
     }
@@ -253,9 +318,9 @@ export default function NowPlayingOverlay() {
     setCanvasData(null);
     window.electronAPI?.canvas
       .get({
-        id: currentTrack.id,
-        title: currentTrack.title,
-        artist: currentTrack.artist,
+        id: effectiveTrack.id,
+        title: effectiveTrack.title,
+        artist: effectiveTrack.artist,
       })
       .then((res) => {
         if (!cancelled && res?.videoUrl) {
@@ -264,7 +329,7 @@ export default function NowPlayingOverlay() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, canvasEnabled, reducedMotion]);
+  }, [effectiveTrack?.id, effectiveTrack?.title, effectiveTrack?.artist, canvasEnabled, reducedMotion]);
 
   useEffect(() => {
     const container = lyricsContainerRef.current;
@@ -289,10 +354,15 @@ export default function NowPlayingOverlay() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showShareModal, showDspModal, showQueue, setShowNowPlaying]);
 
-  if (!currentTrack) return null;
+  if (!effectiveTrack) return null;
+  const activeLyric = lyrics[activeIndex]
+    ? <GlowLine line={lyrics[activeIndex]} position={effectivePosition} words={lyricsWordByWord} />
+    : effectiveTrack.title;
+  const editButton = <button className="rounded-lg bg-surface-container-high px-2.5 py-1 text-[11px] font-bold hover:text-primary"
+    onClick={() => setEditorTrack(effectiveTrack.id)}>Edit lyrics</button>;
 
-  const liked = isTrackLiked(currentTrack);
-  const coverCompressed = !isPlaying || scrubPosition !== null;
+  const liked = isTrackLiked(effectiveTrack);
+  const coverCompressed = !effectiveIsPlaying || scrubPosition !== null;
 
   const handleInstantPrev = () => {
     setArrowPulse('prev');
@@ -306,16 +376,10 @@ export default function NowPlayingOverlay() {
     void skipNext();
   };
 
-  const nextRepeat = () => {
-    const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
-    const idx = modes.indexOf(repeat);
-    setRepeat(modes[(idx + 1) % modes.length]);
-  };
-
   const handleDownload = async () => {
-    if (downloadState === 'downloading' || !currentTrack) return;
+    if (downloadState === 'downloading' || isRemoteControl || !currentTrack) return;
     setDownloadState('downloading');
-    setDownloadMsg(`Сохранение ${downloadFormat.toUpperCase()}...`);
+    setDownloadMsg(`Saving ${downloadFormat.toUpperCase()}...`);
     try {
       const { embedMetadataAndLyrics } = useUIStore.getState();
       let lrcContent: string | undefined;
@@ -337,16 +401,16 @@ export default function NowPlayingOverlay() {
       const res = await downloadCurrentTrack(downloadFormat, lrcContent);
       if (res?.ok) {
         setDownloadState('done');
-        setDownloadMsg([res.filePath ? `Сохранено: ${res.filePath}` : 'Файл сохранён', res.warning].filter(Boolean).join(' · '));
+        setDownloadMsg([res.filePath ? `Saved: ${res.filePath}` : 'File saved', res.warning].filter(Boolean).join(' · '));
         setTimeout(() => setDownloadState('idle'), 5000);
       } else {
         setDownloadState('error');
-        setDownloadMsg(res?.error || 'Ошибка при скачивании трека');
+        setDownloadMsg(res?.error || 'Failed to download track');
         setTimeout(() => setDownloadState('idle'), 5000);
       }
     } catch (err: any) {
       setDownloadState('error');
-      setDownloadMsg(err?.message || 'Ошибка при скачивании трека');
+      setDownloadMsg(err?.message || 'Failed to download track');
       setTimeout(() => setDownloadState('idle'), 5000);
     }
   };
@@ -376,11 +440,11 @@ export default function NowPlayingOverlay() {
 
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 46px sans-serif';
-    ctx.fillText(currentTrack.title.slice(0, 34), 90, 150);
+    ctx.fillText(effectiveTrack.title.slice(0, 34), 90, 150);
 
     ctx.fillStyle = activeColor;
     ctx.font = '600 32px sans-serif';
-    ctx.fillText(currentTrack.artist.slice(0, 42), 90, 205);
+    ctx.fillText(effectiveTrack.artist.slice(0, 42), 90, 205);
 
     const chosenLines =
       selectedShareLines.length > 0
@@ -419,7 +483,7 @@ export default function NowPlayingOverlay() {
     const dataUrl = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `ArchiveTune-Lyrics-${currentTrack.title.replace(/[^a-z0-9]/gi, '_')}.png`;
+    a.download = `ArchiveTune-Lyrics-${effectiveTrack.title.replace(/[^a-z0-9]/gi, '_')}.png`;
     a.click();
     setShowShareModal(false);
   };
@@ -466,12 +530,12 @@ export default function NowPlayingOverlay() {
         />
       );
     }
-    if (currentTrack.thumbnail) {
+    if (effectiveTrack.thumbnail) {
       return (
         <motion.img
-          key={currentTrack.id}
-          src={currentTrack.thumbnail}
-          alt={currentTrack.title}
+          key={effectiveTrack.id}
+          src={effectiveTrack.thumbnail}
+          alt={effectiveTrack.title}
           initial={reducedMotion ? false : { opacity: 0, scale: 1.06 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.18 } }}
@@ -489,16 +553,16 @@ export default function NowPlayingOverlay() {
   const renderSeekSlider = (className = 'text-primary') => (
     <div className="w-full space-y-1.5">
       <SeekBar
-        key={currentTrack?.id}
-        duration={duration}
+        key={effectiveTrack?.id}
+        duration={effectiveDuration}
         position={displayPosition}
-        onPreview={setScrubPosition}
-        onSeek={seek}
+        onPreview={previewSeek}
+        onSeek={commitSeek}
         className={className}
       />
       <div className="flex justify-between text-xs text-on-surface-variant font-semibold tabular-nums">
         <span>{formatTime(displayPosition)}</span>
-        <span>{formatTime(duration)}</span>
+        <span>{formatTime(effectiveDuration)}</span>
       </div>
     </div>
   );
@@ -554,7 +618,7 @@ export default function NowPlayingOverlay() {
         }`}
       >
         <Sparkles size={13} />
-        <span>Нормализация</span>
+        <span>Normalization</span>
       </button>
 
       {/* Sleep Timer */}
@@ -573,10 +637,10 @@ export default function NowPlayingOverlay() {
           <Moon size={13} />
           <span>
             {sleepAfterTrack
-              ? 'До конца трека'
+              ? 'End of track'
               : sleepTimerRemainingSec !== null
-                ? `${Math.ceil(sleepTimerRemainingSec / 60)} мин`
-                : 'Таймер сна'}
+                ? `${Math.ceil(sleepTimerRemainingSec / 60)} min`
+                : 'Sleep timer'}
           </span>
         </button>
         {showSleepMenu && (
@@ -616,9 +680,9 @@ export default function NowPlayingOverlay() {
       <button
         onClick={() => {
           if (abLoopA === null) {
-            setAbLoop(position, null);
+            setAbLoop(displayPosition, null);
           } else if (abLoopB === null) {
-            if (position > abLoopA + 0.5) setAbLoop(abLoopA, position);
+            if (displayPosition > abLoopA + 0.5) setAbLoop(abLoopA, displayPosition);
             else setAbLoop(null, null);
           } else {
             setAbLoop(null, null);
@@ -629,7 +693,7 @@ export default function NowPlayingOverlay() {
             ? 'bg-primary text-on-primary'
             : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
         }`}
-        title="Повтор фрагмента. Нажмите для установки начала, конца и сброса"
+        title="A-B repeat. Click to set start, end, and reset"
       >
         <Repeat1 size={13} />
         <span>
@@ -642,11 +706,11 @@ export default function NowPlayingOverlay() {
       </button>
 
       {/* Offline Download with Format Selector */}
-      {currentTrack.source !== 'local' && (
+      {!isRemoteControl && currentTrack && currentTrack.source !== 'local' && (
         <div className="flex items-center bg-surface-container-high rounded-full p-0.5">
           <select
             value={downloadFormat}
-            aria-label="Формат загрузки"
+            aria-label="Download format"
             onChange={(e) => setDownloadFormat(e.target.value as 'mp3' | 'flac' | 'opus')}
             className="bg-transparent text-[11px] font-bold text-primary pl-2.5 pr-1 py-1 outline-none cursor-pointer"
           >
@@ -675,10 +739,10 @@ export default function NowPlayingOverlay() {
             />
             <span>
               {downloadState === 'downloading'
-                ? 'Скачиваем…'
+                ? 'Downloading…'
                 : downloadState === 'done'
-                  ? 'Скачано'
-                  : 'Скачать'}
+                  ? 'Downloaded'
+                  : 'Download'}
             </span>
           </button>
         </div>
@@ -686,88 +750,92 @@ export default function NowPlayingOverlay() {
     </div>
   );
 
-  const renderTransportControls = (playSize = 'w-16 h-16', playColor = 'bg-primary text-on-primary') => (
-    <div className="flex items-center gap-6">
-      <button
-        onClick={toggleShuffle}
-        className={`p-2 rounded-full transition-colors ${
-          shuffle ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
-        }`}
-        title="Перемешивание" aria-pressed={shuffle}
-      >
-        <Shuffle size={19} />
-      </button>
-
-      <motion.button
-        type="button"
-        animate={!reducedMotion && arrowPulse === 'prev' ? { scale: 0.78, x: -8 } : { scale: 1, x: 0 }}
-        transition={controlTransition}
-        onClick={handleInstantPrev}
-        className="p-2.5 text-on-surface hover:text-primary transition-colors"
-        title="Предыдущий трек"
-        aria-label="Предыдущий трек"
-      >
-        <SkipBack size={28} aria-hidden="true" />
-      </motion.button>
-
-      <motion.button
-        type="button"
-        whileTap={loading ? undefined : press}
-        animate={{ borderRadius: isPlaying ? '22px' : '36px' }}
-        transition={controlTransition}
-        onClick={() => {
-          if (loading) return;
-          if (playbackError) void retryCurrentTrack();
-          else void (isPlaying ? pause() : resume());
-        }}
-        aria-disabled={loading}
-        aria-busy={loading}
-        aria-label={loading ? 'Запускаем трек…' : playbackError ? 'Повторить запуск' : isPlaying ? 'Пауза' : 'Воспроизвести'}
-        className={`playback-trigger ${playSize} ${playColor} flex items-center justify-center shadow-xl shadow-primary/30 hover:opacity-95 ${loading ? 'opacity-85 cursor-wait' : ''}`}
-      >
-        <PlaybackPulse />
-        <motion.div
-          key={loading ? 'loading' : playbackError ? 'retry' : isPlaying ? 'pause-icon' : 'play-icon'}
-          initial={reducedMotion ? false : { scale: 0.6, rotate: -20, opacity: 0 }}
-          animate={{ scale: 1, rotate: 0, opacity: 1 }}
-          transition={controlTransition}
+  const renderTransportControls = (playSize = 'w-16 h-16', playColor = 'bg-primary text-on-primary') => {
+    const showLoading = !isRemoteControl && loading;
+    const showError = !isRemoteControl && playbackError;
+    return (
+      <div className="flex items-center gap-6">
+        <button
+          onClick={toggleShuffle}
+          className={`p-2 rounded-full transition-colors ${
+            effectiveShuffle ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+          title="Shuffle" aria-pressed={effectiveShuffle}
         >
-          {loading ? <span className="block w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
-            : playbackError ? <RotateCcw size={26} aria-hidden="true" />
-            : isPlaying ? <Pause size={28} aria-hidden="true" /> : <Play size={28} className="translate-x-0.5" aria-hidden="true" />}
-        </motion.div>
-      </motion.button>
+          <Shuffle size={19} />
+        </button>
 
-      <motion.button
-        type="button"
-        animate={!reducedMotion && arrowPulse === 'next' ? { scale: 0.78, x: 8 } : { scale: 1, x: 0 }}
-        transition={controlTransition}
-        onClick={handleInstantNext}
-        className="p-2.5 text-on-surface hover:text-primary transition-colors"
-        title="Следующий трек"
-        aria-label="Следующий трек"
-      >
-        <SkipForward size={28} aria-hidden="true" />
-      </motion.button>
+        <motion.button
+          type="button"
+          animate={!reducedMotion && arrowPulse === 'prev' ? { scale: 0.78, x: -8 } : { scale: 1, x: 0 }}
+          transition={controlTransition}
+          onClick={handleInstantPrev}
+          className="p-2.5 text-on-surface hover:text-primary transition-colors"
+          title="Previous track"
+          aria-label="Previous track"
+        >
+          <SkipBack size={28} aria-hidden="true" />
+        </motion.button>
 
-      <button
-        onClick={nextRepeat}
-        className={`p-2 rounded-full transition-colors relative ${
-          repeat !== 'none'
-            ? 'text-primary bg-primary/15'
-            : 'text-on-surface-variant hover:text-on-surface'
-        }`}
-        title={`Повтор · ${REPEAT_LABELS[repeat]}`}
-      >
-        <Repeat size={19} />
-        {repeat === 'one' && (
-          <span className="absolute -top-0.5 -right-0.5 text-[9px] bg-primary text-on-primary rounded-full w-3.5 h-3.5 flex items-center justify-center font-bold">
-            1
-          </span>
-        )}
-      </button>
-    </div>
-  );
+        <motion.button
+          type="button"
+          whileTap={showLoading ? undefined : press}
+          animate={{ borderRadius: effectiveIsPlaying ? '22px' : '36px' }}
+          transition={controlTransition}
+          onClick={() => {
+            if (showLoading) return;
+            if (showError) void retryCurrentTrack();
+            else void togglePlay();
+          }}
+          aria-disabled={showLoading}
+          aria-busy={showLoading}
+          aria-label={showLoading ? 'Starting track…' : showError ? 'Retry playback' : effectiveIsPlaying ? 'Pause' : 'Play'}
+          className={`playback-trigger ${playSize} ${playColor} flex items-center justify-center shadow-xl shadow-primary/30 hover:opacity-95 ${showLoading ? 'opacity-85 cursor-wait' : ''}`}
+        >
+          <PlaybackPulse />
+          <motion.div
+            key={showLoading ? 'loading' : showError ? 'retry' : effectiveIsPlaying ? 'pause-icon' : 'play-icon'}
+            initial={reducedMotion ? false : { scale: 0.6, rotate: -20, opacity: 0 }}
+            animate={{ scale: 1, rotate: 0, opacity: 1 }}
+            transition={controlTransition}
+          >
+            {showLoading ? <span className="block w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
+              : showError ? <RotateCcw size={26} aria-hidden="true" />
+              : effectiveIsPlaying ? <Pause size={28} aria-hidden="true" /> : <Play size={28} className="translate-x-0.5" aria-hidden="true" />}
+          </motion.div>
+        </motion.button>
+
+        <motion.button
+          type="button"
+          animate={!reducedMotion && arrowPulse === 'next' ? { scale: 0.78, x: 8 } : { scale: 1, x: 0 }}
+          transition={controlTransition}
+          onClick={handleInstantNext}
+          className="p-2.5 text-on-surface hover:text-primary transition-colors"
+          title="Next track"
+          aria-label="Next track"
+        >
+          <SkipForward size={28} aria-hidden="true" />
+        </motion.button>
+
+        <button
+          onClick={cycleRepeat}
+          className={`p-2 rounded-full transition-colors relative ${
+            effectiveRepeat !== 'none'
+              ? 'text-primary bg-primary/15'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+          title={`Repeat · ${REPEAT_LABELS[effectiveRepeat]}`}
+        >
+          <Repeat size={19} />
+          {effectiveRepeat === 'one' && (
+            <span className="absolute -top-0.5 -right-0.5 text-[9px] bg-primary text-on-primary rounded-full w-3.5 h-3.5 flex items-center justify-center font-bold">
+              1
+            </span>
+          )}
+        </button>
+      </div>
+    );
+  };
 
   const renderRightDrawerOrLyrics = (variant: 'apple_blur' | 'timecode' | 'spatial_3d' | 'card' | 'default' = 'default') => {
     if (showDspModal) {
@@ -777,24 +845,24 @@ export default function NowPlayingOverlay() {
             <div>
               <h3 className="text-base font-bold text-on-surface flex items-center gap-2">
                 <Sliders size={18} className="text-primary" />
-                <span>Эквалайзер и переходы</span>
+                <span>Equalizer &amp; Transitions</span>
               </h3>
             </div>
             <button
               onClick={() => setShowDspModal(false)}
               className="text-xs px-3 py-1 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface"
             >
-              К тексту песни
+              Back to lyrics
             </button>
           </div>
 
           <div className="flex items-center justify-between p-4 rounded-2xl bg-surface-container-high/80  ">
             <div>
               <p className="text-sm font-bold text-on-surface">
-                Автосведение
+                AutoMix
               </p>
               <p className="text-xs text-on-surface-variant mt-0.5">
-                Подбирает переходы по ритму треков и убирает паузы
+                Beat-matches transitions between tracks and removes silence gaps
               </p>
             </div>
             <button
@@ -805,7 +873,7 @@ export default function NowPlayingOverlay() {
                   : 'bg-surface-container-highest text-on-surface-variant'
               }`}
             >
-              {smartDjAutomix ? 'Включено' : 'Выключено'}
+              {smartDjAutomix ? 'Enabled' : 'Disabled'}
             </button>
           </div>
 
@@ -813,7 +881,7 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-3">
                 <span className="text-sm font-bold text-on-surface">
-                  10-полосный эквалайзер
+                  10-Band Equalizer
                 </span>
                 <button
                   onClick={() => setEqualizerState(!eqEnabled, eqBands, eqPreset)}
@@ -823,7 +891,7 @@ export default function NowPlayingOverlay() {
                       : 'bg-surface-container-highest text-on-surface-variant'
                   }`}
                 >
-                  {eqEnabled ? 'Включён' : 'Выключен'}
+                  {eqEnabled ? 'On' : 'Off'}
                 </button>
               </div>
 
@@ -874,11 +942,11 @@ export default function NowPlayingOverlay() {
           </div>
 
           <div className="p-4 rounded-2xl bg-surface-container-high/80   space-y-3 text-xs">
-            <div className="font-bold text-on-surface text-sm">Эффекты</div>
+            <div className="font-bold text-on-surface text-sm">Effects</div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Высота тона</span>
+                  <span className="text-on-surface-variant">Pitch</span>
                   <span className="font-bold text-primary">
                     {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
                   </span>
@@ -895,7 +963,7 @@ export default function NowPlayingOverlay() {
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Усиление баса</span>
+                  <span className="text-on-surface-variant">Bass boost</span>
                   <span className="font-bold text-primary">+{bassBoost} dB</span>
                 </div>
                 <input
@@ -910,7 +978,7 @@ export default function NowPlayingOverlay() {
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Ширина стерео</span>
+                  <span className="text-on-surface-variant">Stereo width</span>
                   <span className="font-bold text-primary">{Math.round(stereoWidener * 100)}%</span>
                 </div>
                 <input
@@ -934,7 +1002,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-surface-container text-on-surface-variant'
                 }`}
               >
-                Пропуск тишины
+                Skip silence
               </button>
               <button
                 aria-pressed={audioCompressor}
@@ -945,7 +1013,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-surface-container text-on-surface-variant'
                 }`}
               >
-                Компрессор
+                Compressor
               </button>
             </div>
           </div>
@@ -958,28 +1026,25 @@ export default function NowPlayingOverlay() {
         <div className="flex flex-col h-full overflow-hidden">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-on-surface uppercase tracking-wider">
-              Up Next ({queue.length} tracks)
+              Up Next ({effectiveQueue.length} tracks)
             </h3>
-            {queue.length > 0 && (
+            {!isRemoteControl && effectiveQueue.length > 0 && (
               <button
                 onClick={() => usePlayerStore.getState().clearQueue()}
                 className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-500/10"
               >
                 <Trash2 size={12} />
-                Очистить очередь
+                Clear queue
               </button>
             )}
           </div>
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-2">
-            {queue.map((track, idx) => {
-              const isCurrent = idx === usePlayerStore.getState().queueIndex;
+            {effectiveQueue.map((track, idx) => {
+              const isCurrent = idx === effectiveQueueIndex;
               return (
                 <div
                   key={`${track.id}-${idx}`}
-                  onClick={() => {
-                    usePlayerStore.setState({ queueIndex: idx });
-                    void usePlayerStore.getState().setCurrentTrack(track);
-                  }}
+                  onClick={() => void jumpToQueueIndex(idx)}
                   className={`group flex items-center gap-3 p-2.5 rounded-xl transition-colors cursor-pointer ${
                     isCurrent
                       ? 'bg-primary/20  '
@@ -1008,31 +1073,33 @@ export default function NowPlayingOverlay() {
                     </p>
                     <p className="text-xs text-on-surface-variant truncate">{track.artist}</p>
                   </div>
-                  <div
-                    className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      disabled={idx === 0}
-                      onClick={() => usePlayerStore.getState().reorderQueue(idx, idx - 1)}
-                      className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                  {!isRemoteControl && (
+                    <div
+                      className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <ChevronUp size={14} />
-                    </button>
-                    <button
-                      disabled={idx === queue.length - 1}
-                      onClick={() => usePlayerStore.getState().reorderQueue(idx, idx + 1)}
-                      className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
-                    >
-                      <ChevronDown size={14} />
-                    </button>
-                    <button
-                      onClick={() => usePlayerStore.getState().removeFromQueue(idx)}
-                      className="p-1 rounded hover:bg-red-500/20 text-on-surface-variant hover:text-red-400"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                      <button
+                        disabled={idx === 0}
+                        onClick={() => usePlayerStore.getState().reorderQueue(idx, idx - 1)}
+                        className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        disabled={idx === effectiveQueue.length - 1}
+                        onClick={() => usePlayerStore.getState().reorderQueue(idx, idx + 1)}
+                        className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                      <button
+                        onClick={() => usePlayerStore.getState().removeFromQueue(idx)}
+                        className="p-1 rounded hover:bg-red-500/20 text-on-surface-variant hover:text-red-400"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1046,7 +1113,7 @@ export default function NowPlayingOverlay() {
         <div className="flex items-center justify-between pb-3 mb-2   flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-on-surface uppercase tracking-wider">
-              Текст песни
+              Lyrics
             </span>
             {lyricsSource && lyricsSource !== 'none' && lyricsSource !== 'Searching 10+ providers...' && (
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
@@ -1056,6 +1123,7 @@ export default function NowPlayingOverlay() {
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            {editButton}
             {hasWordSync && (
               <button
                 onClick={() => setLyricsWordByWord(!lyricsWordByWord)}
@@ -1065,7 +1133,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-surface-container-high text-on-surface-variant'
                 }`}
               >
-                По словам
+                Word-by-word
               </button>
             )}
             <button
@@ -1076,10 +1144,10 @@ export default function NowPlayingOverlay() {
                   : 'bg-surface-container-high text-on-surface-variant'
               }`}
             >
-              Транслитерация
+              Romanize
             </button>
             <button
-              onClick={() => setLyricsTranslate(!lyricsTranslate)}
+              aria-pressed={lyricsTranslate} onClick={() => setLyricsTranslate(!lyricsTranslate)}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
                 lyricsTranslate
                   ? 'bg-primary text-on-primary'
@@ -1087,30 +1155,116 @@ export default function NowPlayingOverlay() {
               }`}
             >
               <Languages size={12} />
-              <span>Перевод</span>
+              <span>Translation</span>
             </button>
             <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
               <button
-                onClick={() => setLyricsOffset(lyricsOffset - 250)}
+                onClick={() => {
+                  if (effectiveTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
+                    void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { offsetMs: trackOffsetMs - 250 });
+                  } else {
+                    setLyricsOffset(lyricsOffset - 250);
+                  }
+                }}
                 className="hover:text-primary font-bold px-1"
               >
                 -0.25s
               </button>
               <span className="text-primary font-mono">
-                {lyricsOffset >= 0 ? `+${lyricsOffset}` : lyricsOffset}ms
+                {trackOffsetMs + lyricsOffset >= 0 ? `+${trackOffsetMs + lyricsOffset}` : trackOffsetMs + lyricsOffset}ms
               </span>
               <button
-                onClick={() => setLyricsOffset(lyricsOffset + 250)}
+                onClick={() => {
+                  if (effectiveTrack?.id && window.electronAPI?.lyrics?.updateAlignment && (lyrics.length > 0 || alignmentSource !== 'none' || isTempoVariant)) {
+                    void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { offsetMs: trackOffsetMs + 250 });
+                  } else {
+                    setLyricsOffset(lyricsOffset + 250);
+                  }
+                }}
                 className="hover:text-primary font-bold px-1"
               >
                 +0.25s
               </button>
-              {lyricsOffset !== 0 && (
+              {(trackOffsetMs !== 0 || lyricsOffset !== 0) && (
                 <button
-                  onClick={() => setLyricsOffset(0)}
+                  onClick={() => {
+                    if (lyricsOffset !== 0) setLyricsOffset(0);
+                    if (trackOffsetMs !== 0 && effectiveTrack?.id && window.electronAPI?.lyrics?.updateAlignment) {
+                      void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { offsetMs: 0 });
+                    }
+                  }}
+                  title="Reset lyrics timing offset"
                   className="text-on-surface-variant hover:text-on-surface ml-0.5"
                 >
                   <RotateCcw size={10} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1 bg-surface-container-high rounded-lg px-2 py-0.5 text-[11px]">
+              <button
+                onClick={() => {
+                  if (!effectiveTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
+                  const next = Math.max(0.65, Number((tempoRatio - 0.02).toFixed(2)));
+                  void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { tempoRatio: next });
+                }}
+                title="Decrease lyrics tempo (-0.02x)"
+                className="hover:text-primary font-bold px-1"
+              >
+                -0.02x
+              </button>
+              <span
+                className="text-primary font-mono font-bold"
+                title={
+                  alignmentSource === 'level2' && alignmentConfidence !== undefined
+                    ? `Rust vocal-envelope alignment (${Math.round(alignmentConfidence * 100)}% confidence)`
+                    : alignmentSource === 'level1'
+                      ? 'Auto duration/metadata tempo scale'
+                      : alignmentSource === 'manual'
+                        ? 'Manual per-track alignment'
+                        : 'Normal 1.00x lyrics tempo'
+                }
+              >
+                {alignmentSource === 'level1'
+                  ? `Auto ${tempoRatio.toFixed(2)}x`
+                  : alignmentSource === 'level2'
+                    ? `AI ${tempoRatio.toFixed(2)}x`
+                    : `${tempoRatio.toFixed(2)}x`}
+              </span>
+              <button
+                onClick={() => {
+                  if (!effectiveTrack?.id || !window.electronAPI?.lyrics?.updateAlignment) return;
+                  const next = Math.min(1.60, Number((tempoRatio + 0.02).toFixed(2)));
+                  void window.electronAPI.lyrics.updateAlignment(effectiveTrack.id, { tempoRatio: next });
+                }}
+                title="Increase lyrics tempo (+0.02x)"
+                className="hover:text-primary font-bold px-1"
+              >
+                +0.02x
+              </button>
+              {(alignmentSource === 'manual' || alignmentSource === 'level2' || Math.abs(tempoRatio - 1) > 0.005) && (
+                <button
+                  onClick={() => {
+                    if (!effectiveTrack?.id || !window.electronAPI?.lyrics?.resetAlignment) return;
+                    void window.electronAPI.lyrics.resetAlignment(effectiveTrack.id);
+                  }}
+                  title="Reset track tempo & alignment"
+                  className="text-on-surface-variant hover:text-on-surface ml-0.5"
+                >
+                  <RotateCcw size={10} />
+                </button>
+              )}
+              {(lyricsAudioAlignEnabled || isTempoVariant) && lyrics.length > 0 && (
+                <button
+                  onClick={() => {
+                    if (!effectiveTrack?.id || isRealigning || !window.electronAPI?.lyrics?.realign) return;
+                    setIsRealigning(true);
+                    void window.electronAPI.lyrics.realign(effectiveTrack.id, true).finally(() => setIsRealigning(false));
+                  }}
+                  disabled={isRealigning}
+                  title="Re-align lyrics to vocals (Rust)"
+                  className="ml-0.5 px-1.5 py-0.5 rounded bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-50 font-bold"
+                >
+                  {isRealigning ? '...' : 'Align'}
                 </button>
               )}
             </div>
@@ -1119,7 +1273,7 @@ export default function NowPlayingOverlay() {
                 <button
                   key={sz}
                   onClick={() => setLyricsFontSize(sz)}
-                  title={sz === 'small' ? 'Мелкий шрифт' : sz === 'medium' ? 'Средний шрифт' : 'Крупный шрифт'}
+                  title={sz === 'small' ? 'Small font' : sz === 'medium' ? 'Medium font' : 'Large font'}
                   className={`px-2 py-0.5 rounded text-[11px] font-black uppercase transition-all ${
                     lyricsFontSize === sz
                       ? 'bg-primary text-on-primary shadow-sm scale-105'
@@ -1170,7 +1324,7 @@ export default function NowPlayingOverlay() {
                   key={i}
                   ref={isActive ? activeLyricRef : undefined}
                   aria-current={isActive ? "true" : undefined}
-                  onClick={() => void seek(Math.max(0, line.time - lyricsOffset / 1000))}
+                  onClick={() => void commitSeek(Math.max(0, line.time - lyricsOffset / 1000))}
                   style={
                     variant === 'spatial_3d'
                       ? {
@@ -1189,33 +1343,7 @@ export default function NowPlayingOverlay() {
                       </span>
                     )}
                     <span className="flex-1">
-                      {isActive && lyricsWordByWord && line.words && line.words.length > 0 ? (
-                        <span className="flex flex-wrap gap-x-1.5 gap-y-1">
-                          {line.words.map((w, wIdx) => {
-                            const wordActive =
-                              effectivePosition >= w.startTime && effectivePosition <= w.endTime;
-                            const wordDone = effectivePosition > w.endTime;
-                            return (
-                              <span
-                                key={wIdx}
-                                className={`inline-block transition-all duration-150 ${
-                                  wordActive
-                                    ? 'text-primary -translate-y-0.5 drop-shadow-[0_0_12px_var(--md-primary)]'
-                                    : wordDone
-                                      ? 'text-primary/95'
-                                      : 'text-on-surface/45'
-                                }`}
-                              >
-                                {w.text}
-                              </span>
-                            );
-                          })}
-                        </span>
-                      ) : (
-                        <span className={isActive && variant === 'default' ? 'text-primary' : ''}>
-                          {line.text}
-                        </span>
-                      )}
+                      {isActive ? <GlowLine line={line} position={effectivePosition} words={lyricsWordByWord} /> : line.text}
 
                       {lyricsRomanize && line.romanized && (
                         <span className="block text-xs font-medium text-primary/75 mt-1 tracking-wide">
@@ -1241,8 +1369,8 @@ export default function NowPlayingOverlay() {
               <Layers size={42} className="text-primary/35" />
               <p className="text-sm font-medium">
                 {lyricsSource === 'Searching 10+ providers...'
-                  ? 'Ищем текст песни…'
-                  : 'Текст для этого трека не найден'}
+                  ? 'Searching for lyrics…'
+                  : 'No lyrics found for this track'}
               </p>
             </div>
           )}
@@ -1274,9 +1402,9 @@ export default function NowPlayingOverlay() {
           />
         ) : (
           <AnimatePresence initial={false}>
-            {currentTrack.thumbnail && (
+            {effectiveTrack.thumbnail && (
               <motion.div
-                key={currentTrack.thumbnail}
+                key={effectiveTrack.thumbnail}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: playerStyle === 'v8_immersive' ? 0.75 : playerStyle === 'flamingo' ? 0.45 : 0.25 }}
                 exit={{ opacity: 0 }}
@@ -1285,7 +1413,7 @@ export default function NowPlayingOverlay() {
                   playerStyle === 'v8_immersive' ? 'scale-105 blur-md'
                     : playerStyle === 'flamingo' ? 'scale-125 blur-3xl saturate-200' : 'scale-125 blur-3xl'
                 }`}
-                style={{ backgroundImage: `url(${currentTrack.thumbnail})` }}
+                style={{ backgroundImage: `url(${effectiveTrack.thumbnail})` }}
               />
             )}
           </AnimatePresence>
@@ -1301,7 +1429,7 @@ export default function NowPlayingOverlay() {
           }`}
         />
         {ambientBackgroundBlur && playerStyle !== 'bitchord' && (
-          <div className="player-ambient ambient-breath" data-playing={isPlaying} aria-hidden="true" />
+          <div className="player-ambient ambient-breath" data-playing={effectiveIsPlaying} aria-hidden="true" />
         )}
 
         {/* Top Header Bar: ONLY ONE Collapse Button on Left + 8 Style Switcher in Center + Tools on Right */}
@@ -1310,21 +1438,39 @@ export default function NowPlayingOverlay() {
             <button
               onClick={() => setShowNowPlaying(false)}
               className="px-3.5 py-1.5 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary text-on-surface text-xs font-bold   transition inline-flex items-center gap-1.5 shadow-sm"
-              title="Свернуть полноэкранный плеер (Esc)"
+              title="Minimize fullscreen player (Esc)"
             >
               <ChevronDown size={15} />
-              <span>Свернуть (Esc)</span>
+              <span>Minimize (Esc)</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setSourceSwitcherTrack(currentTrack)}
-              className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15   hover:bg-primary/25 transition inline-flex items-center gap-1.5"
-              title="Выбрать источник звука"
-            >
-              <ArrowLeftRight size={11} aria-hidden="true" />
-              {resolvedSourceBadge || currentTrack.source.toUpperCase()}
-            </button>
-            {loading && (
+            {isRemoteControl && remoteDevice ? (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                <Smartphone size={11} aria-hidden="true" />
+                <span>Playing on {remoteDevice.deviceName}</span>
+                <button
+                  type="button"
+                  onClick={() => void transferToPc()}
+                  className="ml-1 px-2 py-0.5 rounded-full bg-emerald-500/30 hover:bg-emerald-500/45 text-emerald-100 font-bold transition"
+                  title="Transfer playback back to this PC"
+                >
+                  Transfer to PC
+                </button>
+              </div>
+            ) : (
+              currentTrack && (
+                <button
+                  type="button"
+                  onClick={() => setSourceSwitcherTrack(currentTrack)}
+                  className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15   hover:bg-primary/25 transition inline-flex items-center gap-1.5"
+                  title="Select audio source"
+                >
+                  <ArrowLeftRight size={11} aria-hidden="true" />
+                  {resolvedSourceBadge || currentTrack.source.toUpperCase()}
+                </button>
+              )
+            )}
+            {!isRemoteControl && <AutoBadge />}
+            {!isRemoteControl && loading && (
               <span
                 role={loadingStage === 'slow' ? 'status' : undefined}
                 className={`text-[11px] font-semibold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 ${
@@ -1336,23 +1482,23 @@ export default function NowPlayingOverlay() {
                 <span className="w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" aria-hidden="true" />
                 <span>
                   {loadingStage === 'slow'
-                    ? 'Долгое ожидание источника…'
+                    ? 'Waiting on source…'
                     : loadingStage === 'buffering'
-                      ? 'Запускаем аудио…'
-                      : 'Ищем аудиопоток…'}
+                      ? 'Starting audio…'
+                      : 'Finding audio stream…'}
                 </span>
-                {loadingStage === 'slow' && (
+                {loadingStage === 'slow' && currentTrack && (
                   <button
                     type="button"
                     onClick={() => setSourceSwitcherTrack(currentTrack)}
                     className="ml-1 px-2 py-0.5 rounded-full bg-amber-500/30 hover:bg-amber-500/45 text-amber-100 font-bold transition"
                   >
-                    Сменить источник
+                    Switch source
                   </button>
                 )}
               </span>
             )}
-            {playbackError && !loading && (
+            {!isRemoteControl && playbackError && !loading && (
               <span
                 role="alert"
                 className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-red-500/20 text-red-200 inline-flex items-center gap-2 max-w-full"
@@ -1364,30 +1510,34 @@ export default function NowPlayingOverlay() {
                   className="px-2 py-0.5 rounded-full bg-red-500/35 hover:bg-red-500/50 text-white font-bold inline-flex items-center gap-1 transition flex-shrink-0"
                 >
                   <RotateCcw size={11} aria-hidden="true" />
-                  Повторить
+                  Retry
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSourceSwitcherTrack(currentTrack)}
-                  className="px-2 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
-                >
-                  Источник
-                </button>
+                {currentTrack && (
+                  <button
+                    type="button"
+                    onClick={() => setSourceSwitcherTrack(currentTrack)}
+                    className="px-2 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
+                  >
+                    Source
+                  </button>
+                )}
               </span>
             )}
-            <button
-              onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
-              className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 text-on-surface-variant hover:text-primary   transition inline-flex items-center gap-1"
-              title="Спектр звука"
-            >
-              <Activity size={11} />
-              Спектр
-            </button>
+            {!isRemoteControl && currentTrack && (
+              <button
+                onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
+                className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 text-on-surface-variant hover:text-primary   transition inline-flex items-center gap-1"
+                title="Audio spectrum"
+              >
+                <Activity size={11} />
+                Spectrum
+              </button>
+            )}
 
-            {automixing && (
+            {!isRemoteControl && automixing && (
               <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300   animate-pulse flex items-center gap-1">
                 <Disc3 size={12} className="animate-spin" />
-                Переход между треками
+                Crossfading tracks
               </span>
             )}
 
@@ -1431,20 +1581,20 @@ export default function NowPlayingOverlay() {
                   ? 'bg-primary/20 text-primary  '
                   : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
               }`}
-              title="Эквалайзер и переходы"
+              title="Equalizer & transitions"
             >
               <Sliders size={14} />
-              <span>Звук</span>
+              <span>Audio</span>
             </button>
 
             {lyrics.length > 0 && (
               <button
                 onClick={() => setShowShareModal(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
-                title="Создать карточку с текстом"
+                title="Create lyrics card"
               >
                 <Share2 size={14} />
-                <span>Поделиться</span>
+                <span>Share</span>
               </button>
             )}
 
@@ -1458,7 +1608,7 @@ export default function NowPlayingOverlay() {
               }`}
             >
               <List size={14} />
-              <span>Очередь ({queue.length})</span>
+              <span>Queue ({effectiveQueue.length})</span>
             </button>
           </div>
         </div>
@@ -1470,6 +1620,11 @@ export default function NowPlayingOverlay() {
         {/* STYLE 1: V8/V9 IMMERSIVE (Full-Bleed Cinema Backdrop + Floating Lyrics + Bottom Glass Deck) */}
         {playerStyle === 'v8_immersive' && (
           <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between px-10 py-6 overflow-hidden">
+            {!showQueue && !showDspModal && <div className="flex justify-center gap-2">
+              {editButton}
+              <button aria-pressed={lyricsTranslate} onClick={() => setLyricsTranslate(!lyricsTranslate)}
+                className="rounded-lg px-2.5 py-1 text-xs font-bold bg-surface-container-high aria-pressed:text-primary">Translation</button>
+            </div>}
             {/* Upper Cinema Stage: Floating Centered Karaoke Lyrics */}
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-6">
               {showDspModal || showQueue ? (
@@ -1488,7 +1643,7 @@ export default function NowPlayingOverlay() {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     className="text-3xl md:text-5xl font-black text-white drop-shadow-[0_4px_30px_rgba(0,0,0,0.9)] leading-tight"
                   >
-                    {lyrics[activeIndex]?.text || currentTrack.title}
+                    {activeLyric}
                   </motion.p>
                   {lyricsTranslate && lyrics[activeIndex]?.translation && (
                     <p className="text-lg font-semibold text-primary drop-shadow">
@@ -1520,18 +1675,18 @@ export default function NowPlayingOverlay() {
                       V9 IMMERSIVE STAGE
                     </span>
                     <h2 className="text-2xl font-black text-white truncate mt-0.5">
-                      {currentTrack.title}
+                      {effectiveTrack.title}
                     </h2>
                     <p className="text-sm text-white/70 truncate">
-                      {currentTrack.artist}
-                      {currentTrack.album ? ` • ${currentTrack.album}` : ''}
+                      {effectiveTrack.artist}
+                      {effectiveTrack.album ? ` • ${effectiveTrack.album}` : ''}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-4">
                   {renderTransportControls('w-14 h-14')}
                   <button
-                    onClick={() => toggleLikeCurrent(currentTrack)}
+                    onClick={() => toggleLikeCurrent(effectiveTrack)}
                     className={`p-3 rounded-full ${
                       liked ? 'bg-pink-500/25 text-pink-400' : 'bg-white/10 text-white/70'
                     }`}
@@ -1560,7 +1715,7 @@ export default function NowPlayingOverlay() {
               <motion.div
                 animate={{
                   scale: !reducedMotion && coverCompressed ? 0.9 : 1,
-                  borderRadius: isPlaying ? '48px' : '64px',
+                  borderRadius: effectiveIsPlaying ? '48px' : '64px',
                 }}
                 transition={panelTransition}
                 className="w-64 h-64 overflow-hidden shadow-2xl ring-4 ring-primary/35 relative"
@@ -1570,10 +1725,10 @@ export default function NowPlayingOverlay() {
 
               <div className="text-center max-w-lg">
                 <h2 className="text-2xl font-black text-on-surface truncate">
-                  {currentTrack.title}
+                  {effectiveTrack.title}
                 </h2>
                 <p className="text-sm text-primary font-semibold truncate mt-0.5">
-                  {currentTrack.artist}
+                  {effectiveTrack.artist}
                 </p>
               </div>
 
@@ -1582,10 +1737,10 @@ export default function NowPlayingOverlay() {
                 <div
                   onClick={() => setPlayerStyle('flamingo')}
                   className="w-full rounded-3xl bg-primary/10   px-5 py-3 text-center cursor-pointer hover:bg-primary/15 transition"
-                  title="Нажмите для полного текста"
+                  title="Click for full lyrics"
                 >
                   <p className="text-base font-extrabold text-on-surface truncate">
-                    ♪ {lyrics[activeIndex]?.text || lyrics[0]?.text}
+                    ♪ {activeLyric}
                   </p>
                   {activeIndex + 1 < lyrics.length && (
                     <p className="text-xs text-on-surface-variant truncate mt-0.5">
@@ -1602,7 +1757,7 @@ export default function NowPlayingOverlay() {
                 <button
                   onClick={toggleShuffle}
                   className={`p-3.5 rounded-2xl ${
-                    shuffle ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface'
+                    effectiveShuffle ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface'
                   }`}
                 >
                   <Shuffle size={18} />
@@ -1614,15 +1769,15 @@ export default function NowPlayingOverlay() {
                   <SkipBack size={24} />
                 </button>
                 <button
-                  onClick={() => (isPlaying ? pause() : resume())}
-                  disabled={loading}
-                  aria-busy={loading}
+                  onClick={() => void togglePlay()}
+                  disabled={!isRemoteControl && loading}
+                  aria-busy={!isRemoteControl && loading}
                   className="playback-trigger px-10 py-4 rounded-[28px] bg-primary text-on-primary font-black text-sm flex items-center gap-2 shadow-xl shadow-primary/30"
                 >
                   <PlaybackPulse />
-                  {loading ? <span className="w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
-                    : isPlaying ? <Pause size={26} /> : <Play size={26} fill="currentColor" />}
-                  <span>{loading ? 'Запуск…' : isPlaying ? 'Пауза' : 'Воспроизвести'}</span>
+                  {!isRemoteControl && loading ? <span className="w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
+                    : effectiveIsPlaying ? <Pause size={26} /> : <Play size={26} fill="currentColor" />}
+                  <span>{!isRemoteControl && loading ? 'Starting…' : effectiveIsPlaying ? 'Pause' : 'Play'}</span>
                 </button>
                 <button
                   onClick={handleInstantNext}
@@ -1631,7 +1786,7 @@ export default function NowPlayingOverlay() {
                   <SkipForward size={24} />
                 </button>
                 <button
-                  onClick={() => toggleLikeCurrent(currentTrack)}
+                  onClick={() => toggleLikeCurrent(effectiveTrack)}
                   className={`p-3.5 rounded-2xl ${
                     liked ? 'bg-pink-500 text-white' : 'bg-surface-container-highest text-on-surface'
                   }`}
@@ -1652,13 +1807,13 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center justify-between px-4 py-2 rounded-xl bg-cyan-950/30   text-[11px] text-cyan-300">
               <div className="flex items-center gap-4">
                 <span className="font-bold text-cyan-400">● BITCHORD STUDIO DECK</span>
-                <span>SRC: {(resolvedSourceBadge || currentTrack.source).toUpperCase()}</span>
+                <span>SRC: {isRemoteControl ? 'REMOTE CONNECT' : (resolvedSourceBadge || effectiveTrack.source).toUpperCase()}</span>
                 <span>DSP: {eqEnabled ? `EQ (${eqPreset})` : 'FLAT 24-BIT'}</span>
                 <span>PITCH: {pitchSemitones >= 0 ? `+${pitchSemitones}` : pitchSemitones} ST</span>
               </div>
               <div className="flex items-center gap-3">
                 <span>POS: {formatTimecode(displayPosition)}</span>
-                <span>DUR: {formatTimecode(duration)}</span>
+                <span>DUR: {formatTimecode(effectiveDuration)}</span>
               </div>
             </div>
 
@@ -1674,10 +1829,10 @@ export default function NowPlayingOverlay() {
                       MASTER MONITOR
                     </span>
                     <h2 className="text-lg font-black text-white truncate font-sans">
-                      {currentTrack.title}
+                      {effectiveTrack.title}
                     </h2>
                     <p className="text-xs text-cyan-200/80 truncate font-sans">
-                      {currentTrack.artist}
+                      {effectiveTrack.artist}
                     </p>
                     <AudioVisualizer height={30} className="pt-1" />
                   </div>
@@ -1686,13 +1841,13 @@ export default function NowPlayingOverlay() {
                 {/* Tactile Step-Seek & Studio Loop Controls */}
                 <div className="grid grid-cols-4 gap-2 my-2">
                   <button
-                    onClick={() => void seek(Math.max(0, position - 10))}
+                    onClick={() => void commitSeek(Math.max(0, displayPosition - 10))}
                     className="py-2 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-cyan-200 text-xs font-bold flex items-center justify-center gap-1  "
                   >
                     <Rewind size={13} /> -10s
                   </button>
                   <button
-                    onClick={() => void seek(Math.min(duration, position + 10))}
+                    onClick={() => void commitSeek(Math.min(effectiveDuration, displayPosition + 10))}
                     className="py-2 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-cyan-200 text-xs font-bold flex items-center justify-center gap-1  "
                   >
                     +10s <FastForward size={13} />
@@ -1740,12 +1895,12 @@ export default function NowPlayingOverlay() {
                         SIMPMUSIC CARD
                       </span>
                       <h2 className="text-lg font-black text-white truncate mt-1">
-                        {currentTrack.title}
+                        {effectiveTrack.title}
                       </h2>
-                      <p className="text-xs text-white/75 truncate">{currentTrack.artist}</p>
+                      <p className="text-xs text-white/75 truncate">{effectiveTrack.artist}</p>
                     </div>
                     <button
-                      onClick={() => toggleLikeCurrent(currentTrack)}
+                      onClick={() => toggleLikeCurrent(effectiveTrack)}
                       className={`p-2.5 rounded-full ${
                         liked ? 'bg-emerald-500 text-black' : 'bg-white/15 text-white'
                       }`}
@@ -1780,8 +1935,8 @@ export default function NowPlayingOverlay() {
               <div style={{ perspective: '1100px' }} className="relative py-2">
                 <motion.div
                   animate={{
-                    rotateY: reducedMotion ? 0 : isPlaying ? 16 : 6,
-                    rotateX: !reducedMotion && isPlaying ? -6 : 0,
+                    rotateY: reducedMotion ? 0 : effectiveIsPlaying ? 16 : 6,
+                    rotateX: !reducedMotion && effectiveIsPlaying ? -6 : 0,
                     scale: reducedMotion ? 1 : coverCompressed ? 0.88 : 1.02,
                   }}
                   transition={panelTransition}
@@ -1798,12 +1953,12 @@ export default function NowPlayingOverlay() {
                       SPATIAL 3D DEPTH STAGE
                     </span>
                     <h2 className="text-xl font-black text-on-surface truncate">
-                      {currentTrack.title}
+                      {effectiveTrack.title}
                     </h2>
-                    <p className="text-xs text-on-surface-variant truncate">{currentTrack.artist}</p>
+                    <p className="text-xs text-on-surface-variant truncate">{effectiveTrack.artist}</p>
                   </div>
                   <button
-                    onClick={() => toggleLikeCurrent(currentTrack)}
+                    onClick={() => toggleLikeCurrent(effectiveTrack)}
                     className={`p-2.5 rounded-full ${
                       liked ? 'bg-pink-500/20 text-pink-400' : 'bg-white/10 text-on-surface'
                     }`}
@@ -1845,7 +2000,7 @@ export default function NowPlayingOverlay() {
                   For You • Audio Feed
                 </span>
                 <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-primary/80 text-on-primary">
-                  {resolvedSourceBadge || currentTrack.source.toUpperCase()}
+                  {isRemoteControl ? 'CONNECT' : (resolvedSourceBadge || effectiveTrack.source.toUpperCase())}
                 </span>
               </div>
 
@@ -1854,7 +2009,7 @@ export default function NowPlayingOverlay() {
                 {lyrics.length > 0 && (
                   <div className="bg-black/55 backdrop-blur-md rounded-2xl p-4  ">
                     <p className="text-lg font-black text-white drop-shadow">
-                      {lyrics[activeIndex]?.text || currentTrack.title}
+                      {activeLyric}
                     </p>
                     {activeIndex + 1 < lyrics.length && (
                       <p className="text-xs font-semibold text-white/65 mt-1">
@@ -1868,8 +2023,8 @@ export default function NowPlayingOverlay() {
               {/* Bottom Track Handle + Transport */}
               <div className="relative z-10 p-5 space-y-3">
                 <div>
-                  <p className="text-sm font-black text-white">@{currentTrack.artist}</p>
-                  <h2 className="text-lg font-bold text-white truncate">{currentTrack.title}</h2>
+                  <p className="text-sm font-black text-white">@{effectiveTrack.artist}</p>
+                  <h2 className="text-lg font-bold text-white truncate">{effectiveTrack.title}</h2>
                 </div>
                 {renderSeekSlider('text-pink-500 seek-bar-compact')}
                 <div className="flex justify-center">
@@ -1881,38 +2036,42 @@ export default function NowPlayingOverlay() {
             {/* Right Action Rail (TikTok Style Buttons) */}
             <div className="flex flex-col items-center gap-4 bg-surface-container/70 backdrop-blur-xl p-3 rounded-full  ">
               <button
-                onClick={() => toggleLikeCurrent(currentTrack)}
+                onClick={() => toggleLikeCurrent(effectiveTrack)}
                 className={`w-12 h-12 rounded-full flex flex-col items-center justify-center transition ${
                   liked ? 'bg-pink-500 text-white' : 'bg-surface-container-highest text-on-surface'
                 }`}
-                title="Добавить в любимые"
+                title="Add to liked songs"
               >
                 <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
               </button>
-              <button
-                onClick={() => setSourceSwitcherTrack(currentTrack)}
-                className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Выбрать источник звука"
-              >
-                <ArrowLeftRight size={18} />
-              </button>
+              {!isRemoteControl && currentTrack && (
+                <button
+                  onClick={() => setSourceSwitcherTrack(currentTrack)}
+                  className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
+                  title="Select audio source"
+                >
+                  <ArrowLeftRight size={18} />
+                </button>
+              )}
               <button
                 onClick={() => setShowShareModal(true)}
                 className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Создать карточку с текстом"
+                title="Create lyrics card"
               >
                 <Share2 size={18} />
               </button>
-              <button
-                onClick={handleDownload}
-                className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
-                title="Скачать для прослушивания без интернета"
-              >
-                <Download size={18} />
-              </button>
+              {!isRemoteControl && currentTrack && (
+                <button
+                  onClick={handleDownload}
+                  className="w-12 h-12 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary flex items-center justify-center"
+                  title="Download for offline listening"
+                >
+                  <Download size={18} />
+                </button>
+              )}
               <div
                 className={`w-12 h-12 rounded-full overflow-hidden   ${
-                  isPlaying ? 'animate-spin' : ''
+                  effectiveIsPlaying ? 'animate-spin' : ''
                 }`}
                 style={{ animationDuration: '6s' }}
               >
@@ -1931,7 +2090,7 @@ export default function NowPlayingOverlay() {
                 {playerStyle === 'classic' && (
                   <div
                     className={`w-64 h-64 rounded-full bg-gradient-to-tr from-zinc-950 via-zinc-800 to-zinc-900   shadow-2xl absolute -right-14 flex items-center justify-center ${
-                      isPlaying ? 'animate-spin' : ''
+                      effectiveIsPlaying ? 'animate-spin' : ''
                     }`}
                     style={{ animationDuration: '5s' }}
                   >
@@ -1957,17 +2116,17 @@ export default function NowPlayingOverlay() {
               <div className="w-full flex items-center justify-between gap-3 px-2">
                 <div className="min-w-0 flex-1">
                   <h2 className="text-xl font-black text-on-surface truncate">
-                    {currentTrack.title}
+                    {effectiveTrack.title}
                   </h2>
                   <p className="text-sm text-on-surface-variant font-medium truncate mt-0.5">
-                    {currentTrack.artist}
-                    {currentTrack.album ? ` • ${currentTrack.album}` : ''}
+                    {effectiveTrack.artist}
+                    {effectiveTrack.album ? ` • ${effectiveTrack.album}` : ''}
                   </p>
                 </div>
                 <motion.button
                   whileTap={press}
                   transition={controlTransition}
-                  onClick={() => toggleLikeCurrent(currentTrack)}
+                  onClick={() => toggleLikeCurrent(effectiveTrack)}
                   className={`p-2.5 rounded-full transition-colors ${
                     liked
                       ? 'bg-pink-500/20 text-pink-400'
@@ -1997,15 +2156,23 @@ export default function NowPlayingOverlay() {
           </div>
         )}
 
+        {editorTrack === effectiveTrack.id && <VisualLrcEditor
+          track={{ id: effectiveTrack.id, title: effectiveTrack.title, artist: effectiveTrack.artist,
+            duration: effectiveTrack.duration, isrc: effectiveTrack.isrc, spotifyUri: spotifyLyricsId }}
+          initial={lyrics} plain={plainLyrics} close={saved => {
+            setEditorTrack(undefined);
+            if (saved) setEditVersion(version => version + 1);
+          }} />}
+
         {/* Lyrics share card dialog */}
         {showShareModal && (
           <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6">
             <div className="bg-surface-container-high   rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-bold text-on-surface">Карточка с текстом</h3>
+                  <h3 className="text-lg font-bold text-on-surface">Lyrics Card</h3>
                   <p className="text-xs text-on-surface-variant">
-                    Выберите до четырёх строк для карточки.
+                    Select up to 4 lines for your card.
                   </p>
                 </div>
                 <button
@@ -2046,13 +2213,13 @@ export default function NowPlayingOverlay() {
                   onClick={() => setShowShareModal(false)}
                   className="px-4 py-2 rounded-xl text-xs font-semibold bg-surface-container text-on-surface-variant"
                 >
-                  Отмена
+                  Cancel
                 </button>
                 <button
                   onClick={exportLyricsShareCardPng}
                   className="px-5 py-2 rounded-xl text-xs font-bold bg-primary text-on-primary shadow-lg shadow-primary/25"
                 >
-                  Скачать PNG
+                  Download PNG
                 </button>
               </div>
             </div>

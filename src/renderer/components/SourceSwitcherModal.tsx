@@ -81,7 +81,7 @@ export default function SourceSwitcherModal() {
       duration: cand.duration || sourceSwitcherTrack.duration,
     };
     setSourceSwitcherTrack(null);
-    pushToast(`Переключение на ${cand.source.toUpperCase()} (${cand.qualityLabel})...`, 'switch');
+    pushToast(`Switching to ${cand.source.toUpperCase()} (${cand.qualityLabel})...`, 'switch');
     await playTrack(targetTrack, cand.source as AudioSourceId);
   };
 
@@ -100,7 +100,7 @@ export default function SourceSwitcherModal() {
           <div>
             <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <Sparkles size={17} className="text-primary" />
-              Источник звука
+              Audio Source
             </h2>
             <p className="text-xs text-on-surface-variant truncate max-w-lg mt-0.5">
               {sourceSwitcherTrack.title} — {sourceSwitcherTrack.artist}
@@ -111,12 +111,12 @@ export default function SourceSwitcherModal() {
               onClick={loadCandidates}
               disabled={loading}
               className="p-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant"
-              title="Обновить поиск"
+              title="Refresh search"
             >
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
             <button
-              aria-label="Закрыть выбор источника"
+              aria-label="Close source switcher"
               onClick={() => setSourceSwitcherTrack(null)}
               className="p-2 rounded-xl hover:bg-surface-container-high text-on-surface-variant"
             >
@@ -138,13 +138,13 @@ export default function SourceSwitcherModal() {
                     : 'bg-surface-container text-on-surface-variant '
                 }`}
               >
-                {autoUpgradeLossless ? 'Автовыбор включён' : 'Автовыбор выключен'}
+                {autoUpgradeLossless ? 'Auto-select enabled' : 'Auto-select disabled'}
               </button>
               <div className="flex items-center gap-2 text-xs text-on-surface-variant">
-                <span>Минимальное совпадение</span>
+                <span>Minimum match</span>
                 <input
                   type="range"
-                  aria-label="Минимальное совпадение"
+                  aria-label="Minimum match"
                   min={70}
                   max={98}
                   step={1}
@@ -166,14 +166,14 @@ export default function SourceSwitcherModal() {
                 className="px-3 py-1 rounded-xl text-xs font-bold bg-primary text-on-primary hover:opacity-90 transition flex items-center gap-1.5"
               >
                 <Sparkles size={12} />
-                Рекомендуемый вариант ({candidates[0].source.toUpperCase()} • {candidates[0].qualityLabel})
+                Recommended ({candidates[0].source.toUpperCase()} • {candidates[0].qualityLabel})
               </button>
             )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mr-1">
-              Сервисы
+              Services
             </span>
             {quickSources.map((src) => (
               <button
@@ -196,11 +196,11 @@ export default function SourceSwitcherModal() {
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {loading ? (
             <div className="py-12 text-center text-sm text-on-surface-variant">
-              Поиск совпадений по Tidal, Qobuz, Deezer, YTM, JioSaavn и SoundCloud...
+              Searching matches across Tidal, Qobuz, Deezer, YTM, JioSaavn, and SoundCloud...
             </div>
           ) : candidates.length === 0 ? (
             <div className="py-12 text-center text-sm text-on-surface-variant">
-              Совпадений не найдено. Попробуйте кнопки быстрого переключения выше.
+              No matches found. Try the quick-switch buttons above.
             </div>
           ) : (
             candidates.map((cand) => {

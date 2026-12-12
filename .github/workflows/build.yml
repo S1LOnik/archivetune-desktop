@@ -2,161 +2,136 @@ name: Build & Package Desktop Client
 
 on:
   push:
-    branches: [ main ]
-    tags: [ 'v*' ]
+    branches: [main]
+    tags: ['v*']
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: "2"
+  NODE_OPTIONS: "--max-old-space-size=4096"
+
 jobs:
-  build-linux:
-    name: Build Linux (AppImage & tar.gz)
+  validate:
+    name: Validate desktop and fallbacks
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: 'npm'
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Build Application
-        run: npm run build
-
-      - name: Verify build
+          cache: npm
+      - run: rustup target add wasm32-unknown-unknown --toolchain stable
+      - run: npm ci
+      - run: npm run build
+      - name: Install audio test dependencies
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Verify desktop and fallback behavior
+        env:
+          ARCHIVETUNE_DISABLE_NATIVE_CORE: "1"
         run: |
           npm run typecheck
+          npm run lint
+          npm test
+          npm run test:wasm
           npm run test:audio-dsp
           npm run test:source-routing
           npm run test:races
           node scripts/test-native-queue.cjs
           node scripts/test-palette-offline.cjs
 
-      - name: Package AppImage and tar.gz
-        run: npx electron-builder --linux AppImage tar.gz --x64 --publish never
-
-      - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ArchiveTune-Linux
-          path: |
-            release/*.AppImage
-            release/*.tar.gz
-          if-no-files-found: error
-          retention-days: 30
-
-  build-windows:
-    name: Build Windows (NSIS Installer & Portable .exe)
-    runs-on: windows-latest
+  package:
+    name: ${{ matrix.check_name }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux
+            check_name: Build Linux (AppImage & tar.gz)
+            runner: ubuntu-latest
+            flags: --linux AppImage tar.gz --x64
+            executable: release/linux-unpacked/archivetune-desktop
+            artifacts: |
+              release/*.AppImage
+              release/*.tar.gz
+          - platform: Windows
+            check_name: Build Windows (NSIS Installer & Portable .exe)
+            runner: windows-latest
+            flags: --win nsis portable --x64
+            executable: release/win-unpacked/ArchiveTune.exe
+            artifacts: release/*.exe
+          - platform: macOS-arm64
+            check_name: Build macOS (Apple Silicon)
+            runner: macos-15
+            flags: --mac dmg --arm64
+            executable: release/mac-arm64/ArchiveTune.app/Contents/MacOS/ArchiveTune
+            artifacts: release/*.dmg
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
         with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Build Application
-        run: npm run build
-
-      - name: Package Windows Installer & Portable
-        run: npx electron-builder --win nsis portable --x64 --publish never
-
-      - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ArchiveTune-Windows
-          path: |
-            release/*.exe
-          if-no-files-found: error
-          retention-days: 30
-
-  build-macos:
-    name: Build macOS (Apple Silicon)
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Build Application
-        run: npm run build
-
-      - name: Package macOS disk image
-        run: npx electron-builder --mac dmg --arm64 --publish never
-
-      - name: Test packaged application with local audio
+          persist-credentials: false
+      - name: Read pinned native core revision
+        id: core
         shell: bash
+        env:
+          HAS_CORE_TOKEN: ${{ secrets.ARCHIVETUNE_CORE_READ_TOKEN != '' }}
         run: |
-          brew install mpv
-          at_profile="$(mktemp -d)"
-          mkdir "$at_profile/mpv"
-          printf 'ao=null\n' > "$at_profile/mpv/mpv.conf"
-          MPV_HOME="$at_profile/mpv" release/mac-arm64/ArchiveTune.app/Contents/MacOS/ArchiveTune \
-            --user-data-dir="$at_profile/profile" --remote-debugging-port=9224 > "$at_profile/app.log" 2>&1 &
-          at_pid=$!
-          trap 'kill "$at_pid" 2>/dev/null || true' EXIT
-          for attempt in {1..45}; do
-            if curl -fsS http://127.0.0.1:9224/json/list 2>/dev/null | grep -q 'renderer/index.html'; then
-              npm test -- --offline || { cat "$at_profile/app.log"; exit 1; }
-              exit 0
-            fi
-            kill -0 "$at_pid" 2>/dev/null || break
-            sleep 1
-          done
-          cat "$at_profile/app.log"
-          exit 1
-
-      - name: Upload macOS Artifact
-        uses: actions/upload-artifact@v4
+          if [[ "$HAS_CORE_TOKEN" != true ]]; then
+            echo "::error::Set ARCHIVETUNE_CORE_READ_TOKEN to a token with contents read access to S1LOnik/archivetune-core."
+            exit 1
+          fi
+          printf 'revision=%s\n' "$(tr -d '\r\n' < native/core-revision.txt)" >> "$GITHUB_OUTPUT"
+      - name: Checkout pinned native core
+        uses: actions/checkout@v7
         with:
-          name: ArchiveTune-macOS-arm64
-          path: release/*.dmg
+          repository: S1LOnik/archivetune-core
+          ref: ${{ steps.core.outputs.revision }}
+          token: ${{ secrets.ARCHIVETUNE_CORE_READ_TOKEN }}
+          path: native/.core-build
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup target add wasm32-unknown-unknown --toolchain stable
+      - run: npm ci
+      - run: npm run build:native-core
+      - run: npm run build
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-x11 ffmpeg mpv xauth xvfb
+      - name: Verify native integration
+        if: runner.os == 'Linux'
+        run: |
+          npm test
+          npm run test:audio-dsp
+      - run: npx electron-builder ${{ matrix.flags }} --publish never
+      - run: npm run test:native-package -- "${{ matrix.executable }}"
+      - name: Test packaged Linux application with local audio
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a dbus-run-session -- bash scripts/test-desktop-package.sh "${{ matrix.executable }}" --ozone-platform=x11 --disable-gpu
+      - name: Test packaged macOS application with local audio
+        if: runner.os == 'macOS'
+        run: |
+          brew install mpv ffmpeg
+          bash scripts/test-desktop-package.sh "${{ matrix.executable }}"
+      - name: Upload packages containing the core source archive
+        if: vars.ARCHIVETUNE_PUBLISH_CORE == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ArchiveTune-${{ matrix.platform }}
+          path: ${{ matrix.artifacts }}
           if-no-files-found: error
           retention-days: 30

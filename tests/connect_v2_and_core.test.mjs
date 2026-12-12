@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const require = createRequire(import.meta.url);
 const core = require('../dist/main/archivetuneCore.js');
@@ -68,6 +69,71 @@ function connectWs(url) {
     ws.addEventListener('error', (err) => reject(err));
   });
 }
+
+test('Connect keeps active playback through reconnect storms and expires an abandoned session', async () => {
+  const dir = makeTempDir();
+  const port = await getFreePort();
+  const server = new ConnectServer(dir, new StatsStore(dir, 'reconnect-desktop'));
+  const deviceId = 'reconnecting-phone';
+  const url = `http://127.0.0.1:${port}`;
+  const identity = { deviceId, deviceName: 'Phone', platform: 'android' };
+  const state = {
+    ...identity, isActive: true, isPlaying: true, positionMs: 42_000, updatedAtMs: Date.now(),
+    currentTrack: null, queue: [], currentIndex: -1, volume: 0.5, repeatMode: 'none', shuffle: false,
+  };
+  let client;
+  try {
+    await server.updateSettings({ enabled: true, port, deviceName: 'Desktop', autoTrustLocalNetwork: false });
+    const { pairingPin, deviceId: desktopId } = server.getStatus();
+    const pair = await fetch(`${url}/api/connect/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...identity, pin: pairingPin }),
+    });
+    assert.equal(pair.status, 200);
+    const { authToken } = await pair.json();
+    const wsUrl = `ws://127.0.0.1:${port}/ws/connect?token=${encodeURIComponent(authToken)}`;
+    const reconnect = async (initialState) => {
+      client = await connectWs(wsUrl);
+      client.ws.send(JSON.stringify({ type: 'hello', ...identity, state: initialState }));
+      const welcome = await client.nextMessage();
+      assert.equal(welcome.type, 'welcome');
+      assert.equal(welcome.activeDeviceId, deviceId);
+      assert.deepEqual(welcome.states[deviceId], state);
+      assert.equal(welcome.states[desktopId].isActive, false);
+      assert.deepEqual(welcome.devices.filter(device => device.deviceId === deviceId).map(device => device.isOnline), [true]);
+    };
+    const waitForStatus = async (predicate) => {
+      for (let i = 0; i < 250; i++) {
+        const status = server.getStatus();
+        if (predicate(status)) return status;
+        await delay(10);
+      }
+      assert.fail('Timed out waiting for Connect status');
+    };
+
+    await reconnect(state);
+    for (let i = 0; i < 3; i++) {
+      client.close();
+      const offline = await waitForStatus(status => !status.devices.find(device => device.deviceId === deviceId)?.isOnline);
+      assert.equal(offline.activeDeviceId, deviceId);
+      await reconnect();
+    }
+    // Replace the socket without waiting for its close handler.
+    await reconnect();
+    await delay(1600);
+    assert.deepEqual(server.getStatus().states[deviceId], state);
+
+    client.close();
+    const abandoned = await waitForStatus(status => status.activeDeviceId === desktopId);
+    assert.equal(abandoned.states[deviceId], undefined);
+    assert.equal(abandoned.states[desktopId].isActive, true);
+  } finally {
+    client?.close();
+    await server.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('at-napi loads in Node and exposes at-core / at-proto functions', () => {
   const nativeLoaded = core.isNativeCoreLoaded();
@@ -135,6 +201,7 @@ test('Connect v2 info advertises ranked endpoints, capabilities, and rejects ?to
     assert.equal(infoRes.status, 200);
     const info = await infoRes.json();
     assert.equal(info.protocolVersion, 2);
+    assert.equal(info.appVersion, require('../package.json').version);
     assert.ok(Array.isArray(info.endpoints) && info.endpoints.length >= 1);
     assert.equal(info.endpoints[0].kind, 'usb_adb');
     assert.equal(info.capabilities.crdtQueue, true);

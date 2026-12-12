@@ -25,6 +25,9 @@ export class PlaybackCache {
     const entries = this.library.list();
     return { bytes: entries.reduce((n,e) => n + e.bytes, 0), count: entries.length, limitMB: this.limit() / 1024 / 1024 };
   }
+  list() {
+    return this.limit() > 0 ? this.library.list() : [];
+  }
   cancel(): void {
     ++this.revision;
     if (this.timer) clearTimeout(this.timer);
@@ -77,7 +80,7 @@ export function getPlaybackCache() {
 export function setupPlaybackCacheIPC(): void {
   ipcMain.handle('cache:info', () => getPlaybackCache().info());
   ipcMain.handle('cache:configure', async (_event, limitMB: number) => {
-    if (![0,128,256,512,1024,2048].includes(limitMB)) throw new Error('Недопустимый размер кэша');
+    if (![0,128,256,512,1024,2048].includes(limitMB)) throw new Error('Invalid cache size limit');
     const cache = getPlaybackCache(); cache.cancel();
     updateSettings({ playbackCacheMB: limitMB });
     cache.enforceLimit();

@@ -29,9 +29,9 @@ interface HomeSectionsEditorProps {
 }
 
 const DENSITY_OPTIONS: { id: HomeDensity; label: string }[] = [
-  { id: 'standard', label: 'Стандарт' },
-  { id: 'compact', label: 'Компакт' },
-  { id: 'gallery', label: 'Галерея' },
+  { id: 'standard', label: 'Standard' },
+  { id: 'compact', label: 'Compact' },
+  { id: 'gallery', label: 'Gallery' },
 ];
 
 function renderSectionIcon(iconName: string) {
@@ -95,14 +95,14 @@ export default function HomeSectionsEditor({
     if (idx === -1 || targetIdx < 0 || targetIdx >= order.length) return;
     moveHomeSection(id, delta);
     const meta = HOME_SECTION_MAP[id];
-    announce(`Секция «${meta?.label || id}» перемещена на позицию ${targetIdx + 1} из ${order.length}`);
+    announce(`Section "${meta?.label || id}" moved to position ${targetIdx + 1} of ${order.length}`);
   };
 
   const handleToggle = (id: HomeSectionId) => {
     const willShow = hiddenSet.has(id);
     toggleHomeSection(id);
     const meta = HOME_SECTION_MAP[id];
-    announce(`Секция «${meta?.label || id}» ${willShow ? 'включена' : 'скрыта'}`);
+    announce(`Section "${meta?.label || id}" ${willShow ? 'shown' : 'hidden'}`);
   };
 
   const handleDrop = (targetId: HomeSectionId) => {
@@ -119,7 +119,7 @@ export default function HomeSectionsEditor({
       nextOrder.splice(toIndex, 0, moved);
       setHomeOrder(nextOrder);
       const meta = HOME_SECTION_MAP[draggedId];
-      announce(`Секция «${meta?.label || draggedId}» перемещена на позицию ${toIndex + 1} из ${nextOrder.length}`);
+      announce(`Section "${meta?.label || draggedId}" moved to position ${toIndex + 1} of ${nextOrder.length}`);
     }
     setDraggedId(null);
     setDragOverId(null);
@@ -138,23 +138,23 @@ export default function HomeSectionsEditor({
 
   const handleDensityChange = (nextDensity: HomeDensity, label: string) => {
     setHomeDensity(nextDensity);
-    announce(`Плотность главной: ${label}`);
+    announce(`Home density: ${label}`);
   };
 
   const handleConfirmReset = () => {
     resetHomeLayout();
     setConfirmReset(false);
-    announce('Порядок и видимость секций сброшены по умолчанию');
+    announce('Section order and visibility reset to default');
   };
 
   return (
     <div className={`flex flex-col gap-3 min-h-0 ${className}`}>
       {/* Header: 3-segment density control */}
       <div className="flex items-center justify-between gap-2 flex-shrink-0">
-        <span className="text-xs font-semibold text-on-surface-variant">Плотность</span>
+        <span className="text-xs font-semibold text-on-surface-variant">Density</span>
         <div
           role="group"
-          aria-label="Плотность главной страницы"
+          aria-label="Home page density"
           className="inline-flex items-center p-0.5 rounded-xl bg-surface-container border border-outline-variant/15"
         >
           {DENSITY_OPTIONS.map((opt) => {
@@ -181,7 +181,7 @@ export default function HomeSectionsEditor({
       {/* Sections list */}
       <div
         role="list"
-        aria-label="Секции главной страницы"
+        aria-label="Home page sections"
         className={`flex flex-col gap-1.5 pr-0.5 ${listClassName}`}
       >
         {order.map((id, index) => {
@@ -226,7 +226,7 @@ export default function HomeSectionsEditor({
             >
               <span
                 aria-hidden="true"
-                title="Перетащите или используйте Alt+↑/↓"
+                title="Drag or use Alt+↑/↓"
                 className="cursor-grab active:cursor-grabbing text-on-surface-variant/70 hover:text-on-surface p-0.5 flex-shrink-0"
               >
                 <GripVertical size={15} />
@@ -248,8 +248,8 @@ export default function HomeSectionsEditor({
                   type="button"
                   disabled={isFirst}
                   onClick={() => handleMove(id, -1)}
-                  title="Переместить выше (Alt+↑)"
-                  aria-label={`Переместить «${meta.label}» выше`}
+                  title="Move up (Alt+↑)"
+                  aria-label={`Move "${meta.label}" up`}
                   className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 >
                   <ArrowUp size={13} />
@@ -258,8 +258,8 @@ export default function HomeSectionsEditor({
                   type="button"
                   disabled={isLast}
                   onClick={() => handleMove(id, 1)}
-                  title="Переместить ниже (Alt+↓)"
-                  aria-label={`Переместить «${meta.label}» ниже`}
+                  title="Move down (Alt+↓)"
+                  aria-label={`Move "${meta.label}" down`}
                   className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 >
                   <ArrowDown size={13} />
@@ -270,7 +270,7 @@ export default function HomeSectionsEditor({
                 type="button"
                 role="switch"
                 aria-checked={!isHidden}
-                aria-label={`Показывать секцию «${meta.label}»`}
+                aria-label={`Show section "${meta.label}"`}
                 onClick={() => handleToggle(id)}
                 className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
                   !isHidden ? 'bg-primary' : 'bg-surface-container-highest border border-outline-variant/25'
@@ -298,25 +298,25 @@ export default function HomeSectionsEditor({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors py-1 px-2 rounded-lg hover:bg-surface-container-high"
           >
             <RotateCcw size={13} />
-            Сбросить по умолчанию
+            Reset to Default
           </button>
         ) : (
           <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-xs text-on-surface-variant">Сбросить порядок и секции?</span>
+            <span className="text-xs text-on-surface-variant">Reset section order and visibility?</span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
                 className="px-2.5 py-1 rounded-lg text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
               >
-                Отмена
+                Cancel
               </button>
               <button
                 type="button"
                 onClick={handleConfirmReset}
                 className="px-2.5 py-1 rounded-lg text-xs font-medium bg-primary text-on-primary hover:opacity-90 transition-opacity"
               >
-                Сбросить
+                Reset
               </button>
             </div>
           </div>

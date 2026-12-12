@@ -37,7 +37,7 @@ export default function PlaylistDetailPage() {
       .finally(() => setLoading(false));
   }, [decodedId, Boolean(localPlaylist)]);
 
-  const title = localPlaylist?.name || remoteData?.title || 'Плейлист';
+  const title = localPlaylist?.name || remoteData?.title || 'Playlist';
   const subtitle = localPlaylist?.description || remoteData?.author || '';
   const thumbnail = localPlaylist?.thumbnail || remoteData?.thumbnail;
   const tracks = localPlaylist?.tracks || remoteData?.tracks || [];
@@ -45,7 +45,7 @@ export default function PlaylistDetailPage() {
   const handleExport = async (fmt: 'm3u8' | 'json') => {
     if (!localPlaylist) return;
     const res = await window.electronAPI?.playlists?.export(localPlaylist.id, fmt);
-    if (res?.ok) pushToast(`Экспортировано: ${res.filePath}`, 'info');
+    if (res?.ok) pushToast(`Exported: ${res.filePath}`, 'info');
   };
 
   const handleAddTag = () => {
@@ -57,7 +57,7 @@ export default function PlaylistDetailPage() {
   };
 
   if (loading) {
-    return <div className="p-8 text-sm text-on-surface-variant">Загрузка плейлиста...</div>;
+    return <div className="p-8 text-sm text-on-surface-variant">Loading playlist...</div>;
   }
 
   return (
@@ -66,10 +66,10 @@ export default function PlaylistDetailPage() {
         onClick={() => navigate(-1)}
         className="text-xs font-semibold text-on-surface-variant hover:text-on-surface flex items-center gap-1.5"
       >
-        <ArrowLeft size={15} /> Назад
+        <ArrowLeft size={15} /> Back
       </button>
 
-      <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container rounded-3xl p-6  ">
+      <div className="playlist-hero flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container rounded-3xl p-6  ">
         <div className="w-40 h-40 rounded-2xl overflow-hidden bg-surface-container-high shadow-xl flex-shrink-0">
           {thumbnail ? (
             <img src={thumbnail} alt={title} className="w-full h-full object-cover" />
@@ -79,12 +79,12 @@ export default function PlaylistDetailPage() {
         </div>
         <div className="space-y-2 flex-1 min-w-0">
           <span className="text-[11px] font-bold uppercase tracking-widest text-primary">
-            Плейлист
+            Playlist
           </span>
-          <h1 className="text-2xl sm:text-3xl font-black text-on-surface">{title}</h1>
+          <h1 className="break-words tracking-tight text-2xl sm:text-3xl font-black text-on-surface">{title}</h1>
           <p className="text-xs text-on-surface-variant">
             {subtitle ? `${subtitle} • ` : ''}
-            {tracks.length} треков
+            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
           </p>
 
           {localPlaylist && (
@@ -101,7 +101,7 @@ export default function PlaylistDetailPage() {
                 value={newTag}
                 onChange={(e) => setNewTag(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
-                placeholder="+ тег"
+                placeholder="+ tag"
                 className="px-2 py-0.5 text-[11px] rounded-full bg-surface-container-high text-on-surface w-20 outline-none"
               />
             </div>
@@ -113,7 +113,7 @@ export default function PlaylistDetailPage() {
                 onClick={() => void playFromQueue(tracks, 0)}
                 className="px-5 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 shadow-lg"
               >
-                <Play size={15} /> Воспроизвести
+                <Play size={15} /> Play
               </button>
             )}
             {!localPlaylist && remoteData && (
@@ -130,11 +130,11 @@ export default function PlaylistDetailPage() {
                     tracks,
                     updatedAt: Date.now(),
                   });
-                  pushToast(`Плейлист "${title}" сохранён в библиотеку`, 'info');
+                  pushToast(`Playlist "${title}" saved to library`, 'info');
                 }}
                 className="px-4 py-2.5 rounded-2xl bg-surface-container-high text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <Plus size={14} /> Сохранить
+                <Plus size={14} /> Save
               </button>
             )}
             {localPlaylist && (
