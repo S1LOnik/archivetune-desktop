@@ -6,6 +6,8 @@
  * JioSaavn & SoundCloud into an intelligent parallel routing engine.
  */
 
+import { streamQuality } from './streamQuality';
+import type { QualityStatus } from '../shared/smartAutoQuality';
 import { ipcMain } from 'electron';
 import https from 'https';
 import http from 'http';
@@ -45,6 +47,7 @@ export interface ProviderLatencyInfo {
 }
 
 export interface SmartStreamResolution {
+  qualityTier?: QualityStatus['tier'];
   streamUrl: string | null;
   spotifyId?: string;
   headers?: Record<string, string>;
@@ -334,9 +337,9 @@ export async function searchQobuz(query: string, limit = 8, signal?: AbortSignal
   return [];
 }
 
-async function qobuzAudio(trackId: string, losslessOnly = false, signal?: AbortSignal): Promise<ProviderAudio | null> {
+async function qobuzAudio(trackId: string, losslessOnly = false, signal?: AbortSignal, quality = getDb().settings.qobuzQuality): Promise<ProviderAudio | null> {
   const cleanId = encodeURIComponent(trackId.replace(/^qobuz:/, ''));
-  const qSetting = getDb().settings.qobuzQuality || 'LOSSLESS';
+  const qSetting = quality || 'LOSSLESS';
   const qualityCode = qSetting === 'HI_RES_192' ? '27' : qSetting === 'LOSSLESS' || losslessOnly ? '6' : '5';
   for (const base of QOBUZ_ENDPOINTS) {
     if (signal?.aborted) return null;
@@ -386,9 +389,9 @@ function deezerCandidate(t: any): MultiTrackCandidate {
   };
 }
 
-async function deezerAudio(trackId: string, losslessOnly = false, signal?: AbortSignal): Promise<ProviderAudio | null> {
+async function deezerAudio(trackId: string, losslessOnly = false, signal?: AbortSignal, quality = getDb().settings.deezerQuality): Promise<ProviderAudio | null> {
   const cleanId = encodeURIComponent(trackId.replace(/^deezer:/, ''));
-  const format = losslessOnly ? 'FLAC' : getDb().settings.deezerQuality || 'FLAC';
+  const format = losslessOnly ? 'FLAC' : quality || 'FLAC';
   for (const resolver of DEEZER_RESOLVERS) {
     if (signal?.aborted) return null;
     const res = await httpRequestJson<any>(`${resolver}?id=${cleanId}&format=${format}`, { timeoutMs: 6000, signal });
@@ -450,7 +453,7 @@ export async function searchJioSaavn(query: string, limit = 10): Promise<MultiTr
   });
 }
 
-export async function resolveJioSaavnStream(trackId: string): Promise<string | null> {
+export async function resolveJioSaavnStream(trackId: string, quality = getDb().settings.saavnQuality): Promise<string | null> {
   const cleanId = trackId.replace(/^jiosaavn:/, '');
   const url = `https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&pids=${encodeURIComponent(cleanId)}`;
   const data = await httpRequestJson<any>(url, { timeoutMs: 5500 });
@@ -459,7 +462,7 @@ export async function resolveJioSaavnStream(trackId: string): Promise<string | n
   if (enc) {
     const dec = decryptSaavnMediaUrl(enc);
     if (dec) {
-      if (getDb().settings.saavnQuality === '160') {
+      if (quality === '160') {
         return dec.replace('_320.mp4', '_160.mp4');
       }
       return dec;
@@ -655,6 +658,7 @@ async function resolveBySourceId(
   losslessOnly = false,
   verifiedSpotifyId?: string,
   exactIsrc?: string,
+  tier: QualityStatus['tier'] = 'manual',
 ): Promise<ProviderAudio & { actualSource?: AudioSourceId; headers?: Record<string, string>; spotifyId?: string } | null> {
   const query = sourceSearchQuery(track);
   const versioned = recordingVersionTokens(track).length > 0;
@@ -689,7 +693,7 @@ async function resolveBySourceId(
 
   if (source === 'tidal' || source === 'qobuz' || source === 'deezer') {
     const open = (id: string) => source === 'tidal' ? tidalAudio(id, settings.tidalQuality, losslessOnly, signal)
-      : source === 'qobuz' ? qobuzAudio(id, losslessOnly, signal) : deezerAudio(id, losslessOnly, signal);
+      : source === 'qobuz' ? qobuzAudio(id, losslessOnly, signal, settings.qobuzQuality) : deezerAudio(id, losslessOnly, signal, settings.deezerQuality);
     const search = source === 'tidal' ? searchTidal : source === 'qobuz' ? searchQobuz : searchDeezer;
     if (exactIsrc) {
       let candidates: MultiTrackCandidate[];
@@ -717,12 +721,12 @@ async function resolveBySourceId(
     }
   } else if (source === 'jiosaavn') {
     if (track.id.startsWith('jiosaavn:')) {
-      const url = await resolveJioSaavnStream(track.id);
+      const url = await resolveJioSaavnStream(track.id, settings.saavnQuality);
       if (url) return { url, qualityLabel: 'JioSaavn AAC', codec: 'aac', lossless: false };
     } else {
       const match = pickBest(await searchJioSaavn(query, 5));
       if (match) {
-        const url = await resolveJioSaavnStream(match.id);
+        const url = await resolveJioSaavnStream(match.id, settings.saavnQuality);
         if (url) return { url, qualityLabel: 'JioSaavn AAC', codec: 'aac', lossless: false };
       }
     }
@@ -742,7 +746,7 @@ async function resolveBySourceId(
       ? cleanYtId
       : undefined;
     if (exactVideoId) {
-      const url = await ytmusicGetStreamUrl(exactVideoId, signal);
+      const url = await ytmusicGetStreamUrl(exactVideoId, signal, tier);
       if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false };
       if (versioned) return null;
     }
@@ -760,7 +764,7 @@ async function resolveBySourceId(
       }));
       const match = pickBest(cands);
       if (match && !signal?.aborted) {
-        const url = await ytmusicGetStreamUrl(match.id, signal);
+        const url = await ytmusicGetStreamUrl(match.id, signal, tier);
         if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false };
       }
     }
@@ -802,7 +806,7 @@ export async function resolveUniversalStream(
   track: StreamTrack,
   forceSource?: AudioSourceId,
   excludedSources: string[] = [],
-  options?: { priority?: 'playback' | 'prebuffer' | 'download'; signal?: AbortSignal }
+  options?: { priority?: 'playback' | 'prebuffer' | 'download'; signal?: AbortSignal; recovery?: boolean }
 ): Promise<SmartStreamResolution> {
   if (track.source === 'local' || (track.path && !track.path.startsWith('http'))) {
     return {
@@ -864,7 +868,16 @@ export async function resolveUniversalStream(
     };
   }
 
-  const { settings, likedSongs } = getDb();
+  const { settings: saved, likedSongs } = getDb();
+  const tier = streamQuality((forceSource && !options?.recovery) || priority === 'download' ? 'manual' : saved.audioQualityMode).tier;
+  const constrained = tier === 'low' || tier === 'standard';
+  // Snapshot overrides for this resolution only, including its parallel fallbacks.
+  const settings: typeof saved = constrained ? {
+    ...saved, tidalQuality: 'HIGH', qobuzQuality: 'MP3_320',
+    deezerQuality: tier === 'low' ? 'MP3_128' : 'MP3_320', saavnQuality: '160',
+  } : tier === 'max' || tier === 'high' ? {
+    ...saved, tidalQuality: 'HI_RES_LOSSLESS', qobuzQuality: 'HI_RES_192', deezerQuality: 'FLAC', saavnQuality: '320',
+  } : saved;
   const normalizedTrack = matchingTrack(track);
   const isSoundCloudTrack = normalizedTrack.source === 'soundcloud' || isSoundCloudTrackId(track.id);
   const guardedYouTube = !isSoundCloudTrack && track.source === 'youtube' && recordingVersionTokens(track).length > 0;
@@ -875,7 +888,7 @@ export async function resolveUniversalStream(
   const strictRoute = !forceSource && Boolean(spotifyOrigin || normalizeIsrc(track.isrc));
   const preferred = settings.preferredAudioSource;
   const losslessSources: AudioSourceId[] = ['qobuz', 'tidal', 'deezer'];
-  const autoLosslessSources = !forceSource && (strictRoute || (preferred === 'auto' && settings.autoUpgradeLossless))
+  const autoLosslessSources = !constrained && !forceSource && (strictRoute || (preferred === 'auto' && settings.autoUpgradeLossless))
     ? [...new Set([...settings.sourceOrder, ...losslessSources])].filter(source =>
       (strictRoute && losslessSources.includes(source)) ||
       (source === 'tidal' && settings.tidalQuality !== 'HIGH') ||
@@ -903,11 +916,11 @@ export async function resolveUniversalStream(
 
   // A URL resolved under a different source preference cannot short-circuit the
   // current primary provider. The native bridge owns the lifetime of Spotify URLs.
-  const cacheKey = JSON.stringify([chain, preferred, track.source, track.id, track.title, track.artist,
+  const cacheKey = JSON.stringify([tier, chain, preferred, track.source, track.id, track.title, track.artist,
     track.album, track.duration, normalizeIsrc(track.isrc), spotifyId, settings.tidalQuality, settings.deezerQuality, settings.qobuzQuality]);
   if (!forceSource && excludedSources.length === 0 && priority !== 'download') {
     const warmed = getWarmedStreamCache().get(track);
-    if (warmed?.result.streamUrl && warmed.result.actualSource === chain[0] &&
+    if (warmed?.result.streamUrl && (warmed.result.qualityTier ?? 'manual') === tier && warmed.result.actualSource === chain[0] &&
       warmed.result.actualSource === normalizedTrack.source &&
       warmed.result.actualSource !== 'spotify' && !guardedYouTube && !strictRoute) {
       releaseOwned();
@@ -957,7 +970,7 @@ export async function resolveUniversalStream(
       const timeout = AbortSignal.timeout(Math.max(0, Math.min(budget, deadline - Date.now())));
       const scopedSignal = AbortSignal.any([signal, timeout]);
       const result = resolveBySourceId(source, routeTrack, settings, Boolean(forceSource), scopedSignal,
-        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined)
+        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined, tier)
         .catch(() => null);
       let onAbort: () => void = () => {};
       try {
@@ -1014,6 +1027,7 @@ export async function resolveUniversalStream(
         else if (switched && actualSource === 'spotify' && source === chain[0]) switchedReason = 'Playing from Spotify';
         else if (switched) switchedReason = `${resolved.lossless ? 'Auto-upgrade' : 'Fallback'} → ${resolved.qualityLabel}`;
         const outcome: SmartStreamResolution = {
+          qualityTier: tier,
           streamUrl: resolved.url,
           spotifyId: resolved.spotifyId,
           headers: resolved.headers,

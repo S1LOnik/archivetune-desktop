@@ -9,6 +9,8 @@
  * - Audio Stream extraction via `yt-dlp` with expiry cache
  */
 
+import { rankAudio, type QualityStatus } from '../shared/smartAutoQuality';
+type StreamTier = QualityStatus['tier'];
 import { ipcMain, app } from 'electron';
 import { execFile } from 'child_process';
 import path from 'path';
@@ -69,7 +71,11 @@ const INNERTUBE_CONTEXT = {
 const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
 export function ytmusicInvalidateStreamCache(videoId: string): void {
-  if (videoId) streamUrlCache.delete(videoId);
+  if (videoId) {
+    for (const key of streamUrlCache.keys()) {
+      if (key.startsWith(videoId + ':')) streamUrlCache.delete(key);
+    }
+  }
 }
 const categoryCache = new Map<string, { tracks: YTMusicTrack[]; fetchedAt: number }>();
 const searchSongsCache = new Map<string, { results: YTMusicTrack[]; expiresAt: number }>();
@@ -703,7 +709,8 @@ const DIRECT_INNERTUBE_CLIENTS = [
 function fetchInnerTubeClientStream(
   videoId: string,
   clientConfig: typeof DIRECT_INNERTUBE_CLIENTS[number],
-  signal: AbortSignal
+  signal: AbortSignal,
+  tier: StreamTier
 ): Promise<string | null> {
   if (signal.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -733,6 +740,10 @@ function fetchInnerTubeClientStream(
               (f: any) => f.mimeType && f.mimeType.includes('audio/') && f.url
             );
             if (formats.length === 0) return resolve(null);
+            if (tier !== 'manual') {
+              const ranked = rankAudio<any>(formats, tier, f => (f.bitrate || f.averageBitrate) / 1000);
+              return resolve(ranked[0]?.url || null);
+            }
             formats.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
             const best = formats.find((f: any) => f.itag === 251) || formats.find((f: any) => f.itag === 140) || formats[0];
             resolve(best?.url || null);
@@ -750,17 +761,17 @@ function fetchInnerTubeClientStream(
   });
 }
 
-function fetchDirectInnerTubeStream(videoId: string, signal: AbortSignal): Promise<string | null> {
+function fetchDirectInnerTubeStream(videoId: string, signal: AbortSignal, tier: StreamTier): Promise<string | null> {
   return firstAvailable(
     DIRECT_INNERTUBE_CLIENTS.map((client) =>
-      fetchInnerTubeClientStream(videoId, client, signal)
+      fetchInnerTubeClientStream(videoId, client, signal, tier)
         .then((url) => (url && !signal.aborted ? isStreamAccessible(url, signal).then((ok) => (ok ? url : null)) : null))
         .catch(() => null)
     )
   );
 }
 
-function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boolean): Promise<string[]> {
+function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boolean, tier: StreamTier): Promise<string[]> {
   return new Promise((resolve) => {
     let cacheDir: string;
     try {
@@ -783,6 +794,9 @@ function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boo
           rememberTrackDuration(videoId, Number(info.duration));
           const formats = (info.formats || []).filter((f: any) =>
             f.vcodec === 'none' && f.acodec !== 'none' && f.protocol === 'https' && f.url);
+          if (tier !== 'manual') {
+            return resolve(rankAudio<any>(formats, tier, f => f.abr || f.tbr).map(f => f.url));
+          }
           formats.sort((a: any, b: any) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0));
           resolve(formats.map((f: any) => f.url));
         } catch { resolve([]); }
@@ -811,8 +825,8 @@ function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Pr
   });
 }
 
-async function resolveExtractedStream(videoId: string, signal: AbortSignal, fast: boolean): Promise<string | null> {
-  const candidates = await extractStreamCandidates(videoId, signal, fast);
+async function resolveExtractedStream(videoId: string, signal: AbortSignal, fast: boolean, tier: StreamTier): Promise<string | null> {
+  const candidates = await extractStreamCandidates(videoId, signal, fast, tier);
   for (let i = 0; i < candidates.length && !signal.aborted; i += 4) {
     const batch = candidates.slice(i, i + 4);
     const url = await firstAvailable(batch.map(async (candidate, index) => {
@@ -833,38 +847,39 @@ function firstAvailable(attempts: Promise<string | null>[]): Promise<string | nu
   })).catch(() => null);
 }
 
-export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSignal): Promise<string | null> {
+export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSignal, tier: StreamTier = 'manual'): Promise<string | null> {
   if (!/^[\w-]{11}$/.test(videoId) || externalSignal?.aborted) return Promise.resolve(null);
-  const cached = streamUrlCache.get(videoId);
+  const key = videoId + ':' + tier;
+  const cached = streamUrlCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.url);
 
-  let entry = pendingStreams.get(videoId);
+  let entry = pendingStreams.get(key);
   if (!entry) {
     const controller = new AbortController();
     const { signal } = controller;
     const promise = (async () => {
       try {
-        const direct = fetchDirectInnerTubeStream(videoId, signal).catch(() => null);
+        const direct = fetchDirectInnerTubeStream(videoId, signal, tier).catch(() => null);
         // Most tracks need only the direct lookup or the single-client extractor.
         const fast = Promise.race([direct, delay(200, null, { signal }).catch(() => null)])
-          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true) : null)))
+          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier) : null)))
           .catch(() => null);
         const fallback = Promise.race([fast, delay(2000, null, { signal }).catch(() => null)])
-          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false) : url));
+          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier) : url));
         const url = await firstAvailable([direct, fast, fallback]);
         if (url) {
           if (streamUrlCache.size >= 150) streamUrlCache.delete(streamUrlCache.keys().next().value!);
-          streamUrlCache.set(videoId, { url, expiresAt: Date.now() + 20 * 60 * 1000 });
+          streamUrlCache.set(key, { url, expiresAt: Date.now() + 20 * 60 * 1000 });
         }
         return url;
       } finally {
         controller.abort();
       }
     })().finally(() => {
-      if (pendingStreams.get(videoId)?.promise === promise) pendingStreams.delete(videoId);
+      if (pendingStreams.get(key)?.promise === promise) pendingStreams.delete(key);
     });
     entry = { promise, controller, waiters: 0 };
-    pendingStreams.set(videoId, entry);
+    pendingStreams.set(key, entry);
   }
 
   const activeEntry = entry;

@@ -223,6 +223,7 @@ export interface AppSettings {
   sourceOrder: AudioSourceId[];
   enabledSources: Record<AudioSourceId, boolean>;
   universalFallback: boolean;
+  audioQualityMode: 'manual' | 'max' | 'auto';
   autoUpgradeLossless: boolean;
   tidalQuality: 'HI_RES_LOSSLESS' | 'LOSSLESS' | 'HIGH';
   qobuzQuality: 'HI_RES_192' | 'LOSSLESS' | 'MP3_320';

@@ -3,6 +3,7 @@
  *             SponsorBlock, Audio Device Picker, Sleep Timer & FFmpeg Audio Tagger
  */
 
+import { observeStream, streamQuality } from './streamQuality';
 import { ipcMain, BrowserWindow, app } from 'electron';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import net from 'net';
@@ -226,7 +227,7 @@ class DualDeckMpvPlayer {
 
       while (revision === this.playbackRevision) {
         const replacement = await resolveUniversalStream(resolveOpts, refreshYouTube ? 'youtube' : undefined,
-          [...this.failedSources]);
+          [...this.failedSources], { recovery: true });
         if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
         if (replacement.streamUrl && !this.failedSources.has(replacement.actualSource)) {
           const badge = `${replacement.actualSource.toUpperCase()} • ${replacement.qualityLabel}`;
@@ -836,6 +837,17 @@ class DualDeckMpvPlayer {
 
       this.pollingProgress = true;
       try {
+        if (/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/i.test(deck.currentUrl ?? '')) {
+          // Telemetry must not block progress or end-of-track detection.
+          void Promise.all([
+            this.sendDeckCommand(deck, ['get_property', 'cache-speed']),
+            this.sendDeckCommand(deck, ['get_property', 'paused-for-cache']),
+          ]).then(([speed, buffering]) => {
+            if (isCurrent() && typeof buffering === 'boolean') {
+              observeStream(`${revision}:${trackId}`, buffering, typeof speed === 'number' ? speed : undefined);
+            }
+          }).catch(() => undefined);
+        }
         const [pos, dur, idle, eof] = await Promise.all([
           this.sendDeckCommand(deck, ['get_property', 'time-pos']),
           this.sendDeckCommand(deck, ['get_property', 'duration']),
@@ -1321,7 +1333,10 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   ipcMain.handle('player:setAudioDevice', (_e, dev: string) => playerInstance.setAudioDevice(dev));
   ipcMain.handle('player:setSleepTimer', (_e, minutes: number | null, afterTrack = false) => playerInstance.setSleepTimer(minutes, afterTrack));
   ipcMain.handle('player:setAbLoop', (_e, a: number | null, b: number | null) => playerInstance.setAbLoop(a, b));
-  ipcMain.handle('player:getStatus', () => playerInstance.getStatus());
+  ipcMain.handle('player:getStatus', () => ({
+    ...playerInstance.getStatus(),
+    quality: streamQuality(getDb().settings.audioQualityMode),
+  }));
   ipcMain.handle('player:auditQuality', async (_e, urlOrPath?: string) => {
     const target = urlOrPath || playerInstance.getStatus().currentUrl;
     if (!target) return null;

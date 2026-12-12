@@ -1,3 +1,4 @@
+import SmartAutoQualitySetting from '../components/SmartAutoQualitySetting';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
@@ -776,6 +777,8 @@ export default function SettingsPage() {
               ))}
             </select>
           </div>
+
+          <SmartAutoQualitySetting />
 
           <div>
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
