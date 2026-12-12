@@ -224,10 +224,10 @@ export default function MiniPlayer() {
   const liked = currentTrack ? isTrackLiked(currentTrack) : false;
   const loadingLabel =
     loadingStage === 'slow'
-      ? 'Долгий ответ источника…'
+      ? 'Slow source response…'
       : loadingStage === 'buffering'
-        ? 'Запускаем аудио…'
-        : 'Запуск…';
+        ? 'Buffering audio…'
+        : 'Starting…';
 
   const nextRepeat = () => {
     const modes: Array<'none' | 'one' | 'all'> = ['none', 'all', 'one'];
@@ -242,14 +242,14 @@ export default function MiniPlayer() {
         <div className="flex items-center justify-between px-3 py-1 rounded-xl bg-[#1DB954]/15 border border-[#1DB954]/30 text-xs">
           <div className="flex items-center gap-2 text-[#1DB954] font-medium">
             <Smartphone size={13} />
-            <span>Воспроизводится на {activeDevice.deviceName}</span>
+            <span>Playing on {activeDevice.deviceName}</span>
           </div>
           <button
             type="button"
             onClick={handleTransferToPc}
             className="px-2.5 py-0.5 rounded-full bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all"
           >
-            Перенести на ПК
+            Transfer to PC
           </button>
         </div>
       )}
@@ -268,7 +268,7 @@ export default function MiniPlayer() {
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
           <motion.button
             type="button"
-            aria-label="Открыть плеер"
+            aria-label="Open player"
             whileHover={hover}
             whileTap={press}
             transition={controlTransition}
@@ -319,20 +319,20 @@ export default function MiniPlayer() {
                     type="button"
                     onClick={() => void retryCurrentTrack()}
                     className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-500/25 hover:bg-red-500/40 text-red-100 font-bold transition flex-shrink-0"
-                    aria-label="Повторить запуск трека"
+                    aria-label="Retry track playback"
                   >
                     <RotateCcw size={9} aria-hidden="true" />
-                    Повторить
+                    Retry
                   </button>
                   {currentTrack && (
                     <button
                       type="button"
                       onClick={() => setSourceSwitcherTrack(currentTrack)}
                       className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-surface-container-highest hover:brightness-110 text-on-surface font-semibold transition flex-shrink-0"
-                      aria-label="Выбрать другой источник"
+                      aria-label="Choose another source"
                     >
                       <ArrowLeftRight size={9} aria-hidden="true" />
-                      Источник
+                      Source
                     </button>
                   )}
                 </span>
@@ -353,7 +353,7 @@ export default function MiniPlayer() {
                       onClick={() => setSourceSwitcherTrack(currentTrack)}
                       className="px-1.5 py-0.5 rounded-full bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 font-bold transition flex-shrink-0"
                     >
-                      Источник
+                      Source
                     </button>
                   )}
                 </span>
@@ -366,8 +366,8 @@ export default function MiniPlayer() {
                       ? 'bg-emerald-500/20 text-emerald-300'
                       : 'bg-surface-container-highest text-primary'
                   }`}
-                  title="Выбрать источник звука"
-                  aria-label={`Источник звука: ${resolvedSourceBadge}`}
+                  title="Select audio source"
+                  aria-label={`Audio source: ${resolvedSourceBadge}`}
                 >
                   <ArrowLeftRight size={9} className="flex-shrink-0" aria-hidden="true" />
                   <span className="truncate">{resolvedSourceBadge}</span>
@@ -383,8 +383,8 @@ export default function MiniPlayer() {
             className={`p-2 rounded-full transition-colors flex-shrink-0 hover:bg-surface-container-high ${
               liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
             }`}
-            title={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
-            aria-label={liked ? 'Убрать из любимых' : 'Добавить в любимые'}
+            title={liked ? 'Remove from Liked' : 'Add to Liked'}
+            aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}
             aria-pressed={liked}
           >
             <Heart size={16} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
@@ -400,8 +400,8 @@ export default function MiniPlayer() {
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors hover:bg-surface-container-high ${
               shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
             }`}
-            title="Перемешивание"
-            aria-label="Перемешивание"
+            title="Shuffle"
+            aria-label="Shuffle"
             aria-pressed={shuffle}
           >
             <Shuffle size={16} aria-hidden="true" />
@@ -411,8 +411,8 @@ export default function MiniPlayer() {
             type="button"
             onClick={handleSkipPrev}
             className="p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
-            title="Предыдущий трек"
-            aria-label="Предыдущий трек"
+            title="Previous track"
+            aria-label="Previous track"
           >
             <SkipBack size={19} aria-hidden="true" />
           </button>
@@ -427,8 +427,8 @@ export default function MiniPlayer() {
             className={`playback-trigger w-10 h-10 rounded-2xl flex items-center justify-center shadow-md ${
               isRemoteControl ? 'bg-[#1DB954] text-black shadow-[#1DB954]/25' : 'bg-primary text-on-primary shadow-primary/25'
             } ${!isRemoteControl && loading ? 'opacity-85 cursor-wait' : ''}`}
-            title={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Повторить запуск' : effectiveIsPlaying ? 'Пауза' : 'Воспроизвести'}
-            aria-label={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Повторить запуск' : effectiveIsPlaying ? 'Пауза' : 'Воспроизвести'}
+            title={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Retry playback' : effectiveIsPlaying ? 'Pause' : 'Play'}
+            aria-label={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Retry playback' : effectiveIsPlaying ? 'Pause' : 'Play'}
             aria-busy={!isRemoteControl && loading}
           >
             <PlaybackPulse />
@@ -452,8 +452,8 @@ export default function MiniPlayer() {
             type="button"
             onClick={handleSkipNext}
             className="p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
-            title="Следующий трек"
-            aria-label="Следующий трек"
+            title="Next track"
+            aria-label="Next track"
           >
             <SkipForward size={19} aria-hidden="true" />
           </button>
@@ -464,8 +464,8 @@ export default function MiniPlayer() {
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors relative hover:bg-surface-container-high ${
               repeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
             }`}
-            title={`Повтор · ${REPEAT_LABELS[repeat]}`}
-            aria-label={`Повтор: ${REPEAT_LABELS[repeat]}`}
+            title={`Repeat · ${REPEAT_LABELS[repeat]}`}
+            aria-label={`Repeat: ${REPEAT_LABELS[repeat]}`}
           >
             <Repeat size={16} aria-hidden="true" />
             {repeat === 'one' && (
@@ -488,8 +488,8 @@ export default function MiniPlayer() {
             <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-bold">
               <Moon size={10} />
               {sleepAfterTrack
-                ? 'До конца трека'
-                : `${Math.ceil((sleepTimerRemainingSec || 0) / 60)} мин`}
+                ? 'End of track'
+                : `${Math.ceil((sleepTimerRemainingSec || 0) / 60)}m`}
             </span>
           )}
 
@@ -498,8 +498,8 @@ export default function MiniPlayer() {
             type="button"
             onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
             className="hidden md:inline-flex p-2 rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition"
-            title="Спектр звука"
-            aria-label="Спектр звука"
+            title="Audio Spectrum"
+            aria-label="Audio Spectrum"
           >
             <Activity size={16} aria-hidden="true" />
           </button>
@@ -511,8 +511,8 @@ export default function MiniPlayer() {
             className={`p-2 rounded-full transition hover:bg-surface-container-high ${
               queueDrawerOpen ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
             }`}
-            title="Очередь"
-            aria-label="Очередь"
+            title="Queue"
+            aria-label="Queue"
             aria-expanded={queueDrawerOpen}
           >
             <ListMusic size={16} aria-hidden="true" />
@@ -537,14 +537,14 @@ export default function MiniPlayer() {
                 const next = effectiveVolume > 0 ? 0 : 0.85;
                 commitVolume(next);
               }}
-              aria-label={effectiveVolume === 0 ? 'Включить звук' : 'Выключить звук'}
+              aria-label={effectiveVolume === 0 ? 'Unmute' : 'Mute'}
               className="text-on-surface-variant hover:text-on-surface transition-colors p-1"
             >
               {effectiveVolume === 0 ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
             </button>
             <input
               type="range"
-              aria-label="Громкость"
+              aria-label="Volume"
               min={0}
               max={1}
               step={0.02}

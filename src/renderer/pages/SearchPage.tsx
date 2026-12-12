@@ -1,3 +1,5 @@
+import { available, musicSources } from '../../shared/musicSources';
+import { useMusicStatus } from '../components/MusicAccounts';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import {
@@ -15,11 +17,11 @@ import { trackCount } from '../lib/interfaceText';
 import TrackRow from '../components/TrackRow';
 import { Track, useSearchStore, usePlayerStore, AudioSourceId } from '../store';
 
-type SearchSourceTab = 'all' | 'tidal' | 'qobuz' | 'youtube' | 'soundcloud' | 'deezer' | 'jiosaavn' | 'spotify';
+type SearchSourceTab = 'all' | AudioSourceId;
 type EntityFilter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
 
 const SOURCE_TABS: Array<{ id: SearchSourceTab; label: string }> = [
-  { id: 'all', label: 'Все источники' },
+  { id: 'all', label: 'All Sources' },
   { id: 'tidal', label: 'Tidal' },
   { id: 'qobuz', label: 'Qobuz' },
   { id: 'youtube', label: 'YouTube Music' },
@@ -27,6 +29,7 @@ const SOURCE_TABS: Array<{ id: SearchSourceTab; label: string }> = [
   { id: 'deezer', label: 'Deezer' },
   { id: 'jiosaavn', label: 'JioSaavn' },
   { id: 'spotify', label: 'Spotify' },
+  ...musicSources,
 ];
 
 let searchRequest = 0;
@@ -40,8 +43,8 @@ export default function SearchPage() {
     submittedQuery,
     searchError,
     results,
-    albums,
-    artists,
+    albums: foundAlbums,
+    artists: foundArtists,
     playlists,
     sourceFilter,
     suggestions,
@@ -58,6 +61,11 @@ export default function SearchPage() {
     blockedArtists: state.blockedArtists,
     aiContentFilter: state.aiContentFilter,
   })));
+
+  const enabled = usePlayerStore(state => state.enabledSources);
+  const { status } = useMusicStatus();
+  const tabs = SOURCE_TABS.filter(({ id }) => id === 'all' || (enabled[id] !== false && available(id, status)));
+  const activeSourceTab = tabs.some(tab => tab.id === sourceFilter) ? sourceFilter : 'all';
 
   const [searchHistory, setSearchHistory] = useState<string[]>(() => {
     try { const saved = JSON.parse(localStorage.getItem('archivetune.searchHistory') || '[]'); return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string').slice(0, 20) : []; } catch { return []; }
@@ -89,7 +97,7 @@ export default function SearchPage() {
     setSuggestions([]);
     const request = ++suggestionRequest.current;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (val.trim().length < 2) return;
+    if (!enabled.youtube || val.trim().length < 2) return;
     debounceRef.current = setTimeout(async () => {
       try {
         const list = (await window.electronAPI?.ytmusic?.getSuggestions(val.trim())) ?? [];
@@ -130,9 +138,10 @@ export default function SearchPage() {
           const ytmAll = await window.electronAPI?.ytmusic?.searchAll(q);
           publish(ytmAll || { songs: [], albums: [], artists: [], playlists: [] });
         } else if (src === 'all') {
-          const [multiRes, ytmAll] = await Promise.allSettled([
+          const [multiRes, ytmAll, catalog] = await Promise.allSettled([
             window.electronAPI?.providers?.searchMulti(q, 'all'),
-            window.electronAPI?.ytmusic?.searchAll(q),
+            enabled.youtube ? window.electronAPI?.ytmusic?.searchAll(q) : undefined,
+            enabled.apple ? window.electronAPI?.providers.appleEntities(q) : undefined,
           ]);
           if (multiRes.status === 'rejected' && ytmAll.status === 'rejected') throw ytmAll.reason;
           const tracks =
@@ -141,16 +150,20 @@ export default function SearchPage() {
               : ytmAll.status === 'fulfilled'
                 ? ytmAll.value?.songs || []
                 : [];
+          const entities = catalog.status === 'fulfilled' ? catalog.value : undefined;
           const ytmData = ytmAll.status === 'fulfilled' ? ytmAll.value : null;
           publish({
             songs: [...(ytmData?.songs || []), ...tracks.filter((track) => !(ytmData?.songs || []).some((song) => song.id === track.id && song.source === track.source))],
-            albums: ytmData?.albums || [],
-            artists: ytmData?.artists || [],
+            albums: [...(ytmData?.albums || []), ...(entities?.albums || [])],
+            artists: [...(ytmData?.artists || []), ...(entities?.artists || [])],
             playlists: ytmData?.playlists || [],
           });
         } else {
-          const multiRes = (await window.electronAPI?.providers?.searchMulti(q, src)) ?? [];
-          publish({ songs: multiRes, albums: [], artists: [], playlists: [] });
+          const [tracks, entities] = await Promise.all([
+            window.electronAPI?.providers.searchMulti(q, src),
+            src === 'apple' ? window.electronAPI?.providers.appleEntities(q) : undefined,
+          ]);
+          publish({ songs: tracks ?? [], albums: entities?.albums ?? [], artists: entities?.artists ?? [], playlists: [] });
         }
       } catch (err) {
         console.error('Search error', err);
@@ -162,28 +175,29 @@ export default function SearchPage() {
         if (request === searchRequest) setSearching(false);
       }
     },
-    [setSearchAllResults, setSearchError, setSearching, setSubmittedQuery, setSuggestions]
+    [enabled, setSearchAllResults, setSearchError, setSearching, setSubmittedQuery, setSuggestions]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void runSearch(query, sourceFilter as SearchSourceTab);
+    void runSearch(query, activeSourceTab);
   };
 
+  const albums = foundAlbums.filter(album => enabled[album.id.startsWith('apple:') ? 'apple' : 'youtube'] !== false);
+  const artists = foundArtists.filter(artist => enabled[artist.id.startsWith('apple:') ? 'apple' : 'youtube'] !== false);
   const filteredSongs = useMemo(() => {
     return results.filter((t) => {
+      if (t.source !== 'local' && (enabled[t.source] === false || !available(t.source, status))) return false;
       if (blockedArtists.some((b) => t.artist.toLowerCase().includes(b.toLowerCase()))) return false;
       if (aiContentFilter && (AI_SPAM_PATTERNS.test(t.title) || AI_SPAM_PATTERNS.test(t.artist))) return false;
       return true;
     });
-  }, [results, blockedArtists, aiContentFilter]);
-
-  const activeSourceTab = (sourceFilter || 'all') as SearchSourceTab;
+  }, [results, blockedArtists, aiContentFilter, enabled, status]);
 
   return (
     <div className="screen">
       <header className="screen-header">
-        <h1>Поиск</h1>
+        <h1>Search</h1>
       </header>
 
       {/* Search bar + live suggestions dropdown */}
@@ -198,15 +212,15 @@ export default function SearchPage() {
                 if (suggestions.length > 0) setShowSuggestions(true);
               }}
               onChange={(e) => handleQueryChange(e.target.value)}
-              aria-label="Поисковый запрос"
-              placeholder="Трек, альбом, артист или плейлист"
+              aria-label="Search query"
+              placeholder="Track, album, artist, or playlist"
               className="search-input min-w-0 flex-1 bg-transparent text-on-surface placeholder-on-surface-variant text-sm outline-none focus-visible:outline-none"
               autoFocus
             />
             {query && !searching && (
               <button
                 type="button"
-                aria-label="Очистить запрос"
+                aria-label="Clear query"
                 onClick={() => {
                   handleQueryChange('');
                   setSubmittedQuery('');
@@ -226,7 +240,7 @@ export default function SearchPage() {
             disabled={!query.trim()}
             className="px-6 py-3 bg-primary text-on-primary rounded-2xl text-sm font-bold hover:opacity-90 transition-opacity disabled:opacity-40 shadow-md shadow-primary/20"
           >
-            Найти
+            Search
           </button>
         </form>
 
@@ -255,8 +269,8 @@ export default function SearchPage() {
       </div>
 
       {/* Source Filter Pills */}
-      <div role="group" aria-label="Источники поиска" className="filter-group">
-        {SOURCE_TABS.map((tab) => {
+      <div role="group" aria-label="Search sources" className="filter-group">
+        {tabs.map((tab) => {
           const active = activeSourceTab === tab.id;
           return (
             <button
@@ -279,8 +293,8 @@ export default function SearchPage() {
       </div>
 
       {!searched && searchHistory.length > 0 && (
-        <section aria-label="История поиска" className="space-y-2">
-          <div className="flex items-center justify-between"><h2 className="text-base font-semibold">Недавние запросы</h2><button type="button" className="text-xs text-on-surface-variant hover:text-primary" onClick={() => { setSearchHistory([]); try { localStorage.removeItem('archivetune.searchHistory'); } catch { /* storage unavailable */ } }}>Очистить</button></div>
+        <section aria-label="Search history" className="space-y-2">
+          <div className="flex items-center justify-between"><h2 className="text-base font-semibold">Recent Searches</h2><button type="button" className="text-xs text-on-surface-variant hover:text-primary" onClick={() => { setSearchHistory([]); try { localStorage.removeItem('archivetune.searchHistory'); } catch { /* storage unavailable */ } }}>Clear</button></div>
           <div className="flex flex-wrap gap-2">{searchHistory.map((item) => <button type="button" key={item} onClick={() => { setQuery(item); void runSearch(item, activeSourceTab); }} className="rounded-full bg-surface-container-high px-3 py-1.5 text-xs hover:bg-primary/20 transition-colors">{item}</button>)}</div>
         </section>
       )}
@@ -290,11 +304,11 @@ export default function SearchPage() {
         <div className="flex items-center gap-2 flex-wrap">
           {(
             [
-              { id: 'all', label: 'Всё' },
-              { id: 'songs', label: `Треки (${filteredSongs.length})` },
-              { id: 'albums', label: `Альбомы (${albums.length})` },
-              { id: 'artists', label: `Артисты (${artists.length})` },
-              { id: 'playlists', label: `Плейлисты (${playlists.length})` },
+              { id: 'all', label: 'All' },
+              { id: 'songs', label: `Tracks (${filteredSongs.length})` },
+              { id: 'albums', label: `Albums (${albums.length})` },
+              { id: 'artists', label: `Artists (${artists.length})` },
+              { id: 'playlists', label: `Playlists (${playlists.length})` },
             ] as Array<{ id: EntityFilter; label: string }>
           ).map((et) => (
             <button
@@ -315,19 +329,19 @@ export default function SearchPage() {
 
       {/* Results sections */}
       {searching ? (
-        <div className="status-panel" role="status">Ищем по выбранным источникам…</div>
+        <div className="status-panel" role="status">Searching selected sources…</div>
       ) : searchError ? (
         <div className="status-panel" role="status">
-          <p>Поиск не загрузился</p>
+          <p>Search failed to load</p>
           <button className="text-primary font-semibold" onClick={() => void runSearch(submittedQuery, activeSourceTab)}>
-            Повторить поиск
+            Retry Search
           </button>
         </div>
       ) : searched && filteredSongs.length === 0 && albums.length === 0 && artists.length === 0 && playlists.length === 0 ? (
         <div className="status-panel" role="status">
           <Disc3 size={28} aria-hidden="true" className="text-primary" />
-          <p>По запросу «{submittedQuery}» ничего не найдено</p>
-          <p className="screen-description">Уточните запрос или выберите другой источник.</p>
+          <p>No results found for "{submittedQuery}"</p>
+          <p className="screen-description">Refine your query or select another source.</p>
         </div>
       ) : searched && (
         <div className="space-y-8">
@@ -335,7 +349,7 @@ export default function SearchPage() {
           {artists.length > 0 && (entityFilter === 'all' || entityFilter === 'artists') && (
             <section className="space-y-3">
               <h2 className="text-sm font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-2">
-                <User size={15} className="text-primary" /> Исполнители
+                <User size={15} className="text-primary" /> Artists
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
                 {artists.slice(0, entityFilter === 'artists' ? 24 : 6).map((art: any, idx: number) => (
@@ -371,7 +385,7 @@ export default function SearchPage() {
           {albums.length > 0 && (entityFilter === 'all' || entityFilter === 'albums') && (
             <section className="space-y-3">
               <h2 className="text-sm font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-2">
-                <AlbumIcon size={15} className="text-primary" /> Альбомы
+                <AlbumIcon size={15} className="text-primary" /> Albums
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 {albums.slice(0, entityFilter === 'albums' ? 25 : 5).map((alb: any, idx: number) => (
@@ -393,7 +407,7 @@ export default function SearchPage() {
                     </div>
                     <p className="text-xs font-bold text-on-surface truncate w-full">{alb.title}</p>
                     <p className="text-[11px] text-on-surface-variant truncate w-full">
-                      {alb.artist || alb.year || 'Альбом'}
+                      {alb.artist || alb.year || 'Album'}
                     </p>
                   </button>
                 ))}
@@ -405,7 +419,7 @@ export default function SearchPage() {
           {playlists.length > 0 && (entityFilter === 'all' || entityFilter === 'playlists') && (
             <section className="space-y-3">
               <h2 className="text-sm font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-2">
-                <ListMusic size={15} className="text-primary" /> Плейлисты
+                <ListMusic size={15} className="text-primary" /> Playlists
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 {playlists.slice(0, entityFilter === 'playlists' ? 25 : 5).map((pl: any, idx: number) => (
@@ -427,7 +441,7 @@ export default function SearchPage() {
                     </div>
                     <p className="text-xs font-bold text-on-surface truncate w-full">{pl.title}</p>
                     <p className="text-[11px] text-on-surface-variant truncate w-full">
-                      {pl.author || 'Плейлист'}
+                      {pl.author || 'Playlist'}
                     </p>
                   </button>
                 ))}
@@ -439,7 +453,7 @@ export default function SearchPage() {
           {filteredSongs.length > 0 && (entityFilter === 'all' || entityFilter === 'songs') && (
             <section className="space-y-2">
               <p className="text-xs text-on-surface-variant px-2 font-semibold">
-                {trackCount(filteredSongs.length)} по запросу «{submittedQuery}»
+                {trackCount(filteredSongs.length)} for "{submittedQuery}"
               </p>
               <div className="space-y-1">
                 {filteredSongs.map((track: Track, i: number) => (

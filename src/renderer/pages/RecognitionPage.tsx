@@ -27,10 +27,10 @@ export default function RecognitionPage() {
       const res = await window.electronAPI?.recognition?.recognizeLive(mode);
       if (res?.result) {
         setLastMatch(res.result);
-        pushToast(`Распознано: ${res.result.title} — ${res.result.artist}`, 'lossless');
+        pushToast(`Recognized: ${res.result.title} — ${res.result.artist}`, 'lossless');
         await loadHistory();
       } else {
-        pushToast(res?.error || 'Трек не распознан. Попробуйте ближе к фрагменту.', 'error');
+        pushToast(res?.error || 'Track not recognized. Try holding closer to the audio.', 'error');
       }
     } finally {
       setListening(null);
@@ -42,10 +42,10 @@ export default function RecognitionPage() {
     if (res?.canceled) return;
     if (res?.result) {
       setLastMatch(res.result);
-      pushToast(`Распознано: ${res.result.title}`, 'lossless');
+      pushToast(`Recognized: ${res.result.title}`, 'lossless');
       await loadHistory();
     } else {
-      pushToast('Не удалось распознать аудиофайл.', 'error');
+      pushToast('Could not recognize audio file.', 'error');
     }
   };
 
@@ -66,10 +66,10 @@ export default function RecognitionPage() {
       <div>
         <h1 className="text-2xl font-black text-on-surface flex items-center gap-2.5">
           <AudioLines className="text-primary" size={26} />
-          Распознавание музыки (Shazam)
+          Music Recognition (Shazam)
         </h1>
         <p className="text-xs text-on-surface-variant mt-1">
-          Определение трека по системному звуку ПК (PulseAudio/PipeWire), микрофону или медиафайлу
+          Identify a track from PC system audio (PulseAudio/PipeWire), microphone, or media file
         </p>
       </div>
 
@@ -90,10 +90,10 @@ export default function RecognitionPage() {
         <div>
           <p className="text-base font-bold text-on-surface">
             {listening === 'system'
-              ? 'Слушаю системный звук (7 сек)...'
+              ? 'Listening to system audio (7s)...'
               : listening === 'mic'
-              ? 'Слушаю микрофон (7 сек)...'
-              : 'Нажмите, чтобы распознать то, что играет сейчас'}
+              ? 'Listening to microphone (7s)...'
+              : 'Click to recognize what is playing now'}
           </p>
         </div>
 
@@ -103,21 +103,21 @@ export default function RecognitionPage() {
             disabled={Boolean(listening)}
             className="px-4 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
           >
-            <Speaker size={15} /> Системный звук ПК
+            <Speaker size={15} /> System Audio
           </button>
           <button
             onClick={() => void handleRecognizeLive('mic')}
             disabled={Boolean(listening)}
             className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50"
           >
-            <Mic size={15} /> Микрофон
+            <Mic size={15} /> Microphone
           </button>
           <button
             onClick={() => void handleRecognizeFile()}
             disabled={Boolean(listening)}
             className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50"
           >
-            <FileAudio size={15} /> Из файла
+            <FileAudio size={15} /> From File
           </button>
         </div>
 
@@ -151,7 +151,7 @@ export default function RecognitionPage() {
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-            История распознаваний ({history.length})
+            Recognition History ({history.length})
           </h2>
           {history.length > 0 && (
             <button
@@ -161,7 +161,7 @@ export default function RecognitionPage() {
               }}
               className="text-xs text-red-400 hover:underline flex items-center gap-1"
             >
-              <Trash2 size={12} /> Очистить
+              <Trash2 size={12} /> Clear
             </button>
           )}
         </div>
@@ -194,7 +194,7 @@ export default function RecognitionPage() {
                   })
                 }
                 className="p-2 rounded-xl hover:bg-surface-container-high text-on-surface-variant"
-                title="Найти Lossless / Switch Source"
+                title="Find Lossless / Switch Source"
               >
                 <Search size={14} />
               </button>

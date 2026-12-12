@@ -12,37 +12,74 @@ let lastError = '';
 let connected = false;
 let bridgeRevision = 0;
 type SpotifyCredentials = { token: string; user?: string };
-type BridgeResponse = { ok: boolean; code?: string; httpStatus?: number; url?: string; qualityLabel?: string };
-// The Java bridge reads and resolves one request at a time. Queue requests here
-// so a waiting request cannot time out and kill another active playback request.
+type BridgeResponse = { protocol: number; ok: boolean; code?: string; url?: string; codec?: string; bitrate?: number };
 let nativeQueue: Promise<void> = Promise.resolve();
 const pending = new Map<number, { resolve: (value: BridgeResponse | null) => void; timer: ReturnType<typeof setTimeout> }>();
-const candidates = () => [path.join(__dirname,'../../assets/spotify-native'),path.join(process.resourcesPath || '', 'spotify-native')];
-function shutdown() {
+const executable = process.platform === 'win32' ? 'archivetune-spotify.exe' : 'archivetune-spotify';
+const candidates = () => [
+  ...(process.resourcesPath ? [path.join(process.resourcesPath, 'spotify-native', executable)] : []),
+  path.join(__dirname, '../../native/.spotify-resources', executable),
+];
+const errors: Record<string, string> = {
+  SignIn: 'Sign in to Spotify to enable Spotify audio.',
+  SessionRejected: 'Spotify rejected this session. Sign in again with an eligible Spotify Premium account.',
+  TrackUnavailable: 'Spotify could not open this recording.',
+  VorbisUnavailable: 'Spotify has no 320 kbps Vorbis stream for this recording.',
+  AudioKeyDenied: 'Spotify denied audio access. This account or recording may be ineligible for native playback.',
+  Timeout: 'The Spotify audio request timed out.',
+};
+
+export function shutdownNativeSpotify(): void {
   ++bridgeRevision;
-  const current = child; child = null; connected = false;
-  current?.kill();
-  for (const request of pending.values()) { clearTimeout(request.timer); request.resolve(null); }
+  const current = child;
+  child = null;
+  connected = false;
+  current?.kill('SIGKILL');
+  for (const request of pending.values()) {
+    clearTimeout(request.timer);
+    request.resolve(null);
+  }
   pending.clear();
 }
+
 function start(): ChildProcess | null {
-  if(child && !child.killed) return child;
-  const dir = candidates().find(p => fs.existsSync(path.join(p,'archivetune-spotify.jar')));
-  if(!dir) { lastError='Аудиодвижок Spotify не собран'; return null; }
-  const proc=spawn('java',['-Dorg.slf4j.simpleLogger.defaultLogLevel=off','-cp',path.join(dir,'*'),'ArchiveTuneSpotify'],{stdio:['pipe','pipe','ignore']});
-  child=proc;
-  proc.stdin?.on('error',()=>{if(child===proc)shutdown();});
-  readline.createInterface({input:proc.stdout!}).on('line',line=>{
+  if (child && !child.killed) return child;
+  const binary = candidates().find(candidate => fs.existsSync(candidate));
+  if (!binary) {
+    lastError = 'The Rust Spotify audio engine is missing from this build.';
+    return null;
+  }
+  const proc = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  child = proc;
+  const ended = () => {
+    if (child !== proc) return;
+    lastError = 'The Spotify audio engine stopped.';
+    cooldownUntil = Date.now() + 10000;
+    shutdownNativeSpotify();
+  };
+  proc.stdin?.on('error', ended);
+  readline.createInterface({ input: proc.stdout! }).on('line', line => {
+    if (child !== proc) return;
     try {
-      const result=JSON.parse(line);const request=pending.get(result.requestId);
-      if(!request)return;
-      pending.delete(result.requestId);clearTimeout(request.timer);
-      if(result.ok){connected=true;lastError='';}else{const code = typeof result.code === 'string' && /^[A-Za-z][A-Za-z0-9]{0,80}$/.test(result.code) ? ` (${result.code})` : '';lastError=result.httpStatus ? `Spotify отклонил аудиозапрос (HTTP ${Number(result.httpStatus)})` : `Не удалось открыть нативное аудио${code}: проверьте соединение и доступ аккаунта`;if ([401, 429].includes(Number(result.httpStatus))) cooldownUntil = Date.now() + 10000;}
+      const result = JSON.parse(line);
+      const request = pending.get(result.requestId);
+      if (result.protocol !== 1 || typeof result.ok !== 'boolean' || !request) return;
+      pending.delete(result.requestId);
+      clearTimeout(request.timer);
+      if (result.ok) {
+        lastError = '';
+      } else {
+        lastError = errors[result.code] || 'Spotify could not open this audio stream.';
+        if (result.code === 'SessionRejected') {
+          connected = false;
+          cooldownUntil = Date.now() + 10000;
+        }
+      }
       request.resolve(result);
-    }catch{/* Ignore non-protocol diagnostic output. */}
+    } catch { /* Discard malformed protocol output. */ }
   });
-  const ended=()=>{if(child===proc){lastError='Аудиодвижок Spotify недоступен: требуется Java 17+';cooldownUntil=Date.now()+10000;shutdown();}};
-  proc.on('error',ended);proc.on('exit',ended);
+  proc.on('error', ended);
+  proc.on('exit', ended);
   return proc;
 }
 export function isNativeSpotifyConnected(): boolean {
@@ -56,7 +93,7 @@ export function spotifyTrackId(value?: string): string | undefined {
 }
 
 function requestNative(
-  payload: { uri: string; reload: boolean } | { warmup: true },
+  payload: { uri: string } | { warmup: true },
   credentials: SpotifyCredentials,
   options: { manual?: boolean; signal?: AbortSignal } = {},
 ): Promise<BridgeResponse | null> {
@@ -69,34 +106,14 @@ function requestNative(
     if (!proc?.stdin) return null;
     const number = ++requestId;
     return new Promise<BridgeResponse | null>((resolve) => {
-      let settled = false;
-      const done = (value: BridgeResponse | null) => {
-        if (settled) return;
-        settled = true;
-        options.signal?.removeEventListener('abort', onAbort);
-        resolve(value);
-      };
-      const onAbort = () => {
-        const entry = pending.get(number);
-        if (entry) {
-          clearTimeout(entry.timer);
-          pending.delete(number);
-        }
-        done(null);
-      };
-      if (options.signal?.aborted) {
-        done(null);
-        return;
-      }
-      options.signal?.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => {
-        lastError = 'Spotify не ответил вовремя';
+        lastError = errors.Timeout;
         cooldownUntil = Date.now() + 10000;
-        shutdown();
+        shutdownNativeSpotify();
       }, 12000);
-      pending.set(number, { resolve: done, timer });
-      proc.stdin!.write(JSON.stringify({ ...payload, requestId: number, token: credentials.token, user: credentials.user || '' }) + '\n', (error) => {
-        if (error && child === proc) shutdown();
+      pending.set(number, { resolve, timer });
+      proc.stdin!.write(JSON.stringify({ ...payload, requestId: number, token: credentials.token }) + '\n', (error) => {
+        if (error && child === proc) shutdownNativeSpotify();
       });
     });
   };
@@ -137,49 +154,63 @@ export async function resolveNativeSpotify(
   credentials: SpotifyCredentials | null,
   manual = false,
   signal?: AbortSignal,
-): Promise<{ url: string; qualityLabel: string; lossless: false; actualSource: 'spotify' } | null> {
+): Promise<{ url: string; codec: 'vorbis'; qualityLabel: string; lossless: false; actualSource: 'spotify' } | null> {
   const clean = spotifyTrackId(id);
   if (!clean || !credentials) return null;
-  const payload = { uri: `spotify:track:${clean}`, reload: manual };
-  const options = { manual, signal };
+  if (!credentials.token) return null;
   const revision = bridgeRevision;
-  let result = await requestNative(payload, credentials, options);
-  if (revision === bridgeRevision && result?.code === 'IOException' && !result.httpStatus && !signal?.aborted) {
-    result = await requestNative(payload, credentials, options);
+  const result = await requestNative({ uri: `spotify:track:${clean}` }, credentials, { manual, signal });
+  if (!result?.ok || revision !== bridgeRevision || signal?.aborted) return null;
+  if (result.codec !== 'vorbis' || result.bitrate !== 320 ||
+      !result.url || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.url)) {
+    lastError = 'The Spotify audio engine returned an invalid Vorbis stream.';
+    return null;
   }
-  if (!result?.ok || !result.url) return null;
-  return { url: result.url, qualityLabel: result.qualityLabel || 'Spotify native Vorbis', lossless: false, actualSource: 'spotify' };
+  connected = true;
+  return { url: result.url, codec: 'vorbis', qualityLabel: 'Spotify Vorbis 320 kbps', lossless: false, actualSource: 'spotify' };
 }
 
 export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredentials | null>): void {
   if (getDb().settings.nativeSpotifyEnabled && getDb().settings.enabledSources.spotify !== false) {
     const revision = bridgeRevision;
-    start();
     void credentials().then(async auth => {
-      if (!auth || revision !== bridgeRevision || !getDb().settings.nativeSpotifyEnabled) return;
-      const response = await requestNative({ warmup: true }, auth);
-      if (revision === bridgeRevision && response?.code === 'IOException' && !response.httpStatus) {
-        await requestNative({ warmup: true }, auth);
+      if (revision !== bridgeRevision || !getDb().settings.nativeSpotifyEnabled) return;
+      if (!auth) {
+        lastError = errors.SignIn;
+        return;
       }
+      await requestNative({ warmup: true }, auth);
     }).catch(() => {});
   }
-  ipcMain.handle('spotify:nativeStatus',()=>({enabled:getDb().settings.nativeSpotifyEnabled ?? false,connected,lastError,bundled:candidates().some(p=>fs.existsSync(path.join(p,'archivetune-spotify.jar')))}));
+  ipcMain.handle('spotify:nativeStatus', () => ({
+    enabled: getDb().settings.nativeSpotifyEnabled ?? false,
+    connected,
+    lastError,
+    bundled: candidates().some(candidate => fs.existsSync(candidate)),
+  }));
   ipcMain.handle('spotify:nativeConnect', async () => {
     cooldownUntil = 0;
-    shutdown();
+    shutdownNativeSpotify();
+    const revision = bridgeRevision;
     const track = getDb().likedSongs.find((t) => /^spotify:(track:)?[A-Za-z0-9]{22}$/.test(t.id));
     const auth = await credentials();
-    if (!auth) return { ok: false, error: 'Сначала войдите в Spotify через OAuth или sp_dc' };
+    if (revision !== bridgeRevision) return { ok: false, error: 'Spotify verification was cancelled.' };
+    if (!auth) return { ok: false, error: 'Sign in to Spotify with an eligible Premium account first.' };
     const testId = track?.id || 'spotify:track:3XvMSVOIQOJ56fObAhs8eY';
-    const result = await resolveNativeSpotify(testId, auth);
+    const result = await resolveNativeSpotify(testId, auth, true);
     if (result) {
       updateSettings({ nativeSpotifyEnabled: true });
       connected = true;
       lastError = '';
       return { ok: true };
     }
-    return { ok: false, error: lastError || 'Spotify не предоставил нативный аудиопоток' };
+    return { ok: false, error: lastError || 'Spotify did not provide a native audio stream' };
   });
-  ipcMain.handle('spotify:nativeDisable',()=>{updateSettings({nativeSpotifyEnabled:false});shutdown();return {ok:true};});
-  app.on('before-quit',shutdown);
+  ipcMain.handle('spotify:nativeDisable', () => {
+    updateSettings({ nativeSpotifyEnabled: false });
+    shutdownNativeSpotify();
+    lastError = '';
+    return { ok: true };
+  });
+  app.on('before-quit', shutdownNativeSpotify);
 }

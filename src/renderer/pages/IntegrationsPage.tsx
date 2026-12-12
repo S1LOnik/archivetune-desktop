@@ -1,3 +1,5 @@
+import { available } from '../../shared/musicSources';
+import { useMusicStatus } from '../components/MusicAccounts';
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -17,6 +19,7 @@ import type { AudioSourceId, ProviderLatencyInfo } from '../types/electron';
 import SpotifyNativeStatus from '../components/SpotifyNativeStatus';
 
 export default function IntegrationsPage() {
+  const { status } = useMusicStatus();
   const {
     spotifyConnected,
     spotifyUser,
@@ -88,7 +91,7 @@ export default function IntegrationsPage() {
     const res = await window.electronAPI?.spotify?.login();
     if (res?.ok) {
       await refreshAllStatuses();
-      pushToast(`Spotify подключён: ${res.user?.displayName}`, 'lossless');
+      pushToast(`Spotify connected: ${res.user?.displayName}`, 'lossless');
     } else if (res?.error) {
       pushToast(res.error, 'error');
     }
@@ -100,18 +103,18 @@ export default function IntegrationsPage() {
     if (res?.ok) {
       setManualSpDc('');
       await refreshAllStatuses();
-      pushToast(`Spotify подключён: ${res.user?.displayName}`, 'lossless');
+      pushToast(`Spotify connected: ${res.user?.displayName}`, 'lossless');
     } else {
-      pushToast(res?.error || 'Неверный токен / sp_dc', 'error');
+      pushToast(res?.error || 'Invalid token / sp_dc', 'error');
     }
   };
 
   const handleSyncSpotifyLiked = async () => {
-    pushToast('Синхронизация Любимых треков Spotify...', 'info');
+    pushToast('Syncing Spotify Liked Songs...', 'info');
     const tracks = await window.electronAPI?.spotify?.getLikedSongs(50, 0);
     if (tracks?.length) {
       upsertLikedSongs(tracks);
-      pushToast(`Синхронизировано ${tracks.length} треков из Spotify!`, 'lossless');
+      pushToast(`Synced ${tracks.length} tracks from Spotify!`, 'lossless');
     }
   };
 
@@ -120,7 +123,7 @@ export default function IntegrationsPage() {
     const res = await window.electronAPI?.ytmAuth?.login();
     if (res?.ok) {
       await refreshAllStatuses();
-      pushToast(`YouTube Music подключён: ${res.account?.name}`, 'lossless');
+      pushToast(`YouTube Music connected: ${res.account?.name}`, 'lossless');
     } else if (res?.error) {
       pushToast(res.error, 'error');
     }
@@ -132,20 +135,20 @@ export default function IntegrationsPage() {
     if (res?.ok) {
       setManualYtCookie('');
       await refreshAllStatuses();
-      pushToast(`YouTube Music подключён: ${res.account?.name}`, 'lossless');
+      pushToast(`YouTube Music connected: ${res.account?.name}`, 'lossless');
     } else {
-      pushToast(res?.error || 'Невалидные cookies YouTube', 'error');
+      pushToast(res?.error || 'Invalid YouTube cookies', 'error');
     }
   };
 
   const handleSyncYtmLiked = async () => {
-    pushToast('Синхронизация YouTube Music Liked Songs...', 'info');
+    pushToast('Syncing YouTube Music Liked Songs...', 'info');
     const tracks = await window.electronAPI?.ytmAuth?.getLikedSongs(true);
     if (tracks?.length) {
       upsertLikedSongs(tracks);
-      pushToast(`Импортировано ${tracks.length} лайков из YouTube Music!`, 'lossless');
+      pushToast(`Imported ${tracks.length} likes from YouTube Music!`, 'lossless');
     } else {
-      pushToast('Лайки YTM не найдены или аккаунт не авторизован.', 'info');
+      pushToast('No YTM likes found or account not signed in.', 'info');
     }
   };
 
@@ -154,7 +157,7 @@ export default function IntegrationsPage() {
     const res = await window.electronAPI?.soundcloud?.login();
     if (res?.ok) {
       await refreshAllStatuses();
-      pushToast(`SoundCloud подключён: ${res.user?.username}`, 'lossless');
+      pushToast(`SoundCloud connected: ${res.user?.username}`, 'lossless');
     } else if (res?.error) {
       pushToast(res.error, 'error');
     }
@@ -166,9 +169,9 @@ export default function IntegrationsPage() {
     if (res?.ok) {
       setManualScToken('');
       await refreshAllStatuses();
-      pushToast(`SoundCloud подключён: ${res.user?.username}`, 'lossless');
+      pushToast(`SoundCloud connected: ${res.user?.username}`, 'lossless');
     } else {
-      pushToast(res?.error || 'Неверный SoundCloud oauth_token', 'error');
+      pushToast(res?.error || 'Invalid SoundCloud oauth_token', 'error');
     }
   };
 
@@ -188,9 +191,9 @@ export default function IntegrationsPage() {
       const res = await window.electronAPI?.playlists?.importFromUrl(importUrl.trim());
       if (res?.ok && res.playlist) {
         setImportUrl('');
-        pushToast(`Импортирован "${res.playlist.name}" (${res.playlist.trackCount} треков)`, 'lossless');
+        pushToast(`Imported "${res.playlist.name}" (${res.playlist.trackCount} tracks)`, 'lossless');
       } else {
-        pushToast(res?.error || 'Ошибка импорта по ссылке', 'error');
+        pushToast(res?.error || 'URL import failed', 'error');
       }
     } finally {
       setImporting(false);
@@ -200,7 +203,7 @@ export default function IntegrationsPage() {
   const handleImportFile = async () => {
     const res = await window.electronAPI?.playlists?.importFromFile();
     if (res?.ok && res.playlist) {
-      pushToast(`Импортирован файл "${res.playlist.name}" (${res.playlist.trackCount} треков)`, 'lossless');
+      pushToast(`Imported file "${res.playlist.name}" (${res.playlist.trackCount} tracks)`, 'lossless');
     } else if (res?.error) {
       pushToast(res.error, 'error');
     }
@@ -209,13 +212,13 @@ export default function IntegrationsPage() {
   return (
     <div className="screen screen-settings">
       <header className="screen-header">
-        <h1>Интеграции</h1>
+        <h1>Integrations</h1>
         <button
           onClick={() => void handleCheckLatencies()}
           className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface flex items-center gap-2 transition-all shadow-sm active:scale-98"
         >
           <Activity size={15} className={checkingLatency ? 'animate-spin text-primary' : 'text-primary'} />
-          <span>Проверить задержку</span>
+          <span>Check latency</span>
         </button>
       </header>
 
@@ -234,11 +237,11 @@ export default function IntegrationsPage() {
                     <span>Spotify</span>
                     {spotifyConnected ? (
                       <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold inline-flex items-center gap-1">
-                        <CheckCircle2 size={11} /> Подключён
+                        <CheckCircle2 size={11} /> Connected
                       </span>
                     ) : (
                       <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                        <XCircle size={11} /> Не подключён
+                        <XCircle size={11} /> Not connected
                       </span>
                     )}
                   </h2>
@@ -256,7 +259,7 @@ export default function IntegrationsPage() {
                     onClick={handleSyncSpotifyLiked}
                     className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition-all"
                   >
-                    Синк лайков
+                    Sync Likes
                   </button>
                   <button
                     onClick={async () => {
@@ -265,7 +268,7 @@ export default function IntegrationsPage() {
                     }}
                     className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all"
                   >
-                    Выйти
+                    Sign out
                   </button>
                 </div>
               ) : (
@@ -273,7 +276,7 @@ export default function IntegrationsPage() {
                   onClick={handleSpotifyLogin}
                   className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition-all shadow-md active:scale-98"
                 >
-                  Войти в Spotify
+                  Sign in to Spotify
                 </button>
               )}
             </div>
@@ -286,14 +289,14 @@ export default function IntegrationsPage() {
             <input
               value={manualSpDc}
               onChange={(e) => setManualSpDc(e.target.value)}
-              placeholder="Или вставьте sp_dc / Bearer токен вручную..."
+              placeholder="Or paste sp_dc / Bearer token manually..."
               className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
             />
             <button
               onClick={handleSpotifyManual}
               className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-emerald-500/20 text-xs font-semibold text-on-surface transition-all"
             >
-              Привязать
+              Link
             </button>
           </div>
         </div>
@@ -315,14 +318,14 @@ export default function IntegrationsPage() {
                       </span>
                     ) : (
                       <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold">
-                        Гостевой режим
+                        Guest mode
                       </span>
                     )}
                   </h2>
                   <p className="text-xs text-on-surface-variant mt-0.5">
                     {ytmConnected && ytmActiveAccount
-                      ? `${ytmActiveAccount.name} (${ytmActiveAccount.channelHandle || ytmActiveAccount.email || 'Основной'})`
-                      : 'Google Cookie Auth + dataSyncId + Мульти-аккаунты + Двусторонние лайки'}
+                      ? `${ytmActiveAccount.name} (${ytmActiveAccount.channelHandle || ytmActiveAccount.email || 'Primary'})`
+                      : 'Google Cookie Auth + dataSyncId + Multi-account + Two-way likes'}
                   </p>
                 </div>
               </div>
@@ -334,7 +337,7 @@ export default function IntegrationsPage() {
                       onClick={handleSyncYtmLiked}
                       className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-bold transition-all"
                     >
-                      Синк YTM
+                      Sync YTM
                     </button>
                     <button
                       onClick={async () => {
@@ -343,7 +346,7 @@ export default function IntegrationsPage() {
                       }}
                       className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all"
                     >
-                      Выйти
+                      Sign out
                     </button>
                   </>
                 )}
@@ -351,7 +354,7 @@ export default function IntegrationsPage() {
                   onClick={handleYtmLogin}
                   className="px-4 py-2 rounded-xl bg-red-500 hover:bg-red-400 text-white text-xs font-black transition-all shadow-md active:scale-98"
                 >
-                  {ytmConnected ? '+ Аккаунт' : 'Войти в Google'}
+                  {ytmConnected ? '+ Account' : 'Sign in with Google'}
                 </button>
               </div>
             </div>
@@ -360,7 +363,7 @@ export default function IntegrationsPage() {
             {ytmSavedAccounts.length > 0 && (
               <div className="flex items-center gap-2 flex-wrap p-3 rounded-2xl bg-surface-container-high/60">
                 <span className="text-[11px] font-semibold text-on-surface-variant flex items-center gap-1.5">
-                  <Users size={13} /> Аккаунты:
+                  <Users size={13} /> Accounts:
                 </span>
                 {ytmSavedAccounts.map((acc) => {
                   const isActive = ytmActiveAccount?.id === acc.id;
@@ -370,7 +373,7 @@ export default function IntegrationsPage() {
                       onClick={async () => {
                         await window.electronAPI.ytmAuth.switchAccount(acc.id);
                         await refreshAllStatuses();
-                        pushToast(`Активен канал: ${acc.name}`, 'info');
+                        pushToast(`Active channel: ${acc.name}`, 'info');
                       }}
                       className={`px-3 py-1 rounded-full text-xs font-semibold transition-all shadow-sm ${
                         isActive
@@ -390,7 +393,7 @@ export default function IntegrationsPage() {
             <input
               value={manualYtCookie}
               onChange={(e) => setManualYtCookie(e.target.value)}
-              placeholder="Или вставьте YouTube Cookie (с SAPISID)..."
+              placeholder="Or paste YouTube Cookie (with SAPISID)..."
               className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
             />
             <button
@@ -416,10 +419,10 @@ export default function IntegrationsPage() {
                 <div>
                   <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
                     <span>SoundCloud</span>
-                    <span className="text-[10px] text-on-surface-variant font-normal">(доп. источник)</span>
+                    <span className="text-[10px] text-on-surface-variant font-normal">(optional source)</span>
                   </h3>
                   <p className="text-xs text-on-surface-variant">
-                    {scConnected && scUser ? `Профиль: ${scUser.username}` : 'OAuth WebView + авто-ротация client_id'}
+                    {scConnected && scUser ? `Profile: ${scUser.username}` : 'OAuth WebView + auto client_id rotation'}
                   </p>
                 </div>
               </div>
@@ -427,10 +430,10 @@ export default function IntegrationsPage() {
                 <button
                   onClick={async () => {
                     const r = await window.electronAPI.soundcloud.refreshClientId();
-                    pushToast(r.ok ? `Client ID обновлён (${r.clientId?.slice(0, 8)}...)` : 'Ошибка client_id', 'info');
+                    pushToast(r.ok ? `Client ID refreshed (${r.clientId?.slice(0, 8)}...)` : 'client_id error', 'info');
                   }}
                   className="p-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-                  title="Обновить client_id"
+                  title="Refresh client_id"
                 >
                   <RefreshCw size={14} />
                 </button>
@@ -442,14 +445,14 @@ export default function IntegrationsPage() {
                     }}
                     className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all"
                   >
-                    Выйти
+                    Sign out
                   </button>
                 ) : (
                   <button
                     onClick={handleScLogin}
                     className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold transition-all shadow-md"
                   >
-                    Войти
+                    Sign in
                   </button>
                 )}
               </div>
@@ -459,7 +462,7 @@ export default function IntegrationsPage() {
             <input
               value={manualScToken}
               onChange={(e) => setManualScToken(e.target.value)}
-              placeholder="Ручной OAuth токен SoundCloud..."
+              placeholder="Manual SoundCloud OAuth token..."
               className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
             />
             <button
@@ -475,11 +478,11 @@ export default function IntegrationsPage() {
         <div className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4">
           <h3 className="text-sm font-bold text-on-surface flex items-center gap-2.5">
             <Sparkles size={17} className="text-cyan-400" />
-            <span>Hi-Res и Lossless провайдеры (Tidal, Qobuz, Deezer)</span>
+            <span>Hi-Res & Lossless Providers (Tidal, Qobuz, Deezer)</span>
           </h3>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <label className="space-y-1.5">
-              <span className="text-on-surface-variant font-medium">Tidal Качество</span>
+              <span className="text-on-surface-variant font-medium">Tidal Quality</span>
               <select
                 value={tidalQuality}
                 onChange={(e) => {
@@ -494,7 +497,7 @@ export default function IntegrationsPage() {
               </select>
             </label>
             <label className="space-y-1.5">
-              <span className="text-on-surface-variant font-medium">Qobuz Качество</span>
+              <span className="text-on-surface-variant font-medium">Qobuz Quality</span>
               <select
                 value={qobuzQuality}
                 onChange={(e) => {
@@ -548,17 +551,17 @@ export default function IntegrationsPage() {
           <div className="flex items-center justify-between">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
               <Shield size={18} className="text-primary" />
-              <span>Умное переключение и Приоритет</span>
+              <span>Smart Switching & Priority</span>
             </h2>
             <select
               value={preferredAudioSource}
               onChange={(e) => setPreferredAudioSource(e.target.value as any)}
               className="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-bold text-primary focus:bg-surface-container-highest cursor-pointer transition-all"
             >
-              <option value="auto">Auto (по приоритету)</option>
-              {sourceOrder.map((s) => (
+              <option value="auto">Auto (by priority)</option>
+              {sourceOrder.filter(id => id !== 'apple' && enabledSources[id] !== false && available(id, status)).map((s) => (
                 <option key={s} value={s}>
-                  Предпочитать: {s.toUpperCase()}
+                  Prefer: {s.toUpperCase()}
                 </option>
               ))}
             </select>
@@ -573,7 +576,7 @@ export default function IntegrationsPage() {
                   : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Universal Fallback: {universalFallback ? 'ВКЛ' : 'ВЫКЛ'}
+              Universal Fallback: {universalFallback ? 'ON' : 'OFF'}
             </button>
             <button
               onClick={() => setAutoUpgradeLossless(!autoUpgradeLossless)}
@@ -583,7 +586,7 @@ export default function IntegrationsPage() {
                   : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Lossless Auto-Upgrade: {autoUpgradeLossless ? 'ВКЛ' : 'ВЫКЛ'}
+              Lossless Auto-Upgrade: {autoUpgradeLossless ? 'ON' : 'OFF'}
             </button>
           </div>
 
@@ -613,7 +616,7 @@ export default function IntegrationsPage() {
                       onClick={() => moveSource(idx, -1)}
                       disabled={idx === 0}
                       className="p-1.5 rounded-xl hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface disabled:opacity-20 transition-all"
-                      title="Выше в приоритете"
+                      title="Move up in priority"
                     >
                       <ArrowUp size={14} />
                     </button>
@@ -621,7 +624,7 @@ export default function IntegrationsPage() {
                       onClick={() => moveSource(idx, 1)}
                       disabled={idx === sourceOrder.length - 1}
                       className="p-1.5 rounded-xl hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface disabled:opacity-20 transition-all"
-                      title="Ниже в приоритете"
+                      title="Move down in priority"
                     >
                       <ArrowDown size={14} />
                     </button>
@@ -637,7 +640,7 @@ export default function IntegrationsPage() {
           <section className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
               <Activity size={18} className="text-primary" />
-              <span>Задержка серверов</span>
+              <span>Server Latency</span>
             </h2>
             <div className="grid grid-cols-2 gap-2.5 text-xs">
               {latencies.map((item) => (
@@ -674,16 +677,16 @@ export default function IntegrationsPage() {
           <section className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
               <Link2 size={18} className="text-primary" />
-              <span>Импорт плейлистов (URL / M3U8 / JSON)</span>
+              <span>Import Playlists (URL / M3U8 / JSON)</span>
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Вставьте ссылку на Spotify, YouTube Music или Deezer, либо импортируйте готовый файл.
+              Paste a Spotify, YouTube Music, or Deezer link, or import an existing file.
             </p>
             <div className="flex gap-2">
               <input
                 value={importUrl}
                 onChange={(e) => setImportUrl(e.target.value)}
-                placeholder="https://open.spotify.com/playlist/... или youtube.com/playlist?list=..."
+                placeholder="https://open.spotify.com/playlist/... or youtube.com/playlist?list=..."
                 className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
               />
               <button
@@ -691,14 +694,14 @@ export default function IntegrationsPage() {
                 disabled={importing}
                 className="px-4 py-2.5 rounded-2xl bg-primary hover:bg-rose-400 text-on-primary text-xs font-bold transition-all disabled:opacity-50 shadow-md active:scale-98"
               >
-                {importing ? 'Импорт...' : 'Импорт URL'}
+                {importing ? 'Importing...' : 'Import URL'}
               </button>
             </div>
             <button
               onClick={handleImportFile}
               className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface inline-flex items-center gap-2 transition-all shadow-sm"
             >
-              <FileUp size={15} /> Импорт из .M3U8 / .JSON файла
+              <FileUp size={15} /> Import from .M3U8 / .JSON file
             </button>
           </section>
         </div>

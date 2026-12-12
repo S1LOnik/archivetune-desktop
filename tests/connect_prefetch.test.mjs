@@ -74,6 +74,15 @@ function makeStreamResult(url, actualSource = 'youtube') {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+test('Connect prefetch preserves ISRC, Spotify URI and fractional recording duration', () => {
+  const uri = 'spotify:track:4uLU6hMCjMI75M1A2tKUQC';
+  const track = makeTrack(uri, 'spotify', { isrc: 'USABC2400001', spotifyUri: uri, durationMs: 210001 });
+  assert.deepEqual(connectTrackToStreamTrack(track), {
+    id: uri, title: track.title, artist: track.artist, album: track.album,
+    duration: 210.001, source: 'spotify', isrc: track.isrc, spotifyUri: uri,
+  });
+});
+
 test('canonicalTrackKey normalizes spotify URIs and source prefixes', () => {
   assert.equal(
     canonicalTrackKey({ id: 'spotify:track:4uLU6hMCjMI75M1A2tKUQC', source: 'spotify' }),

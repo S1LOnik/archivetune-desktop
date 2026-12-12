@@ -9,6 +9,7 @@
  * - Audio Stream extraction via `yt-dlp` with expiry cache
  */
 
+import { appleCollection } from './music/apple';
 import { ipcMain, app } from 'electron';
 import { execFile } from 'child_process';
 import path from 'path';
@@ -602,7 +603,7 @@ export async function ytmusicGetExplore() {
 
       if (newAlbums?.albums && newAlbums.albums.length > 0) {
         sections.push({
-          title: 'Новые альбомы и релизы',
+          title: 'New Albums & Releases',
           items: newAlbums.albums.slice(0, 12).map((a: any) => ({
             id: a.id,
             title: a.title,
@@ -615,7 +616,7 @@ export async function ytmusicGetExplore() {
 
       if (globalCharts.length > 0) {
         sections.push({
-          title: 'Мировой Чарт • Top Global Hits',
+          title: 'Global Charts • Top Global Hits',
           items: globalCharts.map((t) => ({
             id: t.id,
             title: t.title,
@@ -629,7 +630,7 @@ export async function ytmusicGetExplore() {
 
       if (viralHits.length > 0) {
         sections.push({
-          title: 'В тренде сейчас • Hot & Viral',
+          title: 'Trending Now • Hot & Viral',
           items: viralHits.map((t) => ({
             id: t.id,
             title: t.title,
@@ -643,7 +644,7 @@ export async function ytmusicGetExplore() {
 
       if (newAlbums?.playlists && newAlbums.playlists.length > 0) {
         sections.push({
-          title: 'Редакционные плейлисты и миксы',
+          title: 'Editorial Playlists & Mixes',
           items: newAlbums.playlists.slice(0, 12).map((p: any) => ({
             id: p.id,
             title: p.title,
@@ -1070,7 +1071,7 @@ export async function ytmusicGetPersonalizedHome(chipParams?: string, forceRefre
         (s.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs || s.title?.runs || [])
           .map((r: any) => r.text)
           .join('')
-          .trim() || 'Рекомендации YouTube Music';
+          .trim() || 'YouTube Music Recommendations';
       const shelfItems: Array<{
         id: string;
         title: string;
@@ -1254,7 +1255,11 @@ export function setupYTMusicIPC(): void {
   );
   ipcMain.handle('ytmusic:getExplore', async () => ytmusicGetExplore());
   ipcMain.handle('ytmusic:getSuggested', async (_e, videoId: string) => ytmusicGetSuggested(videoId));
-  ipcMain.handle('ytmusic:getAlbum', async (_e, albumId: string) => ytmusicGetAlbum(albumId));
-  ipcMain.handle('ytmusic:getArtist', async (_e, artistId: string) => ytmusicGetArtist(artistId));
+  ipcMain.handle('ytmusic:getAlbum', async (_e, albumId: string) =>
+    albumId.startsWith('apple:') ? (getDb().settings.enabledSources.apple ? appleCollection(albumId, false) : null)
+      : ytmusicGetAlbum(albumId));
+  ipcMain.handle('ytmusic:getArtist', async (_e, artistId: string) =>
+    artistId.startsWith('apple:') ? (getDb().settings.enabledSources.apple ? appleCollection(artistId, true) : null)
+      : ytmusicGetArtist(artistId));
   ipcMain.handle('ytmusic:getPlaylist', async (_e, playlistId: string) => ytmusicGetPlaylist(playlistId));
 }

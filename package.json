@@ -12,27 +12,31 @@
   "scripts": {
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:main\"",
     "dev:renderer": "vite --port 5173",
-    "dev:main": "wait-on http://localhost:5173 && npm run build:audio-dsp && tsc -p tsconfig.main.json && electron dist/main/index.js",
-    "build": "npm run build:wasm && npm run build:renderer && npm run build:main",
+    "dev:main": "wait-on http://localhost:5173 && npm run build:native-spotify && npm run build:audio-dsp && tsc -p tsconfig.main.json && electron dist/main/index.js",
+    "build": "npm run build:native-spotify && npm run build:wasm && npm run build:renderer && npm run build:main",
     "build:wasm": "cargo +stable build --manifest-path rust-wasm/Cargo.toml --target wasm32-unknown-unknown --release && node -e \"const fs=require('fs');fs.mkdirSync('src/renderer/public',{recursive:true});fs.copyFileSync('rust-wasm/target/wasm32-unknown-unknown/release/archivetune_viz.wasm','src/renderer/public/archivetune_viz.wasm')\"",
     "test:wasm": "cargo +stable test --manifest-path rust-wasm/Cargo.toml",
     "build:renderer": "vite build",
     "build:main": "npm run build:audio-dsp && tsc -p tsconfig.main.json",
-    "dist": "npm run build && electron-builder",
-    "dist:linux": "npm run build && electron-builder --linux",
-    "lint": "eslint src --ext .ts,.tsx",
-    "typecheck": "tsc --noEmit",
+    "dist": "npm run build && npm run build:native-core && electron-builder",
+    "dist:linux": "npm run build && npm run build:native-core && electron-builder --linux",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.main.json",
     "test": "npm run build:main && node --test tests/*.test.mjs",
     "test:engine": "node scripts/test-engine.mjs",
     "test:audio-dsp": "node --test scripts/test-audio-dsp.cjs",
     "test:source-routing": "node scripts/test-source-routing.cjs",
     "test:races": "node scripts/test-playback-races.cjs",
     "build:audio-dsp": "node scripts/build-audio-dsp.cjs",
-    "build:native-spotify": "python3 scripts/build-spotify-native.py"
+    "build:native-spotify": "node scripts/build-spotify-native.cjs",
+    "test:native-spotify": "cargo +stable test --release --locked --manifest-path native/spotify/Cargo.toml",
+    "build:native-core": "node scripts/build-native-core.cjs",
+    "test:native-package": "node scripts/test-packaged-native.cjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",
     "@types/ws": "^8.18.2",
+    "call-bind-apply-helpers": "1.0.2",
     "framer-motion": "^11.12.0",
     "lucide-react": "^0.468.0",
     "mpris-service": "^2.1.2",
@@ -50,11 +54,13 @@
     "@types/node": "^22.10.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "@typescript-eslint/parser": "^8.75.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.1.0",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
+    "eslint": "^9.39.5",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.16",
     "typescript": "^5.7.2",
@@ -106,20 +112,35 @@
     "files": [
       "dist/**",
       "assets/**",
-      "!assets/spotify-native/**"
+      {
+        "from": "node_modules/call-bind-apply-helpers",
+        "to": "node_modules/call-bind-apply-helpers",
+        "filter": ["*.js", "package.json", "LICENSE"]
+      }
     ],
     "extraFiles": [
       "LICENSE"
     ],
     "extraResources": [
       {
-        "from": "assets/spotify-native",
+        "from": "native/.spotify-resources",
         "to": "spotify-native",
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "native/.core-resources",
+        "to": "native",
+        "filter": [
+          "at_napi.node",
+          "COPYING",
+          "SOURCE.txt",
+          "archivetune-core-source.tar.gz"
+        ]
       }
-    ]
+    ],
+    "beforePack": "./scripts/ensure-native-core.cjs"
   },
   "repository": {
     "type": "git",
