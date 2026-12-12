@@ -28,7 +28,7 @@ function lowerPriority(pid?: number): void {
   try { os.setPriority(pid, os.constants.priority.PRIORITY_LOW); } catch { /* The process may already have exited. */ }
 }
 
-function probeLocalAudio(filePath: string, signal?: AbortSignal, lowPriority = false): Promise<{ duration?: number; codec?: string; sampleRate?: number; bitDepth?: number }> {
+export function probeLocalAudio(filePath: string, signal?: AbortSignal, lowPriority = false): Promise<{ duration?: number; codec?: string; sampleRate?: number; bitDepth?: number }> {
   if (signal?.aborted) return Promise.resolve({});
   return new Promise(resolve => {
     const args = ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bits_per_raw_sample,bits_per_sample:format=duration', '-of', 'json', filePath];
@@ -146,7 +146,7 @@ function addPhraseCues(track: AutoMixAnalysis): void {
   track.outroPhraseMs = Math.round(intro + (count - 1) * phrase);
 }
 
-function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {
+export function getAutomixAnalysis(trackId: string): AutoMixAnalysis | undefined {
   const cached = analysisCache.get(trackId);
   if (cached) return cached;
   try {
@@ -823,7 +823,7 @@ export const TrackMatching = {
 
 export type AcousticAuditReport = AcousticAuditResult;
 
-export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?: AbortSignal): Promise<AcousticAuditReport | null> {
+export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?: AbortSignal, requireRust = false): Promise<AcousticAuditReport | null> {
   let native: AcousticAuditReport | null = null;
   let localPath: string | undefined;
   try {
@@ -850,7 +850,7 @@ export async function auditTrackAcousticQuality(sourceUrlOrPath: string, signal?
     if (!samples || samples.length < 4096 * 2) return native;
   }
   try {
-    const decoded = await runAudioDsp({ kind: 'audit', samples, sampleRate, startSec, verdictOnly: !!signal }, signal);
+    const decoded = await runAudioDsp({ kind: 'audit', samples, sampleRate, startSec, requireRust, verdictOnly: !!signal }, signal);
     if (signal && localPath) {
       const codec = info?.codec ?? native?.codec;
       if (signal.aborted) return null;

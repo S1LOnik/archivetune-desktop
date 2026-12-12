@@ -142,7 +142,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     description: 'AutoMix mode, playback speed, Pitch Shift, Bass Boost, Stereo Widener, normalization, compressor, silence skip, prebuffering',
     keywords: [
       'dsp', 'smart dj', 'automix', 'speed', 'tempo', 'pitch', 'tone',
-      'bass', 'stereo', 'widener', 'normalization', 'dynaudnorm',
+      'bass', 'stereo', 'widener', 'normalization', 'auto-lufs', 'loudness', 'crossfade curve', 'bass-swap',
       'compressor', 'volume', 'exponential', 'silence',
       'gapless', 'auto radio', 'prebuffer',
     ],

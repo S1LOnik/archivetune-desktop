@@ -10,6 +10,9 @@
  * - Full Backup / Restore (.json) + SQLite mirror (archivetune.db)
  */
 
+import { localDay, type ListeningStats } from '../shared/wrapped';
+export type { ListeningStats, TrackListenStat } from '../shared/wrapped';
+import { decodeHistory, encodeHistory } from './historyBackup';
 import { app, dialog, ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -82,26 +85,6 @@ export interface PersistedPlaylist {
   trackCount: number;
   tracks: PersistedTrack[];
   updatedAt: number;
-}
-
-export interface TrackListenStat {
-  id: string;
-  title: string;
-  artist: string;
-  album?: string;
-  thumbnail?: string;
-  source: string;
-  count: number;
-  totalSec: number;
-  lastPlayedAt: number;
-}
-
-export interface ListeningStats {
-  totalPlays: number;
-  totalSeconds: number;
-  tracks: Record<string, TrackListenStat>;
-  dailyMinutes: Record<string, number>; // YYYY-MM-DD -> minutes
-  hourlyCounts: number[]; // 24 buckets
 }
 
 export interface RecognitionHistoryItem {
@@ -614,7 +597,7 @@ function syncToSqlite(db: DatabaseSchema): void {
   }
 }
 
-function persistDb(updateSqlite: boolean): void {
+function persistDb(updateSqlite: boolean, strict = false): void {
   if (!dbCache) return;
   try {
     const dir = getDataDir();
@@ -627,6 +610,7 @@ function persistDb(updateSqlite: boolean): void {
       syncToSqlite(dbCache);
     }
   } catch (err) {
+    if (strict) throw err;
     console.error('[DB] Failed to save DB:', err);
   }
 }
@@ -801,17 +785,17 @@ export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSo
   return { liked: true, likedSongs: db.likedSongs };
 }
 
-export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: number): ListeningStats {
+export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: number, newPlay = true): ListeningStats {
   const db = getDb();
   const sec = Math.max(0, Math.round(secondsListened ?? (track.duration > 0 ? Math.min(track.duration, 180) : 30)));
   const now = new Date();
-  const dayKey = now.toISOString().slice(0, 10);
+  const dayKey = localDay(now);
   const hour = now.getHours();
 
-  db.stats.totalPlays += 1;
+  if (newPlay) db.stats.totalPlays += 1;
   db.stats.totalSeconds += sec;
-  db.stats.dailyMinutes[dayKey] = (db.stats.dailyMinutes[dayKey] || 0) + Math.round(sec / 60);
-  db.stats.hourlyCounts[hour] = (db.stats.hourlyCounts[hour] || 0) + 1;
+  db.stats.dailyMinutes[dayKey] = (db.stats.dailyMinutes[dayKey] || 0) + sec / 60;
+  if (newPlay) db.stats.hourlyCounts[hour] = (db.stats.hourlyCounts[hour] || 0) + 1;
 
   const existing = db.stats.tracks[track.id];
   db.stats.tracks[track.id] = {
@@ -821,7 +805,7 @@ export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: nu
     album: track.album,
     thumbnail: track.thumbnail,
     source: track.source,
-    count: (existing?.count || 0) + 1,
+    count: (existing?.count || 0) + Number(newPlay),
     totalSec: (existing?.totalSec || 0) + sec,
     lastPlayedAt: Date.now(),
   };
@@ -962,8 +946,8 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
     return db.blockedArtists;
   });
 
-  ipcMain.handle('db:recordStats', (_e, track: PersistedTrack, seconds?: number) => {
-    return recordTrackPlayStats(track, seconds);
+  ipcMain.handle('db:recordStats', (_e, track: PersistedTrack, seconds?: number, newPlay = true) => {
+    return recordTrackPlayStats(track, seconds, newPlay);
   });
 
   ipcMain.handle('db:getStats', () => {
@@ -999,6 +983,28 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
 
   ipcMain.handle('db:deleteLyricsAlignment', (_e, trackId: string) => {
     return deleteLyricsAlignment(trackId);
+  });
+
+  const filters = [{ name: 'ArchiveTune History', extensions: ['json'] }];
+  ipcMain.handle('db:backupHistory', async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog({ filters, defaultPath: 'ArchiveTune-History.json' });
+    if (canceled || !filePath) return false;
+    await fs.promises.writeFile(filePath, encodeHistory(getDb()));
+    return true;
+  });
+  ipcMain.handle('db:restoreHistory', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({ filters, properties: ['openFile'] });
+    if (canceled || !filePaths.length) return null;
+    const restored = decodeHistory(await fs.promises.readFile(filePaths[0], 'utf8'));
+    const choice = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Replace history'],
+      defaultId: 0, cancelId: 0, message: 'Replace local stats and recent history with this backup?' });
+    if (choice.response !== 1) return null;
+    const db = getDb();
+    const previous = { stats: db.stats, history: db.history };
+    Object.assign(db, restored);
+    try { persistDb(true, true); }
+    catch (error) { Object.assign(db, previous); throw error; }
+    return restored;
   });
 
   ipcMain.handle('db:exportBackup', async () => {

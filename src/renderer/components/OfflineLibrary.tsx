@@ -3,7 +3,7 @@ import { Download, HardDrive, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 import type { Track } from '../types/electron';
-import { acousticAuditFilters, matchesAcousticAuditFilter, type AcousticAuditFilter } from '../../shared/acousticAudit';
+import { canUpgrade, acousticAuditFilters, matchesAcousticAuditFilter, type AcousticAuditFilter } from '../../shared/acousticAudit';
 import type { DownloadAuditStatus } from '../../shared/localAudioAnalysis';
 
 type Entry = Awaited<ReturnType<typeof window.electronAPI.offline.list>>[number];
@@ -50,6 +50,20 @@ export default function OfflineLibrary({ query }: { query: string }) {
   };
   const visible = entries.filter(e => matchesAcousticAuditFilter(filter, e.audit?.verdict)
     && `${e.track.title} ${e.track.artist}`.toLowerCase().includes(query.toLowerCase()));
+  const eligible = visible.filter(e => canUpgrade(e.audit?.verdict));
+  const [progress, setProgress] = useState('');
+  const upgrade = async (items: Entry[]) => {
+    let upgraded = 0, failed = 0;
+    for (const [i, entry] of items.entries()) {
+      setProgress(`Checking ${i + 1} of ${items.length} · ${entry.track.title}`);
+      try {
+        if (await window.electronAPI.offline.upgrade(entry.track.id)) upgraded++;
+      } catch { failed++; }
+    }
+    await load();
+    setProgress('');
+    useUIStore.getState().pushToast(`${upgraded} upgraded · ${items.length - upgraded - failed} unchanged · ${failed} failed`, failed ? 'error' : 'info');
+  };
   const local = (e: Entry): Track => ({ ...e.track, source: 'local', path: e.filePath });
   const play = (index: number) => {
     const tracks = visible.map(local);
@@ -74,10 +88,16 @@ export default function OfflineLibrary({ query }: { query: string }) {
     </div>
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <button onClick={() => void updateAudit()} disabled={auditPending || (!scanning && entries.length === 0)}
+        <button onClick={() => void updateAudit()} disabled={!!progress || auditPending || (!scanning && entries.length === 0)}
           className="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary disabled:opacity-40">
           {scanning ? 'Cancel Scan' : 'Audit Downloads'}
         </button>
+        <button disabled={!!progress || scanning || auditPending || !eligible.length || !!busy}
+          onClick={() => void upgrade(eligible)} title="Check visible downloads with an exact ISRC. Only verified Hi-Res FLAC replaces the original."
+          className="rounded-full bg-primary/15 text-primary px-3 py-1.5 text-xs font-bold disabled:opacity-40">
+          Upgrade Fake/Lossy to Hi-Res ({eligible.length})
+        </button>
+        {progress && <span role="status" className="text-xs">{progress}</span>}
         {audit && audit.phase !== 'idle' && <p role="status" className="text-sm text-on-surface-variant">
           {scanning && <progress className="mr-2 h-1 w-20 align-middle accent-primary" aria-label="Audit progress" value={audit.scanned} max={audit.total} />}
           {audit.phase === 'cancelled' ? 'Scan cancelled · ' : ''}
@@ -102,7 +122,10 @@ export default function OfflineLibrary({ query }: { query: string }) {
         {entry.audit.verdict}
       </span>}
       <span className="text-xs text-on-surface-variant">{(entry.bytes / 1024 / 1024).toFixed(1)} MB</span>
-      <button onClick={() => void remove(entry)} disabled={busy === entry.track.id} aria-label={`Remove offline copy of ${entry.track.title}`} className="p-3 rounded-full hover:bg-error/15 text-on-surface-variant disabled:opacity-40"><Trash2 size={16} /></button>
+      {canUpgrade(entry.audit?.verdict) && <button disabled={!!progress || scanning || auditPending || !!busy || !entry.track.isrc}
+        title={entry.track.isrc ? 'Check for verified Hi-Res FLAC' : 'Exact ISRC required'}
+        onClick={() => void upgrade([entry])} className="text-xs font-bold text-primary disabled:opacity-40">Upgrade</button>}
+      <button onClick={() => void remove(entry)} disabled={!!progress || busy === entry.track.id} aria-label={`Remove offline copy of ${entry.track.title}`} className="p-3 rounded-full hover:bg-error/15 text-on-surface-variant disabled:opacity-40"><Trash2 size={16} /></button>
     </div>)}</div> : <div className="py-16 text-center text-on-surface-variant"><Download size={32} className="mx-auto mb-4 opacity-50" /><p className="font-semibold">{entries.length || query ? 'No matching saved tracks' : 'No saved tracks'}</p>{entries.length === 0 && <p className="text-sm mt-2">Select "Save Offline" from the track menu.</p>}</div>}
   </section>;
 }

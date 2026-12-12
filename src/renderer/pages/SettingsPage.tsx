@@ -93,9 +93,9 @@ const PLAYER_STYLES: Array<{ id: PlayerStyleId; name: string; desc: string }> = 
 
 const AUTOMIX_MODES: Array<{ id: AutomixMode; label: string; desc: string }> = [
   { id: 'auto', label: 'Smart Auto', desc: 'BPM/Intro-Outro analysis (automatic transition matching)' },
-  { id: 'dj_blend', label: 'DJ Equal-Power + Filter', desc: 'Smooth crossfade with low-pass filter' },
-  { id: 'filter_ride', label: 'Filter Ride', desc: 'Gentle bass cut on outgoing track' },
-  { id: 'equal_power', label: 'Equal-Power Fade', desc: 'Even S-curve crossfade' },
+  { id: 'dj_blend', label: 'EQ Bass-Swap', desc: 'Exchange bass on compatible beats, otherwise sweep the filter' },
+  { id: 'filter_ride', label: 'Filter-Ride', desc: 'Gentle bass cut on outgoing track' },
+  { id: 'equal_power', label: 'Smooth Blend', desc: 'Even S-curve crossfade' },
   { id: 'gapless', label: 'Pure Gapless', desc: 'No overlap, zero gap' },
 ];
 
@@ -1376,7 +1376,7 @@ export default function SettingsPage() {
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-on-surface-variant mb-2 block">AutoMix transition mode</label>
+                    <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Smart DJ crossfade curve</label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                       {AUTOMIX_MODES.map((m) => (
                         <button
@@ -1464,7 +1464,7 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
                       { label: 'Gapless album playback', desc: 'Seamless transitions', val: gaplessAlbum, fn: () => setGaplessAlbum(!gaplessAlbum) },
-                      { label: 'Normalization (dynaudnorm)', desc: 'Volume leveling', val: normalization, fn: () => void toggleNormalization(!normalization) },
+                      { label: 'Auto-LUFS (−14 LUFS)', desc: 'Target −14 LUFS with a −1.5 dB true peak ceiling', val: normalization, fn: () => void toggleNormalization(!normalization) },
                       { label: 'Audio compressor', desc: 'Soft peak limiter', val: audioCompressor, fn: () => setDspOption({ audioCompressor: !audioCompressor }) },
                       { label: 'Smooth volume curve', desc: 'Finer control at low volume', val: exponentialVolume, fn: () => setDspOption({ exponentialVolume: !exponentialVolume }) },
                       { label: 'Skip silence', desc: 'Trim quiet pauses at start and end', val: silenceSkip, fn: () => setDspOption({ silenceSkip: !silenceSkip }) },

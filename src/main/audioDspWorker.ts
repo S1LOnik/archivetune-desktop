@@ -14,7 +14,7 @@ port.on('message', ({ id, job }: AudioDspRequest) => {
     }
     const { samples, sampleRate } = job;
     const result = job.kind === 'audit'
-      ? runAcousticAuditFft(samples, sampleRate)
+      ? runAcousticAuditFft(samples, sampleRate, job.requireRust)
       : analyzeAutoMixFeatures(samples, sampleRate, job.fftSize);
     if (job.kind === 'audit' && !job.verdictOnly && 'verdict' in result) {
       result.spectrogram = nativePcmSpectrogram(samples, sampleRate, job.startSec)

@@ -67,8 +67,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deletePlaylist: (playlistId: string) => ipcRenderer.invoke('db:deletePlaylist', playlistId),
     toggleBlockArtist: (artistName: string) =>
       ipcRenderer.invoke('db:toggleBlockArtist', artistName),
-    recordStats: (track: unknown, seconds?: number) =>
-      ipcRenderer.invoke('db:recordStats', track, seconds),
+    backupHistory: () => ipcRenderer.invoke('db:backupHistory'),
+    restoreHistory: () => ipcRenderer.invoke('db:restoreHistory'),
+    recordStats: (track: unknown, seconds?: number, newPlay = true) =>
+      ipcRenderer.invoke('db:recordStats', track, seconds, newPlay),
     getStats: () => ipcRenderer.invoke('db:getStats'),
     resetStats: () => ipcRenderer.invoke('db:resetStats'),
     exportBackup: () => ipcRenderer.invoke('db:exportBackup'),
@@ -85,6 +87,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     clear: () => ipcRenderer.invoke('cache:clear'),
   },
   offline: {
+    upgrade: (id: string) => ipcRenderer.invoke('offline:upgrade', id),
     list: () => ipcRenderer.invoke('offline:list'),
     find: (id: string) => ipcRenderer.invoke('offline:find', id),
     save: (track: unknown) => ipcRenderer.invoke('offline:save', track),
@@ -94,6 +97,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
   },
   smartDjBackground: {
+    autoSet: (profile: string) => ipcRenderer.invoke('smartDjBackground:autoSet', profile),
     status: () => ipcRenderer.invoke('smartDjBackground:status'),
     setEnabled: (enabled: boolean) => ipcRenderer.invoke('smartDjBackground:setEnabled', enabled),
   },

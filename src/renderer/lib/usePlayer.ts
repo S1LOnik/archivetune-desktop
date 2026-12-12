@@ -339,7 +339,6 @@ export function usePlayer() {
         if (ui.listenBrainzEnabled) {
           api.desktop?.listenBrainzNowPlaying(presencePayload).catch(() => {});
         }
-        api.db?.recordStats(track, 0).catch(() => {});
 
         // Broadcast Listen Together if host
         const togetherRole = useAccountsStore.getState().together.role;
@@ -659,6 +658,8 @@ function buildLocalSnapshot(): Omit<PlaybackState, 'deviceId' | 'deviceName' | '
 }
 
 interface ActivePlaySession {
+  track: Track;
+  recordedSec: number;
   eventUuid: string;
   songId: string;
   startedAtMs: number;
@@ -666,6 +667,35 @@ interface ActivePlaySession {
   lastTickMs: number;
   thresholdReached: boolean;
   songMeta: ConnectStatsSongMeta;
+}
+
+function startPlaySession(currentTrack: Track): ActivePlaySession {
+  return {
+    track: currentTrack,
+    recordedSec: 0,
+    eventUuid: crypto.randomUUID(),
+    songId: currentTrack.id,
+    startedAtMs: Date.now(),
+    accumulatedPlayMs: 0,
+    lastTickMs: Date.now(),
+    thresholdReached: false,
+    songMeta: {
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album ?? null,
+      thumbnailUrl: currentTrack.thumbnail ?? null,
+      durationMs: Math.max(0, Math.round((currentTrack.duration || 0) * 1000)),
+      source: currentTrack.source,
+    },
+  };
+}
+
+function recordLocalTime(session: ActivePlaySession, final = false) {
+  const seconds = Math.floor(session.accumulatedPlayMs / 1000);
+  const delta = seconds - session.recordedSec;
+  if (seconds < 10 || delta < 1 || (!final && session.recordedSec && delta < 15)) return;
+  window.electronAPI.db.recordStats(session.track, delta, !session.recordedSec).catch(() => {});
+  session.recordedSec = seconds;
 }
 
 const lastAttemptMeta: { track: Track | null; startedAtMs: number; retryCount: number } = {
@@ -697,6 +727,7 @@ export function usePlayerEvents() {
     playSessionRef.current = null;
     lastTrackIdRef.current = null;
     if (!session) return;
+    recordLocalTime(session, true);
     if (session.accumulatedPlayMs >= 10_000) {
       window.electronAPI?.stats
         ?.recordEvent({
@@ -721,23 +752,7 @@ export function usePlayerEvents() {
     if (lastTrackIdRef.current === currentTrack.id) return;
 
     finalizePlaySession();
-    playSessionRef.current = {
-      eventUuid: crypto.randomUUID(),
-      songId: currentTrack.id,
-      startedAtMs: Date.now(),
-      accumulatedPlayMs: 0,
-      lastTickMs: Date.now(),
-      thresholdReached: false,
-      songMeta: {
-        title: currentTrack.title,
-        artist: currentTrack.artist,
-        album: currentTrack.album ?? null,
-        thumbnailUrl: currentTrack.thumbnail ?? null,
-        durationMs: Math.max(0, Math.round((currentTrack.duration || 0) * 1000)),
-        source: currentTrack.source,
-      },
-    };
-
+    playSessionRef.current = startPlaySession(currentTrack);
     lastTrackIdRef.current = currentTrack.id;
   }, [
     currentTrack?.id,
@@ -806,7 +821,6 @@ export function usePlayerEvents() {
       useConnectStore.getState().fetchStatsSummary();
     });
 
-    let lastStatsTick = 0;
     let lastSystemPositionTick = 0;
     const publishMode = () => { const { shuffle, repeat } = usePlayerStore.getState(); api.desktop?.updatePlaybackMode({ shuffle, repeat }); };
     publishMode();
@@ -853,13 +867,18 @@ export function usePlayerEvents() {
       if (automixing !== store.automixing) update.automixing = automixing;
       if (Object.keys(update).length) usePlayerStore.setState(update);
 
-      // Accumulate real play time for Unified Listening Stats
+      // Repeating the same track does not retrigger the track-change effect.
+      if (!playSessionRef.current && info.isPlaying && store.currentTrack) {
+        playSessionRef.current = startPlaySession(store.currentTrack);
+        lastTrackIdRef.current = store.currentTrack.id;
+      }
       const session = playSessionRef.current;
       if (session && info.isPlaying) {
         const now = Date.now();
         const delta = Math.max(0, Math.min(2000, now - session.lastTickMs));
         session.lastTickMs = now;
         session.accumulatedPlayMs += delta;
+        recordLocalTime(session);
         const thresholdMs = Math.min(
           30_000,
           Math.max(10_000, (session.songMeta.durationMs || 60_000) / 2)
@@ -892,13 +911,6 @@ export function usePlayerEvents() {
 
       const track = store.currentTrack;
       if (track && info.isPlaying) {
-        // Periodic listening stats update every 15s of playback
-        const now = Date.now();
-        if (now - lastStatsTick >= 15000) {
-          lastStatsTick = now;
-          api.db?.recordStats(track, 15).catch(() => {});
-        }
-
         // Scrobble at 50% or 120s
         if (
           info.duration > 30 &&

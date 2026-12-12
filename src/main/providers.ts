@@ -21,6 +21,7 @@ import { canSwapRecording, recordingVersionTokens } from '../shared/recordingVer
 import { isSoundCloudTrackId, soundCloudTrackId } from '../shared/soundcloudTrackId';
 
 export interface MultiTrackCandidate {
+  isrc?: string;
   id: string;
   title: string;
   artist: string;
@@ -211,7 +212,8 @@ export async function searchTidal(query: string, limit = 10): Promise<MultiTrack
         return {
           id: `tidal:${item.id}`,
           externalId: String(item.id),
-          title: item.title || 'Unknown',
+          isrc: item.isrc,
+          title: [item.title, item.version || item.title_version].filter(Boolean).join(" ") || 'Unknown',
           artist: item.artist?.name || item.artists?.map((a: any) => a.name).join(', ') || 'Unknown',
           album: item.album?.title,
           duration: item.duration || 0,
@@ -271,7 +273,8 @@ export async function searchQobuz(query: string, limit = 8): Promise<MultiTrackC
       return tracks.slice(0, limit).map((t: any) => ({
         id: `qobuz:${t.id}`,
         externalId: String(t.id),
-        title: t.title || 'Unknown',
+        isrc: t.isrc,
+        title: [t.title, t.version || t.title_version].filter(Boolean).join(" ") || 'Unknown',
         artist: t.performer?.name || t.artist?.name || 'Unknown',
         album: t.album?.title,
         duration: t.duration || 0,
@@ -286,9 +289,9 @@ export async function searchQobuz(query: string, limit = 8): Promise<MultiTrackC
   return [];
 }
 
-export async function resolveQobuzStream(trackId: string): Promise<string | null> {
+export async function resolveQobuzStream(trackId: string, hiRes = false): Promise<string | null> {
   const cleanId = trackId.replace(/^qobuz:/, '');
-  const qSetting = getDb().settings.qobuzQuality || 'LOSSLESS';
+  const qSetting = hiRes ? 'HI_RES_192' : getDb().settings.qobuzQuality || 'LOSSLESS';
   const qualityCode = qSetting === 'HI_RES_192' ? '27' : qSetting === 'LOSSLESS' ? '6' : '5';
 
   for (const base of QOBUZ_ENDPOINTS) {
@@ -314,7 +317,8 @@ export async function searchDeezer(query: string, limit = 10): Promise<MultiTrac
   return data.data.map((t: any) => ({
     id: `deezer:${t.id}`,
     externalId: String(t.id),
-    title: t.title || 'Unknown',
+    isrc: t.isrc,
+    title: [t.title, t.version || t.title_version].filter(Boolean).join(" ") || 'Unknown',
     artist: t.artist?.name || 'Unknown',
     album: t.album?.title,
     duration: t.duration || 0,
@@ -328,7 +332,7 @@ export async function searchDeezer(query: string, limit = 10): Promise<MultiTrac
 
 export async function resolveDeezerStream(trackId: string, losslessOnly = false): Promise<string | null> {
   const cleanId = trackId.replace(/^deezer:/, '');
-  const format = getDb().settings.deezerQuality || 'FLAC';
+  const format = losslessOnly ? 'FLAC' : getDb().settings.deezerQuality || 'FLAC';
   for (const resolver of DEEZER_RESOLVERS) {
     const res = await httpRequestJson<any>(`${resolver}?id=${cleanId}&format=${format}`, { timeoutMs: 6000 });
     if (res?.url) return res.url;
@@ -1084,4 +1088,8 @@ export function setupProvidersIPC(): void {
   ipcMain.handle('providers:checkLatencies', async () => {
     return checkAllProviderLatencies();
   });
+}
+
+export function deezerRecording(id: string) {
+  return httpRequestJson<{ id: number; isrc?: string }>(`https://api.deezer.com/track/${id}`, { timeoutMs: 4000 });
 }

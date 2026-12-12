@@ -496,14 +496,14 @@ class DualDeckMpvPlayer {
       filters.push(`lavfi=[${eqParts}]`);
     }
 
-    // 7. Loudness Normalization & Audio Compressor (pear-desktop port)
-    if (this.normalizationEnabled) {
-      filters.push('lavfi=[dynaudnorm=f=150:g=15:p=0.95]');
-    }
+    // Normalize after compression so makeup gain cannot raise the peak again.
     if (this.compressorEnabled) {
       filters.push('lavfi=[acompressor=threshold=-18dB:ratio=3:attack=20:release=250:makeup=2]');
     }
 
+    if (this.normalizationEnabled) {
+      filters.push('lavfi=[loudnorm=I=-14:TP=-1.5:LRA=11]');
+    }
     return filters.join(',');
   }
 

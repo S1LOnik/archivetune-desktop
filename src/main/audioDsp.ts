@@ -376,7 +376,7 @@ function tryAuditAcousticWasm(
   };
 }
 
-export function runAcousticAuditFft(samples: Float32Array, sampleRate: number): AcousticAuditReport {
+export function runAcousticAuditFft(samples: Float32Array, sampleRate: number, requireRust = false): AcousticAuditReport {
   const instance = loadWasm();
   if (instance) {
     try {
@@ -389,6 +389,7 @@ export function runAcousticAuditFft(samples: Float32Array, sampleRate: number): 
     }
   }
 
+  if (requireRust) throw new Error('Rust acoustic audit unavailable');
   return runAcousticAuditFftFallback(samples, sampleRate);
 }
 

@@ -179,3 +179,7 @@ export function formatAcousticAuditViewModel(
     rollOffValue,
   };
 }
+
+export function canUpgrade(verdict?: DownloadVerdict): boolean {
+  return verdict === 'Lossy' || verdict === 'Downgraded' || verdict === 'Upsampled or Fake FLAC';
+}

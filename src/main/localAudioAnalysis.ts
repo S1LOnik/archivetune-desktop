@@ -3,7 +3,8 @@ import { audioFileStamp } from './audioFileIdentity';
 import { downloadVerdict, type AcousticAuditVerdict, type DownloadAudit } from '../shared/acousticAudit';
 import { ipcMain } from 'electron';
 import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjCandidate } from './backgroundAudioAnalysis';
-import { analyzeAudioForAutomix, auditTrackAcousticQuality, hasLocalAutomixAnalysis, localAudioIdentity } from './automix';
+import { autoSet, profiles, type Profile } from '../shared/autoSet';
+import { getAutomixAnalysis, analyzeAudioForAutomix, auditTrackAcousticQuality, hasLocalAutomixAnalysis, localAudioIdentity } from './automix';
 import { getDb, updateSettings } from './db';
 import { getOfflineLibrary, type OfflineEntry } from './offline';
 import { getPlaybackCache } from './playbackCache';
@@ -63,6 +64,23 @@ export function setupLocalAudioAnalysisIPC(readPlaying: () => boolean): void {
   ipcMain.handle('offline:auditStatus', () => downloadAudit.getStatus());
   ipcMain.handle('offline:startAudit', () => downloadAudit.start());
   ipcMain.handle('offline:cancelAudit', () => downloadAudit.cancel());
+  ipcMain.handle('smartDjBackground:autoSet', async (_event, profile: Profile) => {
+    if (!Object.hasOwn(profiles, profile)) throw new Error('Invalid Auto-Set');
+    const files = [...getOfflineLibrary().list(),
+      ...getDb().localTracks.map(track => ({ track, filePath: track.path })),
+      ...getPlaybackCache().list()];
+    const seen = new Set<string>();
+    const pool = [];
+    for (const [i, { track, filePath }] of files.entries()) {
+      if (i % 32 === 0) await yieldToPlayer();
+      if (!filePath || seen.has(track.id)) continue;
+      const analysis = getAutomixAnalysis(track.id);
+      if (!analysis?.isUsable || !analysis.localFileIdentity || analysis.localFileIdentity !== localAudioIdentity(filePath)) continue;
+      seen.add(track.id);
+      pool.push({ ...analysis, track: { ...track, path: filePath, source: 'local' } });
+    }
+    return autoSet(profile, pool).map(item => item.track);
+  });
   ipcMain.handle('smartDjBackground:status', () => smartDjPreAnalyzer.getStatus());
   ipcMain.handle('smartDjBackground:setEnabled', (_event, enabled: boolean) => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid background analysis setting');

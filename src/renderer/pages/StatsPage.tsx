@@ -1,3 +1,5 @@
+import WrappedOverview from '../components/WrappedOverview';
+import { wrapped, type ListeningStats } from '../../shared/wrapped';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -10,8 +12,6 @@ import {
   Music2,
   Disc3,
   User,
-  Flame,
-  Trophy,
   Trash2,
   Play,
   Pause,
@@ -106,8 +106,8 @@ export default function StatsPage() {
   const statsSummary = useConnectStore((s) => s.statsSummary);
   const fetchStatsSummary = useConnectStore((s) => s.fetchStatsSummary);
   const [syncing, setSyncing] = useState(false);
-  const [statsTab, setStatsTab] = useState<'unified' | 'local'>('unified');
-  const [localStats, setLocalStats] = useState<any | null>(null);
+  const [statsTab, setStatsTab] = useState<'unified' | 'local'>('local');
+  const [localStats, setLocalStats] = useState<ListeningStats | null>(null);
 
   const handleTrackActivate = (track: Track) => {
     if (isLoading && currentTrackId === track.id) return;
@@ -144,9 +144,9 @@ export default function StatsPage() {
   };
 
   useEffect(() => {
-    fetchStatsSummary();
-    void loadLocalStats();
-  }, [fetchStatsSummary]);
+    if (statsTab === 'unified') void fetchStatsSummary();
+    else void loadLocalStats();
+  }, [statsTab, fetchStatsSummary]);
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -169,20 +169,9 @@ export default function StatsPage() {
     recentEvents: [],
   };
 
-  const trackEntries = Object.values(localStats?.tracks || {}) as any[];
-  const localTopTracks = [...trackEntries].sort((a, b) => b.count - a.count).slice(0, 12);
-  const artistTotals = new Map<string, number>();
-  for (const t of trackEntries) {
-    artistTotals.set(t.artist, (artistTotals.get(t.artist) || 0) + t.count);
-  }
-  const localTopArtists = Array.from(artistTotals.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8);
-  const hourly: number[] = Array.isArray(localStats?.hourlyCounts)
-    ? localStats.hourlyCounts
-    : new Array(24).fill(0);
-  const maxHour = Math.max(1, ...hourly);
-  const totalMins = Math.round((localStats?.totalSeconds || 0) / 60);
+  const data = localStats && wrapped(localStats);
+  const localTopTracks = data?.tracks ?? [];
+  const localTopArtists = data?.artists ?? [];
 
   return (
     <div className="screen screen-settings space-y-6 pb-20">
@@ -190,11 +179,11 @@ export default function StatsPage() {
         <div>
           <h1 className="flex items-center gap-2.5">
             <BarChart3 className="text-primary" size={24} />
-            Listening Stats
+            {statsTab === 'local' ? 'ArchiveTune Wrapped' : 'Listening Stats'}
           </h1>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            Unified history (Desktop + Android Connect) and local hourly activity
-            {summary.lastSyncAtMs ? ` · Synced: ${formatDateTime(summary.lastSyncAtMs)}` : ''}
+            {statsTab === 'local' ? 'Your listening history on this device' : 'Unified history (Desktop + Android Connect)'}
+            {statsTab === 'unified' && summary.lastSyncAtMs ? ` · Synced: ${formatDateTime(summary.lastSyncAtMs)}` : ''}
           </p>
         </div>
 
@@ -218,7 +207,7 @@ export default function StatsPage() {
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Hourly (Local)
+              Wrapped (Local)
             </button>
           </div>
 
@@ -234,6 +223,7 @@ export default function StatsPage() {
           ) : (
             <button
               onClick={async () => {
+                if (!window.confirm('Reset all local listening stats?')) return;
                 const reset = await window.electronAPI?.db?.resetStats?.();
                 setLocalStats(reset ?? null);
               }}
@@ -570,51 +560,7 @@ export default function StatsPage() {
         </>
       ) : (
         <>
-          {/* KPI Summary */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-5 rounded-3xl bg-gradient-to-br from-primary/25 to-surface-container">
-              <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Flame size={14} className="text-primary" /> Total Plays
-              </div>
-              <div className="text-3xl font-black text-on-surface mt-1">{localStats?.totalPlays || 0}</div>
-            </div>
-            <div className="p-5 rounded-3xl bg-surface-container">
-              <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Clock size={14} className="text-primary" /> Listening Time
-              </div>
-              <div className="text-3xl font-black text-on-surface mt-1">
-                {totalMins >= 60 ? `${Math.floor(totalMins / 60)}h ${totalMins % 60}m` : `${totalMins}m`}
-              </div>
-            </div>
-            <div className="p-5 rounded-3xl bg-surface-container">
-              <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Trophy size={14} className="text-amber-300" /> Top Artist
-              </div>
-              <div className="text-xl font-black text-on-surface mt-2 truncate">
-                {localTopArtists[0]?.[0] || 'No data yet'}
-              </div>
-            </div>
-          </div>
-
-          {/* Hourly Heatmap */}
-          <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-            <h2 className="text-sm font-bold text-on-surface">Hourly Activity</h2>
-            <div className="flex items-end gap-1.5 h-32 pt-4">
-              {hourly.map((val, hour) => {
-                const pct = Math.max(4, Math.round((val / maxHour) * 100));
-                return (
-                  <div key={hour} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-                    <div
-                      className="w-full rounded-t-md bg-primary/80 transition-all"
-                      style={{ height: `${pct}%` }}
-                      title={`${hour}:00 — ${val} ${val === 1 ? 'track' : 'tracks'}`}
-                    />
-                    <span className="text-[9px] text-on-surface-variant">{hour}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          {data && <WrappedOverview data={data} onRestore={setLocalStats} />}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <section className="p-5 rounded-3xl bg-surface-container space-y-3">

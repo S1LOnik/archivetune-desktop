@@ -7,7 +7,7 @@ import type { AutoMixFeatures } from './audioDsp';
 type AudioInput = { samples: Float32Array<ArrayBuffer>; sampleRate: number };
 export type AudioDspJob =
   | { kind: 'audit-file'; filePath: string; verdictOnly?: boolean }
-  | (AudioInput & { kind: 'audit'; startSec: number; verdictOnly?: boolean })
+  | (AudioInput & { kind: 'audit'; startSec: number; requireRust?: boolean; verdictOnly?: boolean })
   | (AudioInput & { kind: 'automix'; fftSize: number });
 
 type Result = { 'audit-file': AcousticAuditReport | null; audit: AcousticAuditReport; automix: AutoMixFeatures };

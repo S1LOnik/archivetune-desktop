@@ -337,7 +337,9 @@ declare global {
         savePlaylist: (playlist: PlaylistItem) => Promise<PlaylistItem[]>;
         deletePlaylist: (playlistId: string) => Promise<PlaylistItem[]>;
         toggleBlockArtist: (artistName: string) => Promise<string[]>;
-        recordStats: (track: Track, seconds?: number) => Promise<any>;
+        backupHistory: () => Promise<boolean>;
+        restoreHistory: () => Promise<{ stats: import('../../shared/wrapped').ListeningStats; history: Track[] } | null>;
+        recordStats: (track: Track, seconds?: number, newPlay?: boolean) => Promise<any>;
         getStats: () => Promise<any>;
         resetStats: () => Promise<any>;
         exportBackup: () => Promise<{ ok: boolean; filePath?: string }>;
@@ -352,6 +354,7 @@ declare global {
         clear: () => Promise<{ bytes: number; count: number; limitMB: number }>;
       };
       offline: {
+        upgrade: (id: string) => Promise<boolean>;
         find: (id: string) => Promise<{ filePath: string; track?: Track } | null>;
         list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number; audit?: DownloadAudit; acousticVerdict?: AcousticAuditVerdict }>>;
         save: (track: Track) => Promise<{ ok: boolean; error?: string }>;
@@ -361,6 +364,7 @@ declare global {
         cancelAudit: () => Promise<DownloadAuditStatus>;
       };
       smartDjBackground: {
+        autoSet: (profile: string) => Promise<Track[]>;
         status: () => Promise<SmartDjBackgroundStatus>;
         setEnabled: (enabled: boolean) => Promise<SmartDjBackgroundStatus>;
       };
