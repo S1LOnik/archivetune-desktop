@@ -24,29 +24,29 @@ export async function buildCheckoutUpdate(root: string, release: DesktopRelease,
 
   const requireCleanCheckout = async () => {
     if (await git('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none')) {
-      throw new Error('В рабочей копии Git есть локальные изменения. Сохраните их и повторите обновление.');
+      throw new Error('The Git working tree has uncommitted local changes. Please commit or stash them before updating.');
     }
   };
 
-  report('Проверка рабочей копии Git…');
+  report('Checking Git working tree…');
   await requireCleanCheckout();
   const head = await git('rev-parse', 'HEAD');
   const ref = `refs/archivetune-updater/${randomUUID()}`;
   try {
-    report(`Загрузка тега ${release.tag} из GitHub…`);
+    report(`Fetching tag ${release.tag} from GitHub…`);
     await git('fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
       `${DESKTOP_REPOSITORY_URL}.git`, `refs/tags/${release.tag}:${ref}`);
     const target = await git('rev-parse', `${ref}^{commit}`);
     const pkg = JSON.parse(await git('show', `${target}:package.json`));
     if (pkg.name !== 'archivetune-desktop' || pkg.version !== release.version) {
-      throw new Error('Версия приложения в теге Git не совпадает с версией релиза.');
+      throw new Error('App version in Git tag does not match the release version.');
     }
     if (await git('merge-base', head, target) !== head) {
-      throw new Error('Текущая ветка разошлась с релизом Git. Переключитесь на чистую ветку, которую можно обновить без слияния.');
+      throw new Error('Current branch has diverged from the Git release. Switch to a clean fast-forwardable branch.');
     }
     await requireCleanCheckout();
-    if (await git('rev-parse', 'HEAD') !== head) throw new Error('Рабочая копия Git изменилась во время загрузки.');
-    report('Обновление рабочей копии Git…');
+    if (await git('rev-parse', 'HEAD') !== head) throw new Error('The Git working tree changed during fetch.');
+    report('Updating Git working tree…');
     await git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', target);
 
     const npm = async (...args: string[]) => {
@@ -60,9 +60,9 @@ export async function buildCheckoutUpdate(root: string, release: DesktopRelease,
         maxBuffer: 8 * 1024 * 1024,
       });
     };
-    report('Установка зависимостей…');
+    report('Installing dependencies…');
     await npm('ci', '--include=dev');
-    report('Сборка ArchiveTune Desktop…');
+    report('Building ArchiveTune Desktop…');
     await npm('run', 'build');
   } finally {
     await git('update-ref', '-d', ref).catch(error => console.warn('Could not remove temporary updater ref:', error));
@@ -78,7 +78,7 @@ async function downloadAsset(asset: ReleaseAsset, destination: string, userAgent
   const githubHosts = ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'];
   if (!response.ok || !response.body || responseUrl.protocol !== 'https:' || !githubHosts.includes(responseUrl.hostname)) {
     await response.body?.cancel();
-    throw new Error(`Не удалось скачать файл релиза (HTTP ${response.status}).`);
+    throw new Error(`Failed to download release asset (HTTP ${response.status}).`);
   }
 
   const hash = createHash('sha256');
@@ -88,33 +88,33 @@ async function downloadAsset(asset: ReleaseAsset, destination: string, userAgent
     transform(chunk: Buffer, _encoding, callback) {
       received += chunk.length;
       if (received > asset.size) {
-        callback(new Error('Размер файла превышает размер, указанный в релизе.'));
+        callback(new Error('Downloaded file size exceeds the size reported by the release.'));
         return;
       }
       hash.update(chunk);
       const percent = Math.floor(received * 100 / asset.size);
       if (percent !== lastPercent) {
         lastPercent = percent;
-        report(`Загрузка ${asset.name}…`, percent);
+        report(`Downloading ${asset.name}…`, percent);
       }
       callback(null, chunk);
     },
   });
   await pipeline(Readable.fromWeb(response.body as ReadableStream<Uint8Array>), monitor, createWriteStream(destination, { flags: 'wx', mode: 0o600 }));
-  if (received !== asset.size) throw new Error('Загружен неполный файл релиза.');
+  if (received !== asset.size) throw new Error('Downloaded release file is incomplete.');
   if (asset.digest && `sha256:${hash.digest('hex')}` !== asset.digest.toLowerCase()) {
-    throw new Error('Контрольная сумма файла не совпадает с данными GitHub.');
+    throw new Error('Downloaded file checksum does not match GitHub metadata.');
   }
 }
 
 export async function installAppImage(image: string, asset: ReleaseAsset, userAgent: string, report: ReportProgress) {
   const original = await lstat(image);
-  if (!original.isFile()) throw new Error('Файл запущенного AppImage недоступен для замены.');
+  if (!original.isFile()) throw new Error('Running AppImage file cannot be replaced.');
   const staging = await mkdtemp(path.join(path.dirname(image), '.archivetune-update-'));
   const downloaded = path.join(staging, asset.name);
   try {
     await downloadAsset(asset, downloaded, userAgent, report);
-    report('Замена AppImage…');
+    report('Replacing AppImage…');
     await chmod(downloaded, original.mode & 0o777);
     await rename(downloaded, image);
     return image;
@@ -150,7 +150,7 @@ export async function installTarball(
   const extracted = path.join(staging, 'app');
   try {
     await downloadAsset(asset, archive, userAgent, report);
-    report('Распаковка релиза…');
+    report('Extracting release…');
     await mkdir(extracted);
     await run('tar', ['-xzf', archive, '-C', extracted, '--no-same-owner'], {
       timeout: 120_000,
@@ -170,7 +170,7 @@ export async function installTarball(
         return executable;
       }
     }
-    throw new Error('В архиве отсутствует исполняемый файл ArchiveTune.');
+    throw new Error('ArchiveTune executable is missing from the release archive.');
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(console.warn);
     throw error;

@@ -70,9 +70,9 @@ export interface SettingsPresetSnapshot {
 export const SETTINGS_PRESETS: SettingsPresetDefinition[] = [
   {
     id: 'minimal',
-    label: 'Минимал',
-    subtitle: 'Лёгкий интерфейс без лишних эффектов и секций',
-    badge: 'Быстро и чисто',
+    label: 'Minimal',
+    subtitle: 'Lightweight UI without extra visual effects or sections',
+    badge: 'Fast & clean',
     values: {
       playerStyle: 'bitchord',
       interfaceMotionPreset: 'smooth',
@@ -106,9 +106,9 @@ export const SETTINGS_PRESETS: SettingsPresetDefinition[] = [
   },
   {
     id: 'balanced',
-    label: 'Баланс',
-    subtitle: 'Оптимальная плавность, Smart DJ и все секции главной',
-    badge: 'По умолчанию',
+    label: 'Balanced',
+    subtitle: 'Optimal smoothness, Smart DJ, and all Home sections',
+    badge: 'Default',
     values: {
       playerStyle: 'flamingo',
       interfaceMotionPreset: 'balanced',
@@ -132,9 +132,9 @@ export const SETTINGS_PRESETS: SettingsPresetDefinition[] = [
   },
   {
     id: 'max',
-    label: 'Максимум фич',
-    subtitle: 'Motion Canvas, выраженное стекло, DJ Blend и EQ',
-    badge: 'Всё включено',
+    label: 'Max Features',
+    subtitle: 'Motion Canvas, full frosted glass, DJ Blend, and EQ',
+    badge: 'All-in',
     values: {
       playerStyle: 'v8_immersive',
       interfaceMotionPreset: 'bouncy',

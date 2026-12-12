@@ -1,4 +1,6 @@
+import type { DownloadFormat } from '../../shared/downloadAudio';
 import { create } from 'zustand';
+import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
 import type {
   Track,
   PlaylistItem,
@@ -23,6 +25,7 @@ import {
   toggleHomeSectionLayout,
 } from '../lib/homeSections';
 import type { HomeDensity, HomeLayout, HomeSectionId } from '../lib/homeSections';
+import { upsertToast } from '../../shared/toastDedupe';
 
 export type { Track, PlaylistItem, PlayerStyleId, AudioSourceId, AutomixMode, AutoMixPlan };
 export { generateMaterialYouScheme, extractPaletteFromArtwork, hexToRgb };
@@ -123,6 +126,9 @@ interface PlayerState {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
+  lyricsAudioAlignEnabled: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
   sponsorBlockEnabled: boolean;
   sponsorBlockCategories: string[];
   aiContentFilter: boolean;
@@ -250,7 +256,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsWordByWord: true,
   lyricsRomanize: true,
   lyricsTranslate: false,
-  lyricsTranslateLang: 'ru',
+  lyricsTranslateLang: 'en',
+  lyricsAudioAlignEnabled: true,
+  lyricsGithubEnabled: false,
+  lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
@@ -572,9 +581,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggleLike: (track) => {
     const currentLiked = get().likedSongs;
     const exists = currentLiked.some((t) => t.id === track.id);
+    const now = Date.now();
     const updated = exists
       ? currentLiked.filter((t) => t.id !== track.id)
-      : [{ ...track, likedAt: Date.now() }, ...currentLiked];
+      : [{ ...track, addedAt: now, likedAt: now }, ...currentLiked];
     set({ likedSongs: updated });
     window.electronAPI?.db?.toggleLike(track).then((res) => {
       if (res?.likedSongs) set({ likedSongs: res.likedSongs });
@@ -942,7 +952,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 
       await Promise.allSettled(tasks);
       if (forceAll) {
-        useUIStore.getState().pushToast('Библиотека синхронизирована (Spotify + YTM + SC)', 'info');
+        useUIStore.getState().pushToast('Library synced (Spotify + YTM + SC)', 'info');
       }
     } finally {
       set({ syncingAll: false });
@@ -1025,7 +1035,7 @@ interface UIState {
   listenBrainzEnabled: boolean;
   listenBrainzToken: string;
   showSmartSwitchToasts: boolean;
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   embedMetadataAndLyrics: boolean;
 
@@ -1065,6 +1075,7 @@ interface UIState {
 }
 
 let palettePropertiesRegistered = false;
+const toastDismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function applyThemeCssVars(
   theme: 'dark' | 'light' | 'amoled',
@@ -1176,7 +1187,7 @@ export const useUIStore = create<UIState>((set, get) => {
   listenBrainzEnabled: false,
   listenBrainzToken: '',
   showSmartSwitchToasts: true,
-  downloadFormat: 'flac',
+  downloadFormat: 'original',
   downloadPath: '',
   embedMetadataAndLyrics: true,
 
@@ -1282,15 +1293,28 @@ export const useUIStore = create<UIState>((set, get) => {
 
   pushToast: (message, kind = 'info') => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    set((s) => ({
-      toasts: [...s.toasts.slice(-4), { id, message, kind, timestamp: Date.now() }],
-    }));
-    setTimeout(() => {
-      get().dismissToast(id);
+    const now = Date.now();
+    let activeId = id;
+    set((s) => {
+      const next = upsertToast(s.toasts, { id, message, kind, timestamp: now });
+      activeId = next.activeId;
+      return { toasts: next.toasts };
+    });
+    const prevTimer = toastDismissTimers.get(activeId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
+      toastDismissTimers.delete(activeId);
+      get().dismissToast(activeId);
     }, 4500);
+    toastDismissTimers.set(activeId, timer);
   },
 
   dismissToast: (id) => {
+    const prevTimer = toastDismissTimers.get(id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      toastDismissTimers.delete(id);
+    }
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 
@@ -1354,7 +1378,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       listenBrainzEnabled: s.listenBrainzEnabled ?? false,
       listenBrainzToken: s.listenBrainzToken ?? '',
       showSmartSwitchToasts: s.showSmartSwitchToasts ?? true,
-      downloadFormat: s.downloadFormat ?? 'flac',
+      downloadFormat: s.downloadFormat ?? 'original',
       downloadPath: s.downloadPath ?? '',
       embedMetadataAndLyrics: s.embedMetadataAndLyrics ?? true,
     });
@@ -1401,7 +1425,10 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       lyricsWordByWord: s.lyricsWordByWord ?? true,
       lyricsRomanize: s.lyricsRomanize ?? true,
       lyricsTranslate: s.lyricsTranslate ?? false,
-      lyricsTranslateLang: s.lyricsTranslateLang ?? 'ru',
+      lyricsTranslateLang: s.lyricsTranslateLang ?? 'en',
+      lyricsAudioAlignEnabled: s.lyricsAudioAlignEnabled ?? true,
+      lyricsGithubEnabled: s.lyricsGithubEnabled ?? false,
+      lyricsGithubRepo: s.lyricsGithubRepo ?? DEFAULT_LYRICS_GITHUB_REPO,
       sponsorBlockEnabled: s.sponsorBlockEnabled ?? true,
       sponsorBlockCategories: s.sponsorBlockCategories ?? [
         'sponsor',

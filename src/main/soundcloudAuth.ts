@@ -13,6 +13,7 @@
 import { BrowserWindow, ipcMain, session } from 'electron';
 import https from 'https';
 import { getDb, saveDbImmediate, PersistedTrack } from './db';
+import { soundCloudTrackId } from '../shared/soundcloudTrackId';
 
 const SC_API = 'https://api-v2.soundcloud.com';
 const UA =
@@ -234,7 +235,7 @@ export function setupSoundCloudAuthIPC(): void {
       const authWin = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в SoundCloud — ArchiveTune Desktop',
+        title: 'Sign in to SoundCloud — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -376,7 +377,7 @@ export function setupSoundCloudAuthIPC(): void {
         }
         if (!resolved) {
           resolved = true;
-          resolve({ ok: false, error: 'Окно входа SoundCloud было закрыто.' });
+          resolve({ ok: false, error: 'SoundCloud sign-in window was closed.' });
         }
       });
 
@@ -439,7 +440,15 @@ export function setupSoundCloudAuthIPC(): void {
     try {
       const json = JSON.parse(raw);
       return (json.collection || [])
-        .map((c: any) => mapScTrack(c.track))
+        .map((c: any) => {
+          const track = mapScTrack(c?.track);
+          if (!track) return null;
+          const parsedDate = typeof c?.created_at === 'string' ? Date.parse(c.created_at) : NaN;
+          if (Number.isFinite(parsedDate) && parsedDate > 0) {
+            return { ...track, addedAt: parsedDate, likedAt: parsedDate };
+          }
+          return track;
+        })
         .filter(Boolean);
     } catch {
       return [];
@@ -508,7 +517,15 @@ export function setupSoundCloudAuthIPC(): void {
     try {
       const json = JSON.parse(raw);
       return (json.collection || [])
-        .map((c: any) => mapScTrack(c.track))
+        .map((c: any) => {
+          const track = mapScTrack(c?.track);
+          if (!track) return null;
+          const parsedDate = typeof c?.created_at === 'string' ? Date.parse(c.created_at) : NaN;
+          if (Number.isFinite(parsedDate) && parsedDate > 0) {
+            return { ...track, addedAt: parsedDate, likedAt: parsedDate };
+          }
+          return track;
+        })
         .filter(Boolean);
     } catch {
       return [];
@@ -521,7 +538,7 @@ export function setupSoundCloudAuthIPC(): void {
     const clientId = await getSoundCloudClientId();
     if (!token || !user || !clientId) return { ok: false };
 
-    const cleanId = scTrackId.replace(/^soundcloud:/, '');
+    const cleanId = soundCloudTrackId(scTrackId);
     const url = `${SC_API}/users/${user.id}/track_likes/${encodeURIComponent(cleanId)}?client_id=${encodeURIComponent(clientId)}`;
     const ok = await scHttpPostEmpty(url, like ? 'PUT' : 'DELETE', buildScAuthHeaders(token));
     return { ok };

@@ -16,7 +16,7 @@ export default function SpotifyNativeStatus() {
       const s = await window.electronAPI.spotify.nativeStatus();
       setState(s);
     } catch {
-      setError('Статус нативного движка недоступен');
+      setError('Native engine status unavailable');
     }
   };
 
@@ -30,11 +30,11 @@ export default function SpotifyNativeStatus() {
     try {
       const result = await window.electronAPI.spotify.nativeConnect();
       if (!result.ok) {
-        setError(result.error || 'Не удалось активировать нативный аудиопоток');
+        setError(result.error || 'Failed to activate native audio stream');
       }
       await refresh();
     } catch (e: any) {
-      setError(e.message || 'Ошибка проверки нативного соединения');
+      setError(e.message || 'Native connection check failed');
     } finally {
       setBusy(false);
     }
@@ -62,27 +62,25 @@ export default function SpotifyNativeStatus() {
           </div>
           <div>
             <h4 className="text-xs font-bold text-on-surface flex items-center gap-2">
-              Нативный Vorbis-движок (Librespot)
-              {isEnabled ? (
+              Spotify Vorbis Engine (Rust librespot)
+              {isEnabled && state?.connected ? (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold inline-flex items-center gap-1">
-                  <CheckCircle2 size={10} /> Активен
+                  <CheckCircle2 size={10} /> Active
                 </span>
               ) : (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                  Выключен
+                  {isEnabled ? 'Waiting for audio' : 'Disabled'}
                 </span>
               )}
             </h4>
             <p className="text-[11px] text-on-surface-variant">
-              {isEnabled
-                ? 'Прямое воспроизведение OGG Vorbis из Spotify CDN с автоматическим YouTube Fallback.'
-                : 'Прямой аудиопоток через Librespot без внешних перекодировок.'}
+              An eligible Spotify Premium session is required for 320 kbps Vorbis. If Spotify audio is unavailable, ArchiveTune checks YouTube for the same recording.
             </p>
           </div>
         </div>
 
         <button
-          disabled={busy || !state?.bundled}
+          disabled={busy || !state || (!isEnabled && !state.bundled)}
           onClick={isEnabled ? handleDisable : handleConnect}
           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50 ${
             isEnabled
@@ -93,23 +91,23 @@ export default function SpotifyNativeStatus() {
           {busy ? (
             <>
               <RefreshCw size={12} className="animate-spin" />
-              <span>Проверка...</span>
+              <span>Checking...</span>
             </>
           ) : isEnabled ? (
-            <span>Отключить</span>
+            <span>Disable</span>
           ) : (
             <>
               <Zap size={12} />
-              <span>Проверить и включить</span>
+              <span>Verify and Enable</span>
             </>
           )}
         </button>
       </div>
 
-      {(error || state?.lastError) && (
+      {(error || state?.lastError || (state && !state.bundled)) && (
         <div className="p-2.5 rounded-xl bg-red-500/10 text-red-300 text-xs flex items-center gap-2">
           <AlertCircle size={14} className="shrink-0" />
-          <span>{error || state?.lastError}</span>
+          <span>{error || state?.lastError || 'The Rust Spotify engine is missing from this build.'}</span>
         </div>
       )}
     </div>
