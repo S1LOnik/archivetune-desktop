@@ -12,7 +12,7 @@ const originalLoad = Module._load;
 const fakeElectron = {
   app: {
     getPath: () => tmpdir(),
-    getVersion: () => '16.6.14',
+    getVersion: () => require('../package.json').version,
     isPackaged: false,
   },
   dialog: {

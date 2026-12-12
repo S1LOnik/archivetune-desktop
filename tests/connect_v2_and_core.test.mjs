@@ -201,6 +201,7 @@ test('Connect v2 info advertises ranked endpoints, capabilities, and rejects ?to
     assert.equal(infoRes.status, 200);
     const info = await infoRes.json();
     assert.equal(info.protocolVersion, 2);
+    assert.equal(info.appVersion, require('../package.json').version);
     assert.ok(Array.isArray(info.endpoints) && info.endpoints.length >= 1);
     assert.equal(info.endpoints[0].kind, 'usb_adb');
     assert.equal(info.capabilities.crdtQueue, true);

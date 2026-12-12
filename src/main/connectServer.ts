@@ -6,6 +6,7 @@
  * remote control routing, and /api/connect/stats/sync.
  */
 
+import { version } from '../../package.json';
 import http from 'http';
 import dgram from 'dgram';
 import os from 'os';
@@ -492,7 +493,7 @@ export class ConnectServer {
         deviceId: this.config.deviceId,
         deviceName: this.config.deviceName,
         platform: 'desktop',
-        appVersion: '2.0.0',
+        appVersion: version,
         requiresPin: !trusted,
         autoTrustLocalNetwork: this.config.autoTrustLocalNetwork,
         endpoints: this.getRankedEndpoints(),
