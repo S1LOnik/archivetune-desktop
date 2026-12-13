@@ -235,6 +235,7 @@ export class DownloadAuditBatch<Entry extends AuditableOfflineEntry> {
 }
 
 export interface SmartDjSource {
+  lufs?: number;
   trackId: string;
   filePath: string;
   duration: number;

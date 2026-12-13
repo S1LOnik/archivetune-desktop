@@ -1,36 +1,94 @@
-import { isAbsolute } from 'node:path';
+import { SonicIndex, compactFeatures, levelEnergy, planInWorker, type SonicTrack } from './sonicIndex';
+import { isAbsolute, join } from 'node:path';
 import { cachedLyricsLookup } from './lyrics';
 import { libraryHealth, uniqueTracks, type AuditedTrack, type HealthTrack } from '../shared/libraryHealth';
 import { runAudioDsp } from './audioDspClient';
-import { ipcMain } from 'electron';
+import { app, ipcMain } from 'electron';
 import { DownloadAuditBatch, SmartDjPreAnalyzer, type SmartDjSource } from './backgroundAudioAnalysis';
-import { analyzeAudioForAutomix, auditTrackAcousticQuality, hasBackgroundAnalysis, readLocalIdentity, localAudioIdentity } from './automix';
-import { getDb, updateSettings } from './db';
+import { readBackgroundAnalysis, analyzeAudioForAutomix, auditTrackAcousticQuality, hasBackgroundAnalysis, readLocalIdentity, localAudioIdentity } from './automix';
+import { type PersistedTrack, getDb, updateSettings } from './db';
 import { getOfflineLibrary, type OfflineEntry } from './offline';
 import { getPlaybackCache } from './playbackCache';
 
 let isPlaying = () => false;
 
-function* listCandidates(): Iterable<SmartDjSource> {
-  for (const library of [getOfflineLibrary(), getPlaybackCache()]) {
-    for (const { track, filePath } of library.analysisEntries()) {
-      yield { trackId: track.id, filePath, duration: track.duration };
+function* listCandidates() {
+  for (const track of getDb().localTracks) {
+    if (track.source === 'local' && track.path && isAbsolute(track.path)) {
+      yield { track, filePath: track.path };
     }
+  }
+  for (const library of [getOfflineLibrary(), getPlaybackCache()]) yield* library.analysisEntries();
+}
+
+function* analysisSources(): Iterable<SmartDjSource> {
+  for (const { track, filePath } of listCandidates()) {
+    yield { trackId: track.id, filePath, duration: track.duration, lufs: track.levels?.track?.lufs };
   }
 }
 
 function availableSources() {
   const sources = new Map<string, SmartDjSource>();
-  // Folder imports use paths as IDs, individually added files use hashed IDs.
-  for (const track of getDb().localTracks) {
-    if (track.source === 'local' && track.path && isAbsolute(track.path)) {
-      sources.set(track.id, { trackId: track.id, filePath: track.path, duration: track.duration });
-    }
-  }
-  for (const entry of listCandidates()) {
+  for (const entry of analysisSources()) {
     if (!sources.has(entry.trackId)) sources.set(entry.trackId, entry);
   }
   return sources;
+}
+
+let indexPromise: Promise<SonicIndex | undefined> | undefined;
+function sonicIndex() {
+  return indexPromise ??= SonicIndex.open(join(app.getPath('userData'), 'sonic.sqlite'))
+    .catch(error => {
+      console.warn('Sonic index unavailable', error);
+      return undefined;
+    });
+}
+
+async function sonicLibrary() {
+  const index = await sonicIndex();
+  const blocked = new Set(getDb().blockedArtists);
+  const tracks = new Map<string, PersistedTrack>();
+  const pool: SonicTrack[] = [];
+  const files = [...listCandidates()];
+  for (let i = 0; i < files.length; i += 8) {
+    const batch = await Promise.all(files.slice(i, i + 8).map(async ({ track, filePath }) => {
+      if (blocked.has(track.artist.toLowerCase())) return;
+      const identity = await readLocalIdentity(filePath);
+      if (!identity) return;
+      let features = index?.get(track.id, identity);
+      if (!features) {
+        const cached = await readBackgroundAnalysis(track.id);
+        if (cached?.localFileIdentity === identity) features = compactFeatures(cached, track.levels?.track?.lufs);
+      }
+      const duration = features?.duration || track.duration;
+      if (duration > 0) return { track: { ...track, duration }, features };
+    }));
+    for (const row of batch) {
+      if (!row || tracks.has(row.track.id)) continue;
+      const { track, features } = row;
+      tracks.set(track.id, track);
+      pool.push({
+        ...features, id: track.id, artist: track.artist, duration: track.duration,
+        energy: features?.energy ?? levelEnergy(track.levels?.track?.lufs),
+      });
+    }
+  }
+  return { tracks, pool };
+}
+
+let planning = false;
+async function planTransition(start: string, end: string, minutes: number) {
+  if (planning) throw new Error('Already planning a transition');
+  if (typeof start !== 'string' || typeof end !== 'string' || start === end ||
+      !Number.isFinite(minutes) || minutes < 1 || minutes > 180) throw new Error('Invalid transition');
+  planning = true;
+  try {
+    const { tracks, pool } = await sonicLibrary();
+    const ids = await planInWorker(start, end, minutes, pool);
+    return ids.map(id => tracks.get(id)!);
+  } finally {
+    planning = false;
+  }
 }
 
 async function auditLibrary(loaded: HealthTrack[]) {
@@ -52,11 +110,19 @@ async function auditLibrary(loaded: HealthTrack[]) {
 }
 
 export const smartDjPreAnalyzer = new SmartDjPreAnalyzer({
-  list: listCandidates,
+  list: analysisSources,
   resolveIdentity: readLocalIdentity,
-  isAnalyzed: candidate => hasBackgroundAnalysis(candidate.trackId, candidate.identity),
-  analyze: async (candidate, signal) =>
-    !!await analyzeAudioForAutomix(candidate.trackId, candidate.filePath, candidate.duration, signal, true),
+  isAnalyzed: async candidate => {
+    const index = await sonicIndex();
+    return (!index || !!index.get(candidate.trackId, candidate.identity))
+      && hasBackgroundAnalysis(candidate.trackId, candidate.identity);
+  },
+  analyze: async (candidate, signal) => {
+    const result = await analyzeAudioForAutomix(candidate.trackId, candidate.filePath, candidate.duration, signal, true);
+    if (!result || signal.aborted || result.localFileIdentity !== candidate.identity) return false;
+    await (await sonicIndex())?.put(candidate.identity, compactFeatures(result, candidate.lufs));
+    return true;
+  },
   delay: () => isPlaying() ? 5000 : 1500,
 });
 
@@ -72,6 +138,12 @@ const downloadAudit = new DownloadAuditBatch<OfflineEntry>({
 
 export function setupLocalAudioAnalysisIPC(readPlaying: () => boolean): void {
   isPlaying = readPlaying;
+  ipcMain.handle('sonic:list', async () => {
+    const { tracks } = await sonicLibrary();
+    return Array.from(tracks.values(), ({ id, title, artist }) => ({ id, title, artist }));
+  });
+  ipcMain.handle('sonic:plan', (_event, start: string, end: string, minutes: number) =>
+    planTransition(start, end, minutes));
   smartDjPreAnalyzer.setEnabled(getDb().settings.smartDjBackgroundAnalysis === true);
   ipcMain.handle('offline:auditStatus', () => downloadAudit.getStatus());
   ipcMain.handle(

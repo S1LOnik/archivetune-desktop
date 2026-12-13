@@ -1,3 +1,4 @@
+import SonicTransitionDialog from './SonicTransitionDialog';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import React from 'react';
@@ -17,6 +18,7 @@ import { useUIStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 
 export default function QueueDrawer() {
+  const [sonicOpen, setSonicOpen] = React.useState(false);
   const { reducedMotion, panelTransition } = useInterfaceMotion();
   const { queueDrawerOpen, setQueueDrawerOpen, pushToast } = useUIStore();
   const {
@@ -101,6 +103,12 @@ export default function QueueDrawer() {
               </button>
             </div>
           </div>
+
+          <button onClick={() => setSonicOpen(true)}
+            className="mx-3 flex items-center justify-center gap-2 rounded-xl py-2 bg-primary/10 text-primary text-sm font-semibold">
+            <Disc3 size={16} /> Build a DJ transition
+          </button>
+          {sonicOpen && <SonicTransitionDialog close={() => setSonicOpen(false)} />}
 
           {/* Live Smart DJ Automix Plan Card */}
           {smartDjAutomix && automixPlan && (
