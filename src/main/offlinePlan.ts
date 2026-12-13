@@ -59,8 +59,13 @@ export function planOffline(db: CacheLibrary, entries: OfflineEntry[], protected
   const fetch: PersistedTrack[] = [];
   const evict: string[] = [];
   for (const { track, entry } of ordered) {
-    const size = entry?.bytes ?? estimate(track, db.settings);
-    const duration = track.duration > 0 ? track.duration : Math.max(1, Math.ceil(size / estimateAudioBytes(1, track.codec, track.bitrate)));
+    const size = entry && Number.isSafeInteger(entry.bytes) && entry.bytes >= 0
+      ? entry.bytes : estimate(track, db.settings);
+    if (!Number.isSafeInteger(size) || size < 0) {
+      if (entry && !protectedIds.has(track.id)) evict.push(track.id);
+      continue;
+    }
+    const duration = Number.isFinite(track.duration) && track.duration > 0 ? track.duration : Math.max(1, Math.ceil(size / estimateAudioBytes(1, track.codec, track.bitrate)));
     if (!protectedIds.has(track.id) && (size > (byteCap ?? Infinity) - bytes ||
         duration > (minutes ?? Infinity) * 60 - seconds)) {
       if (entry) evict.push(track.id);

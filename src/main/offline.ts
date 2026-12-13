@@ -43,7 +43,10 @@ export class OfflineLibrary {
     for (const name of fs.readdirSync(root)) {
       if (/^[a-f0-9]{64}\.part\.mka$/.test(name)) fs.rmSync(path.join(root, name), { force: true });
     }
-    try { this.entries = JSON.parse(fs.readFileSync(path.join(root, 'index.json'), 'utf8')); } catch { /* first run */ }
+    try {
+      const index = JSON.parse(fs.readFileSync(path.join(root, 'index.json'), 'utf8'));
+      if (index && typeof index === 'object' && !Array.isArray(index)) this.entries = index;
+    } catch { /* first run */ }
   }
   private key(id: string): string { return crypto.createHash('sha256').update(id).digest('hex'); }
   private persist(): void {

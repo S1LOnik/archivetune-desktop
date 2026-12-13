@@ -273,7 +273,7 @@ export function parseLRC(lrc: string): { lines: LyricLine[]; hasWordSync: boolea
     let explicitEnd = false;
     wordTagRe.lastIndex = 0;
     while ((match = wordTagRe.exec(content)) !== null) {
-      const time = parseTimeTagToSeconds(match[1]);
+      const time = Math.max(words.at(-1)?.startTime ?? lineStartTime, parseTimeTagToSeconds(match[1]));
       if (!hasInlineTag && match.index > 0) {
         words.push({ text: content.slice(0, match.index), startTime: lineStartTime, endTime: time });
       }
@@ -309,6 +309,7 @@ export function parseLRC(lrc: string): { lines: LyricLine[]; hasWordSync: boolea
       const lastWord = lines[i].words![lines[i].words!.length - 1];
       if (lines[i + 1].time > lastWord.startTime) {
         lastWord.endTime = Math.min(lastWord.startTime + 1.5, lines[i + 1].time);
+        lines[i].endTime = lastWord.endTime;
       }
     }
   }

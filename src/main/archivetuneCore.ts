@@ -317,8 +317,6 @@ interface FallbackCrdtOpId {
 interface FallbackCrdtItem {
   itemId: string;
   track: unknown;
-  updatedLamport: number;
-  updatedPeerId: string;
 }
 
 type FallbackCrdtOp =
@@ -326,12 +324,17 @@ type FallbackCrdtOp =
   | { op: 'move'; opId: FallbackCrdtOpId; itemId: string; afterItemId: string | null }
   | { op: 'remove'; opId: FallbackCrdtOpId; itemId: string };
 
+function compareQueueOps(a: FallbackCrdtOp, b: FallbackCrdtOp): number {
+  return a.opId.lamport - b.opId.lamport ||
+    (a.opId.peerId < b.opId.peerId ? -1 : a.opId.peerId > b.opId.peerId ? 1 : 0);
+}
+
 class FallbackQueueCrdtHandle implements QueueCrdtHandleLike {
   private readonly peerId: string;
   private lamport = 0;
   private items: FallbackCrdtItem[] = [];
   private seenOps = new Set<string>();
-  private tombstones = new Set<string>();
+  private operations: FallbackCrdtOp[] = [];
 
   constructor(peerId: string) {
     this.peerId = peerId;
@@ -403,54 +406,40 @@ class FallbackQueueCrdtHandle implements QueueCrdtHandleLike {
     if (!parsed || typeof parsed !== 'object' || !parsed.opId || typeof parsed.itemId !== 'string') {
       return false;
     }
-    const lamport = Number(parsed.opId.lamport);
-    const opPeerId = String(parsed.opId.peerId ?? '');
-    if (!Number.isFinite(lamport) || !opPeerId) {
+    const { lamport, peerId } = parsed.opId;
+    if (!Number.isSafeInteger(lamport) || lamport < 0 || typeof peerId !== 'string' || !peerId ||
+        !parsed.itemId || !['insert', 'move', 'remove'].includes(parsed.op) ||
+        (parsed.op === 'insert' && !('track' in parsed)) ||
+        (parsed.op !== 'remove' && parsed.afterItemId != null && typeof parsed.afterItemId !== 'string')) {
       return false;
     }
-    const opKey = `${lamport}:${opPeerId}`;
-    if (this.seenOps.has(opKey)) {
-      return false;
-    }
+    const opKey = `${lamport}:${peerId}`;
+    if (this.seenOps.has(opKey)) return false;
     this.seenOps.add(opKey);
-    if (lamport > this.lamport) {
-      this.lamport = lamport;
-    }
+    this.lamport = Math.max(this.lamport, lamport);
 
-    if (parsed.op === 'insert') {
-      this.tombstones.delete(parsed.itemId);
-      const item: FallbackCrdtItem = {
-        itemId: parsed.itemId,
-        track: parsed.track,
-        updatedLamport: lamport,
-        updatedPeerId: opPeerId,
-      };
-      this.placeItem(item, parsed.afterItemId);
-      return true;
+    // Replay late operations in the same total order on every replica.
+    const last = this.operations.at(-1);
+    this.operations.push(parsed);
+    if (last && compareQueueOps(parsed, last) < 0) {
+      this.operations.sort(compareQueueOps);
+      this.items = [];
+      for (const op of this.operations) this.applyOrdered(op);
+    } else {
+      this.applyOrdered(parsed);
     }
+    return true;
+  }
 
-    if (parsed.op === 'move') {
-      if (this.tombstones.has(parsed.itemId)) return true;
-      const existing = this.items.find((entry) => entry.itemId === parsed.itemId);
-      if (!existing) return true;
-      if (
-        lamport > existing.updatedLamport ||
-        (lamport === existing.updatedLamport && opPeerId >= existing.updatedPeerId)
-      ) {
-        existing.updatedLamport = lamport;
-        existing.updatedPeerId = opPeerId;
-        this.placeItem(existing, parsed.afterItemId);
-      }
-      return true;
+  private applyOrdered(op: FallbackCrdtOp): void {
+    if (op.op === 'insert') {
+      this.placeItem({ itemId: op.itemId, track: op.track }, op.afterItemId);
+    } else if (op.op === 'move') {
+      const item = this.items.find(entry => entry.itemId === op.itemId);
+      if (item) this.placeItem(item, op.afterItemId);
+    } else {
+      this.items = this.items.filter(entry => entry.itemId !== op.itemId);
     }
-
-    if (parsed.op === 'remove') {
-      this.tombstones.add(parsed.itemId);
-      this.items = this.items.filter((entry) => entry.itemId !== parsed.itemId);
-      return true;
-    }
-
-    return false;
   }
 
   public materializeJson(): string {

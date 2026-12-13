@@ -66,11 +66,21 @@ export class StatsStore {
       if (Array.isArray(parsed.events)) {
         for (const ev of parsed.events) {
           if (ev && typeof ev.eventUuid === 'string' && typeof ev.songId === 'string') {
-            this.eventsMap.set(ev.eventUuid, ev);
-            if (typeof ev.updatedAtMs === 'number' && ev.updatedAtMs > this.currentWatermark) {
-              this.currentWatermark = ev.updatedAtMs;
+            const existing = this.eventsMap.get(ev.eventUuid);
+            if (existing) {
+              existing.playTimeMs = Math.max(existing.playTimeMs, ev.playTimeMs);
+              existing.updatedAtMs = Math.max(existing.updatedAtMs, ev.updatedAtMs);
+            } else {
+              this.eventsMap.set(ev.eventUuid, ev);
             }
           }
+        }
+        // Legacy files can contain ties, but the sync cursor is exclusive.
+        const events = [...this.eventsMap.values()].sort((a, b) => a.updatedAtMs - b.updatedAtMs);
+        for (const event of events) {
+          const updated = Number.isSafeInteger(event.updatedAtMs) ? event.updatedAtMs : 0;
+          this.currentWatermark = Math.max(updated, this.currentWatermark + 1);
+          event.updatedAtMs = this.currentWatermark;
         }
       }
       if (parsed.peerCursors && typeof parsed.peerCursors === 'object') {
@@ -135,7 +145,7 @@ export class StatsStore {
       }
 
       const playTimeMs = Math.max(0, Math.round(Number(ev.playTimeMs) || 0));
-      const timestampMs = Math.round(Number(ev.timestampMs) || Date.now());
+      const timestampMs = Number.isFinite(ev.timestampMs) ? Math.round(ev.timestampMs) : Date.now();
       const incomingUpdatedAt = Math.round(Number(ev.updatedAtMs) || timestampMs);
       if (incomingUpdatedAt > maxPeerUpdatedAt) {
         maxPeerUpdatedAt = incomingUpdatedAt;

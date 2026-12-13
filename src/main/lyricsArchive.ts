@@ -222,8 +222,12 @@ export class LyricsArchive {
 
   constructor(private file: string, private request = fetchShard, private now = Date.now) {
     try {
-      for (const record of parseLyricsArchive(fs.readFileSync(file, 'utf8'), 'jsonl')) {
-        this.records.set(identity(record), record);
+      for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const record = parseRecord(JSON.parse(line.trim()));
+          if (record) this.records.set(identity(record), record);
+        } catch { /* Recover intact local rows while keeping file imports strict. */ }
       }
     } catch { /* The local archive may not exist yet. */ }
     this.reindex();

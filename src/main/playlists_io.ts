@@ -15,6 +15,8 @@
 
 import { ipcMain, dialog, BrowserWindow } from 'electron';
 import fs from 'fs';
+import { createHash } from 'crypto';
+import { extractYouTubeVideoId } from '../shared/playerHelpers';
 import path from 'path';
 import https from 'https';
 import { ytmusicGetPlaylist } from './ytmusic';
@@ -63,8 +65,12 @@ function parseM3U(content: string): PersistedTrack[] {
     if (line.startsWith('#')) continue;
 
     const isFile = fs.existsSync(line);
+    const url = !isFile && URL.canParse(line) ? new URL(line) : null;
+    const videoId = url && /(^|\.)youtube\.com$/i.test(url.hostname)
+      ? url.searchParams.get('v') : null;
     tracks.push({
-      id: isFile ? `local-${Buffer.from(line).toString('hex').slice(0, 14)}` : `imp-${Math.random().toString(36).slice(2, 10)}`,
+      id: isFile ? `local-${createHash('md5').update(line).digest('hex').slice(0, 14)}`
+        : videoId && /^[\w-]{11}$/.test(videoId) ? videoId : `imp-${Math.random().toString(36).slice(2, 10)}`,
       title: pendingExt?.title || path.basename(line, path.extname(line)),
       artist: pendingExt?.artist || 'Unknown Artist',
       duration: pendingExt?.duration || 0,
@@ -182,7 +188,7 @@ export function setupPlaylistsIoIPC(win?: BrowserWindow): void {
     try {
       if (ext === '.json') {
         const parsed = JSON.parse(content);
-        if (parsed.name) name = parsed.name;
+        if (typeof parsed.name === 'string' && parsed.name.trim()) name = parsed.name;
         const arr = Array.isArray(parsed) ? parsed : parsed.tracks || [];
         tracks = arr.filter((x: any) => x?.title);
       } else {
@@ -229,7 +235,7 @@ export function setupPlaylistsIoIPC(win?: BrowserWindow): void {
       const lines = ['#EXTM3U'];
       for (const t of pl.tracks) {
         lines.push(`#EXTINF:${Math.round(t.duration || 0)},${t.artist} - ${t.title}`);
-        lines.push(t.path || `https://music.youtube.com/watch?v=${t.id}`);
+        lines.push(t.path || `https://music.youtube.com/watch?v=${extractYouTubeVideoId(t.id)}`);
       }
       fs.writeFileSync(res.filePath, lines.join('\n'), 'utf-8');
     }

@@ -45,7 +45,7 @@ export function getLocalTrackFileUrl(
   const raw = track?.path || track?.id;
   if (!raw) return null;
   if (raw.startsWith('file://')) return raw;
-  return `file://${raw}`;
+  return `file://${raw.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 export function extractYouTubeVideoId(id: string): string {
@@ -78,7 +78,8 @@ export function computeHandoffStartPositionSec(
   }
   const nowInSenderClock = nowLocalMs + clockOffsetMs;
   const elapsedMs = Math.max(0, nowInSenderClock - snapshot.updatedAtMs);
-  const maxDurMs = snapshot.currentTrack?.durationMs || Number.MAX_SAFE_INTEGER;
+  const durationMs = snapshot.currentTrack?.durationMs ?? 0;
+  const maxDurMs = durationMs > 0 ? durationMs : Number.MAX_SAFE_INTEGER;
   const effectiveMs = Math.min(maxDurMs, Math.max(0, snapshot.positionMs + elapsedMs));
   return effectiveMs / 1000;
 }

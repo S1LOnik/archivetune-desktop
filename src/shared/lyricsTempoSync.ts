@@ -112,6 +112,7 @@ export function estimateLyricsSpanSec(lines: readonly LyricLineLike[]): number {
 }
 
 export function scaleTimestampMs(origMs: number, tempoRatio: number, offsetMs: number): number {
+  if (!Number.isFinite(origMs)) return 0;
   const safeTempo = Number.isFinite(tempoRatio) && tempoRatio > 0 ? clampTempoRatio(tempoRatio) : 1.0;
   const safeOffset = Number.isFinite(offsetMs) ? offsetMs : 0;
   return Math.max(0, Math.round(origMs / safeTempo + safeOffset));

@@ -521,7 +521,8 @@ export function getDb(): DatabaseSchema {
     if (fs.existsSync(tmp)) {
       try {
         const candidate = JSON.parse(fs.readFileSync(tmp, 'utf8'));
-        if (candidate?.settings && Array.isArray(candidate.likedSongs) &&
+        if (candidate?.settings && typeof candidate.settings === 'object' &&
+            !Array.isArray(candidate.settings) && Array.isArray(candidate.likedSongs) &&
             (!fs.existsSync(jsonPath) || fs.statSync(tmp).mtimeMs >= fs.statSync(jsonPath).mtimeMs)) {
           fs.renameSync(tmp, jsonPath);
         }

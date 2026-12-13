@@ -1222,7 +1222,6 @@ export class ConnectServer {
     const error = '[' + reason + '] ' + message;
     console.warn('Connect rollback', { transferId: tx.id, reason, message });
     this.report(tx, 'rollback', reason);
-    this.hooks.onHandoffFailure?.(error);
     if (tx.legacy) tx.target?.sendJson({ type: 'pause_for_handoff', transferId: tx.id, newActiveDeviceId: tx.source });
     else tx.target?.sendJson(rollback);
     if (!tx.observer && tx.requester !== tx.target) tx.requester?.sendJson(rollback);
@@ -1231,6 +1230,7 @@ export class ConnectServer {
     });
     tx.requester?.sendJson({ type: 'error', code: 'TRANSFER_FAILED', refId: tx.id, message: error });
     tx.finish?.({ ok: false, error });
+    this.hooks.onHandoffFailure?.(error);
   }
 
   private beginLease(frame: WsHandoffMessage, snapshot: PlaybackState,
@@ -1306,7 +1306,7 @@ export class ConnectServer {
           typeof msg.transferId !== 'string' || !msg.transferId.trim() || tx?.id === msg.transferId) return;
       const snapshot = msg.snapshot;
       if (tx || this.desktopState.isPlaying || this.activeDeviceId !== msg.fromDeviceId || this.recentTransfers.has(msg.transferId) ||
-          !snapshot?.currentTrack || !Array.isArray(snapshot.queue) ||
+          typeof snapshot?.currentTrack?.id !== 'string' || !snapshot.currentTrack.id.trim() || !Array.isArray(snapshot.queue) ||
           !Number.isSafeInteger(msg.startAtMs) || !Number.isSafeInteger(msg.expiresAtMs) ||
           now >= msg.startAtMs || msg.startAtMs >= msg.expiresAtMs || msg.expiresAtMs - now > MAX_LEASE_MS) {
         client.sendJson({ ...msg, phase: 'rollback', snapshot: undefined });
@@ -1339,7 +1339,7 @@ export class ConnectServer {
 
   public desktopHandoffProgress(id: string, trackId: string, positionMs: number | null) {
     const tx = this.pendingTransfer;
-    if (!tx?.dispatched || tx.id !== id) return;
+    if (!tx?.dispatched || tx.id !== id || trackId !== tx.snapshot.currentTrack?.id) return;
     if (positionMs === null) return this.rollback('Desktop could not load track', 'LOAD_FAILED');
     this.observeTarget(trackId, positionMs);
   }

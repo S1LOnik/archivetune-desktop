@@ -57,6 +57,7 @@ export function bestLyricsSearchResult(
     duration > 0 && item.duration ? Math.abs(item.duration - duration) : Infinity;
   return results.filter(item => {
     if (!item || !(item.syncedLyrics || item.plainLyrics) || typeof item.trackName !== 'string') return false;
+    if (item.artistName != null && typeof item.artistName !== 'string') return false;
     const candidateTitle = normalizeLyricsText(cleanLyricsTitle(item.trackName));
     const candidateArtist = normalizeLyricsText(cleanLyricsArtist(item.artistName || ''));
     return candidateTitle === wantedTitle && (!wantedArtist || candidateArtist === wantedArtist);

@@ -152,7 +152,7 @@ export async function readLocalIdentity(filePath: string): Promise<string | unde
 function parseAnalysis(trackId: string, json: string): AutoMixAnalysis | undefined {
   const disk = JSON.parse(json) as AutoMixAnalysis;
   if (disk.trackId === trackId && Array.isArray(disk.energyCurve) && Number.isFinite(disk.outroCueMs)
-    && Number.isFinite(disk.bpm) && Number.isFinite(disk.firstDownbeatMs) && 'camelotKey' in disk) return disk;
+    && Number.isFinite(disk.bpm) && disk.bpm > 0 && Number.isFinite(disk.firstDownbeatMs) && 'camelotKey' in disk) return disk;
 }
 
 export async function readBackgroundAnalysis(trackId: string): Promise<AutoMixAnalysis | undefined> {

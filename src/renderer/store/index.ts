@@ -188,13 +188,39 @@ interface PlayerState {
   setLyricsSettings: (partial: Partial<AppSettings>) => void;
 }
 
+function shuffleQueue(tracks: Track[], currentIndex: number) {
+  // Give repeated references distinct identities so unshuffle restores the right occurrence.
+  const seen = new Set<Track>();
+  const originalQueue = tracks.map(track => {
+    if (seen.has(track)) return { ...track };
+    seen.add(track);
+    return track;
+  });
+  const queue = originalQueue.filter((_, i) => i !== currentIndex);
+  for (let i = queue.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [queue[i], queue[j]] = [queue[j], queue[i]];
+  }
+  if (currentIndex >= 0) queue.unshift(originalQueue[currentIndex]);
+  return { originalQueue, queue, queueIndex: currentIndex >= 0 ? 0 : -1 };
+}
+
 function persistQueueState(state: PlayerState) {
+  const limit = 300;
+  const start = Math.max(0, state.queueIndex - limit + 1);
+  const queue = state.queue.slice(start, start + limit);
+  let originalQueue = state.originalQueue.slice(start, start + limit);
+  if (state.shuffle && state.queue.length > limit) {
+    const retained = new Set(queue);
+    originalQueue = state.originalQueue.filter(track => retained.has(track));
+    if (originalQueue.length !== queue.length) originalQueue = queue;
+  }
   window.electronAPI?.db
     ?.saveQueueState({
       currentTrack: state.currentTrack,
-      queue: state.queue.slice(0, 300),
-      originalQueue: state.originalQueue.slice(0, 300),
-      queueIndex: state.queueIndex,
+      queue,
+      originalQueue,
+      queueIndex: state.queueIndex - start,
       position: state.position,
     })
     .catch(() => {});
@@ -301,17 +327,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const current = list[clampedIdx] ?? null;
 
     if (get().shuffle && list.length > 1) {
-      const rest = list.filter((_, i) => i !== clampedIdx);
-      for (let i = rest.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [rest[i], rest[j]] = [rest[j], rest[i]];
-      }
-      const shuffled = current ? [current, ...rest] : rest;
+      const shuffled = shuffleQueue(list, clampedIdx);
       set({
-        originalQueue: list,
-        queue: shuffled,
-        queueIndex: current ? 0 : -1,
-        currentTrack: current,
+        ...shuffled,
+        currentTrack: shuffled.queue[0],
         position: 0,
       });
     } else {
@@ -421,13 +440,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const nextShuffle = !shuffle;
     if (nextShuffle && queue.length > 1) {
       const hasCurrent = queueIndex >= 0 && queueIndex < queue.length && queue[queueIndex]?.id === currentTrack?.id;
-      const rest = queue.filter((_, index) => !hasCurrent || index !== queueIndex);
-      for (let i = rest.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [rest[i], rest[j]] = [rest[j], rest[i]];
-      }
-      const newQ = hasCurrent ? [queue[queueIndex], ...rest] : rest;
-      set({ shuffle: true, queue: newQ, queueIndex: hasCurrent ? 0 : -1 });
+      set({ shuffle: true, ...shuffleQueue(queue, hasCurrent ? queueIndex : -1) });
     } else if (!nextShuffle && originalQueue.length > 0) {
       const queuedCurrent = queue[queueIndex];
       let idx = queuedCurrent ? originalQueue.indexOf(queuedCurrent) : -1;
