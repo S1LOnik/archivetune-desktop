@@ -288,9 +288,9 @@ export default function MiniPlayer() {
             <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-on-surface-variant mt-0.5 min-w-0 flex-wrap">
               <span className="truncate max-w-[140px] sm:max-w-[200px]">{effectiveTrack.artist}</span>
               {!isRemoteControl && playbackError ? (
-                <span role="alert" className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/15 text-red-300 max-w-full">
+                <span role="alert" title={playbackError} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/15 text-red-300 max-w-full">
                   <AlertCircle size={10} className="flex-shrink-0" aria-hidden="true" />
-                  <span className="truncate max-w-[120px] sm:max-w-[180px]" title={playbackError}>
+                  <span className="truncate max-w-[120px] sm:max-w-[180px]">
                     {playbackError}
                   </span>
                   <button

@@ -203,3 +203,18 @@ test('manual Spotify with rejected session reports a single playable fallback an
   assert.match(result.switchedReason, /sign in again.*playing youtube/i);
   assert.doesNotMatch(result.switchedReason, /switching|manual switch/i);
 });
+
+test('manual Deezer playback falls back to matching YouTube audio and respects disabled sources', async t => {
+  const song = { ...video, title: 'Bye Bye Bye', artist: '*NSYNC', duration: 200 };
+  const selected = { ...song, source: 'deezer', id: 'deezer:123' };
+  const { resolveUniversalStream, settings, open } = setup(t, async () => [song]);
+  const request = t.mock.method(require('node:https'), 'request', () => { throw Error('offline'); });
+  const play = () => resolveUniversalStream(selected, 'deezer', [], { priority: 'playback' });
+  const result = await play();
+  assert.ok(request.mock.callCount() > 0);
+  assert.equal(result.actualSource, 'youtube');
+  assert.match(result.switchedReason, /deezer unavailable.*playing youtube/i);
+  settings.enabledSources.youtube = false;
+  assert.equal((await play()).streamUrl, null);
+  assert.equal(open.mock.callCount(), 1);
+});

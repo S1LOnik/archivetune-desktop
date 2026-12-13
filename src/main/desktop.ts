@@ -214,6 +214,13 @@ export class DesktopIntegration {
         supportedUriSchemes: ['file', 'https'],
         supportedMimeTypes: ['audio/mpeg', 'audio/flac', 'audio/ogg', 'audio/mp4'],
       });
+      // dbus-next reports connection failures asynchronously, after construction.
+      const player = this.mprisPlayer;
+      player.on('error', (err: Error) => {
+        if (this.mprisPlayer !== player) return;
+        this.mprisPlayer = null;
+        console.warn('[MPRIS] Session bus unavailable. Desktop media controls disabled.', err.message);
+      });
       this.mprisPlayer.on('playpause', () => this.mainWindow?.webContents.send('shortcut:media', 'playPause'));
       this.mprisPlayer.canSeek = true;
       this.mprisPlayer.on('play', () => this.mainWindow?.webContents.send('shortcut:media', 'play'));

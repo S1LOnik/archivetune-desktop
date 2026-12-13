@@ -42,6 +42,7 @@ import {
 import {
   buildQuickPicksFeed,
   createBalancedRecommendations,
+  uniqueHistoryTracks,
 } from '../../shared/recommendationEngine';
 import { getHomeWidgetGridSize } from '../../shared/homeWidgetGrid';
 
@@ -354,15 +355,7 @@ export default function HomePage() {
       source: ev.songMeta?.source || 'youtube',
       lastPlayed: ev.timestampMs,
     }));
-    const seen = new Set<string>();
-    const combined: Track[] = [];
-    for (const t of [...history, ...statsRecent, ...savedTracks, ...likedSongs]) {
-      if (t && t.id && !seen.has(t.id)) {
-        seen.add(t.id);
-        combined.push(t);
-      }
-    }
-    return combined;
+    return uniqueHistoryTracks([...history, ...statsRecent], [...savedTracks, ...likedSongs]);
   }, [history, savedTracks, likedSongs, statsSummary?.recentEvents]);
 
   // Mixes for you draws from the 30 / 60 / 90 history windows.
@@ -418,7 +411,12 @@ export default function HomePage() {
     wasmReady,
   ]);
 
-  const activeMixPageTracks = mixesResult.pages[mixesPage] || [];
+  const activeMixPageTracks = useMemo(() => {
+    const page = mixesResult.pages[mixesPage] || [];
+    if (mixesSeed !== 1) return page; // Preserve explicit Shuffle order.
+    const selected = new Set(page.map(track => track.id));
+    return historySeedPool.filter(track => selected.has(track.id));
+  }, [mixesResult, mixesPage, mixesSeed, historySeedPool]);
   const activeSpeedDialTracks = speedDialResult.pages[speedDialPage] || [];
 
   const handlePlayQueue = (queueList: Track[], index: number) => {

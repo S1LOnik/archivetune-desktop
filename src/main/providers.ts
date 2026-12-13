@@ -940,7 +940,11 @@ export async function resolveUniversalStream(
       (source === 'deezer' && settings.deezerQuality === 'FLAC'))
     : [];
   const originalProvider = losslessSources.find(source => source === track.source && track.id.startsWith(`${source}:`));
-  const manualSources: AudioSourceId[] = preferSpotify ? ['spotify', 'youtube', 'soundcloud'] : forceSource ? [forceSource] : [];
+  const manualSources: AudioSourceId[] = forceSource ? [forceSource] : [];
+  if (preferSpotify || (forceSource && priority === 'playback' && !options?.recovery)) {
+    if (forceSource !== 'youtube') manualSources.push('youtube');
+    if (forceSource !== 'soundcloud') manualSources.push('soundcloud');
+  }
   const chain = (forceSource ? manualSources : [
     ...new Set<AudioSourceId>([
       ...autoLosslessSources,
@@ -951,7 +955,7 @@ export async function resolveUniversalStream(
     ]),
   ]).filter(source => {
     if (excludedSources.includes(source)) return false;
-    if (forceSource && !preferSpotify) return source !== 'spotify' || settings.nativeSpotifyEnabled;
+    if (forceSource === source && !preferSpotify) return true;
     if (settings.enabledSources[source] === false) return false;
     if (source === 'spotify') return settings.nativeSpotifyEnabled;
     if (strictRoute && losslessSources.includes(source)) return true;
@@ -1072,6 +1076,8 @@ export async function resolveUniversalStream(
           switchedReason = nativeSpotifyNeedsLogin()
             ? `Sign in again for Spotify audio. Playing ${resolved.qualityLabel}.`
             : `Spotify audio unavailable. Playing ${resolved.qualityLabel}.`;
+        } else if (forceSource && actualSource !== forceSource) {
+          switchedReason = `${forceSource.toUpperCase()} unavailable. Playing ${resolved.qualityLabel}.`;
         } else if (forceSource) switchedReason = `Manual switch → ${resolved.qualityLabel}`;
         else if (switched && actualSource === 'spotify' && source === chain[0]) switchedReason = 'Playing from Spotify';
         else if (switched) switchedReason = `${resolved.lossless ? 'Auto-upgrade' : 'Fallback'} → ${resolved.qualityLabel}`;

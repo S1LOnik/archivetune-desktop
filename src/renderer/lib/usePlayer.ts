@@ -295,7 +295,6 @@ export function usePlayer() {
           lossless: resolved.lossless,
           thumbnail: latestThumbnail,
           headers: resolved.headers,
-          strictSource: Boolean(forceSource) && forceSource !== 'spotify',
           startSec,
           autoPlay,
         });
@@ -346,7 +345,10 @@ export function usePlayer() {
       } catch (err: any) {
         if (generation !== playbackGeneration) return;
         clearSlowLoadingTimer();
-        const message = err?.message || 'Stream unavailable';
+        const reason = err?.message || 'Stream unavailable';
+        const message = forceSource
+          ? `${reason} Choose another service under Source or retry.`
+          : reason;
         console.error('Playback error:', err);
         useUIStore.getState().pushToast(`Playback error: ${message}`, 'error');
         setPlaybackError(message);

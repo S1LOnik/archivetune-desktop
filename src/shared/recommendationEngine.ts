@@ -1,6 +1,25 @@
 import type { LibrarySortableTrack } from './libraryHelpers';
 import { MAX_HOME_WIDGET_TILES, type HomeWidgetTileCount } from './homeWidgetGrid';
 
+// A source change can give one recording several IDs. Library fillers come last.
+export function uniqueHistoryTracks<T extends LibrarySortableTrack>(history: T[], fillers: T[] = []): T[] {
+  const recent = [...history].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
+  const ids = new Set<string>();
+  const recordings = new Set<string>();
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+  return [...recent, ...fillers].filter(track => {
+    if (!track?.id || ids.has(track.id)) return false;
+    ids.add(track.id);
+    const title = normalize(track.title || '');
+    const artist = normalize(track.artist || '');
+    if (!title || !artist || title === 'unknown title' || artist === 'unknown artist') return true;
+    const key = JSON.stringify([artist, title]);
+    if (recordings.has(key)) return false;
+    recordings.add(key);
+    return true;
+  });
+}
+
 export type RecommendationMode = 'smart' | 'fresh30' | 'deep60';
 
 export interface SmartMixCluster<T extends LibrarySortableTrack = LibrarySortableTrack> {

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, CheckCircle2, Sparkles, ArrowRight } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import { rankSourceCandidates } from '../../shared/sourceCandidates';
 import type { MultiTrackCandidate, AudioSourceId } from '../types/electron';
 
 const SOURCE_COLORS: Record<string, string> = {
@@ -27,6 +28,8 @@ export default function SourceSwitcherModal() {
   const { sourceSwitcherTrack, setSourceSwitcherTrack, pushToast } = useUIStore();
   const {
     resolvedSourceId,
+    isPlaying,
+    isLosslessActive,
     currentTrack,
     autoUpgradeLossless,
     setAutoUpgradeLossless,
@@ -77,6 +80,11 @@ export default function SourceSwitcherModal() {
   }, [sourceSwitcherTrack?.id]);
 
   if (!sourceSwitcherTrack) return null;
+
+  const { ranked, recommended, unverified } = rankSourceCandidates(candidates,
+    isPlaying && currentTrack && resolvedSourceId === 'deezer'
+      ? { id: currentTrack.id, lossless: isLosslessActive }
+      : undefined);
 
   const keepCurrentAudio = (src: string) => {
     if (src === 'spotify' && native?.needsLogin && currentTrack?.id === sourceSwitcherTrack.id &&
@@ -182,13 +190,13 @@ export default function SourceSwitcherModal() {
               </div>
             </div>
 
-            {candidates.length > 0 && (
+            {!loading && recommended && (
               <button
-                onClick={() => void handleSelectCandidate(candidates[0])}
+                onClick={() => void handleSelectCandidate(recommended)}
                 className="px-3 py-1 rounded-xl text-xs font-bold bg-primary text-on-primary hover:opacity-90 transition flex items-center gap-1.5"
               >
                 <Sparkles size={12} />
-                Recommended ({candidates[0].source.toUpperCase()} • {candidates[0].qualityLabel})
+                Recommended ({recommended.source.toUpperCase()} • {recommended.qualityLabel})
               </button>
             )}
           </div>
@@ -227,7 +235,7 @@ export default function SourceSwitcherModal() {
               No matches found. Try the quick-switch buttons above.
             </div>
           ) : (
-            candidates.map((cand) => {
+            ranked.map((cand) => {
               const rawScore = cand.matchScore ?? 85;
               const scorePct = Math.min(100, Math.round(rawScore > 1 ? rawScore : rawScore * 100));
               const isActive =
@@ -258,14 +266,14 @@ export default function SourceSwitcherModal() {
                       <span className="text-sm font-semibold text-on-surface truncate">
                         {cand.title}
                       </span>
-                      {cand.lossless && (
+                      {cand.lossless && !unverified(cand) && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">
                           LOSSLESS
                         </span>
                       )}
                     </div>
                     <p className="text-xs text-on-surface-variant truncate mt-0.5">
-                      {cand.artist} {cand.album ? `• ${cand.album}` : ''} • {cand.qualityLabel} •{' '}
+                      {cand.artist} {cand.album ? `• ${cand.album}` : ''} • {unverified(cand) ? 'Playback unverified' : cand.qualityLabel} •{' '}
                       {fmtDur(cand.duration)}
                     </p>
                   </div>
