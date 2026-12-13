@@ -58,7 +58,8 @@ const {
   __resetDbCacheForTests,
 } = require('../dist/main/db.js');
 
-const { shouldRunLevel2Alignment } = require('../dist/main/lyrics.js');
+const { LyricsArchive } = require('../dist/main/lyricsArchive.js');
+const { shouldRunLevel2Alignment, isSafeAudioAlignment, setupLyricsIPC, applyLiveLyricsSync } = require('../dist/main/lyrics.js');
 const {
   cleanupWaybar,
   getWaybarDir,
@@ -201,6 +202,73 @@ test('Level 1 duration mismatch scaling scales line & word timestamps and honors
   });
   assert.equal(snippet.alignmentSource, 'none');
   assert.equal(snippet.tempoRatio, 1.0);
+});
+
+test('Lyrics Archive skips audio matching even for forced nightcore alignment', () => {
+  const input = {
+    lyricsSource: 'Lyrics Archive', audioAlignEnabled: true, isTempoVariant: true,
+    hasOverlayOpen: true, hasWaybarConsumer: true,
+  };
+  assert.equal(shouldRunLevel2Alignment(input), false);
+  assert.equal(shouldRunLevel2Alignment({ ...input, forceRealign: true }), false);
+  assert.equal(shouldRunLevel2Alignment({ ...input, lyricsSource: 'LRCLib' }), true);
+});
+
+test('audio matching rejects weak or extreme results before applying them', () => {
+  const match = { tempoRatio: 1.12, offsetMs: -1250, confidence: 0.89 };
+  assert.equal(isSafeAudioAlignment(match), true);
+  assert.equal(isSafeAudioAlignment({ ...match, confidence: 0.1 }), false);
+  for (const offsetMs of [-10395, 10395]) {
+    assert.equal(isSafeAudioAlignment({ ...match, offsetMs }), false);
+  }
+});
+
+test('Archive loads original timestamps, drops stale automatic timing and preserves manual nudges', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'at-archive-align-'));
+  const previous = process.env.ARCHIVETUNE_DATA_DIR;
+  process.env.ARCHIVETUNE_DATA_DIR = dir;
+  __resetDbCacheForTests();
+  t.after(async () => {
+    await flushDb();
+    __resetDbCacheForTests();
+    if (previous === undefined) delete process.env.ARCHIVETUNE_DATA_DIR;
+    else process.env.ARCHIVETUNE_DATA_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const handlers = new Map();
+  t.mock.method(fakeElectron.ipcMain, 'handle', (name, handler) => handlers.set(name, handler));
+  t.mock.method(LyricsArchive.prototype, 'lookupLocal', () => ({
+    duration: 200, syncedLyrics: '[00:10.00]First\n[00:20.00]Second\n[00:30.00]Third\n[00:40.00]Fourth',
+    pipeline: { words: [{ text: 'First', start_ms: 10100, end_ms: 10500 }] },
+  }));
+  setupLyricsIPC();
+  const trackId = 'yt:archive-test';
+  const load = () => handlers.get('lyrics:get')(null, 'nightcore-moonlight shadow', 'artist', 160, trackId);
+  for (const [alignmentSource, tempoRatio, offsetMs] of [
+    ['level2', 0.97, 10395], ['level2', 0.99, -1595], ['level1', 1.25, 0],
+  ]) {
+    saveLyricsAlignment({ trackId, alignmentSource, tempoRatio, offsetMs, confidence: 0.95 });
+    const result = await load();
+    assert.equal(result.source, 'Lyrics Archive');
+    assert.equal(result.alignmentSource, 'none');
+    assert.equal(result.tempoRatio, 1);
+    assert.equal(result.offsetMs, 0);
+    assert.equal(result.synced[0].time, 10);
+    assert.equal(result.synced[0].words[0].startTime, 10.1);
+    assert.equal(getLyricsAlignment(trackId), null);
+  }
+
+  for (const offsetMs of [-250, 250]) {
+    handlers.get('lyrics:updateAlignment')(null, trackId, { offsetMs });
+    applyLiveLyricsSync({ trackId, tempoMode: 'level2', tempoRatio: 0.99, offsetMs: -1595 });
+    const result = await load();
+    assert.equal(result.alignmentSource, 'manual');
+    assert.equal(result.tempoRatio, 1);
+    assert.equal(result.offsetMs, offsetMs);
+    assert.equal(result.synced[0].time, 10 + offsetMs / 1000);
+    assert.equal(result.synced[0].words[0].startTime, 10.1 + offsetMs / 1000);
+  }
 });
 
 test('Level 2 strict-lazy gate never runs when lyrics UI & Waybar are closed', () => {
