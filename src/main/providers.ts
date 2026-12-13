@@ -19,7 +19,7 @@ import { getSoundCloudClientId, getStoredSoundCloudToken } from './soundcloudAut
 import { spotifySearchCandidates, getSpotifyAudioCredentials, getSpotifyTrackRecording } from './spotify';
 import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected } from './spotifyNative';
 import { getWarmedStreamCache } from './warmedStreamCache';
-import { antiRemixGuard, normalizeIsrc, recordingVersionTokens } from '../shared/recordingVersion';
+import { antiRemixGuard, normalizeIsrc, recordingVersionTokens, sameRecordingVersion } from '../shared/recordingVersion';
 import { isSoundCloudTrackId, soundCloudTrackId } from '../shared/soundcloudTrackId';
 
 export interface MultiTrackCandidate {
@@ -547,13 +547,15 @@ export async function findAlternativeSources(input: StreamTrack): Promise<MultiT
     searchQobuz(query, 4).catch(() => []),
     searchDeezer(query, 4).catch(() => []),
     searchJioSaavn(query, 4).catch(() => []),
-    ytmusicSearchSongs(query, 4).catch(() => []),
+    isSpotifyOrigin(track)
+      ? Promise.all([ytmusicSearchSongs(query, 5).catch(() => []), ytmusicSearchVideos(query, 5).catch(() => [])])
+        .then(([songs, videos]) => [...new Map([...songs, ...videos].map(song => [song.id, song])).values()])
+      : ytmusicSearchSongs(query, 4).catch(() => []),
     searchSoundCloud(query, 3).catch(() => []),
     spotifySearchCandidates(query, 6).catch(() => []),
     sourceTrackDuration(track),
   ]);
 
-  const wantedDurMs = duration ? duration * 1000 : undefined;
   const ytmCandidates: MultiTrackCandidate[] = ytm.map((y) => ({
     id: y.id,
     externalId: y.id,
@@ -571,22 +573,8 @@ export async function findAlternativeSources(input: StreamTrack): Promise<MultiT
   const scored: MultiTrackCandidate[] = [];
 
   for (const cand of all) {
-    const candidateArtist = cand.source === 'youtube' ? youtubeArtistName(cand.artist) : cand.artist;
-    if (!track.artist || !candidateArtist || (duration && !cand.duration && cand.id !== track.id)) continue;
-    if (cand.id !== track.id && !antiRemixGuard({ ...track, duration }, cand)) continue;
-    const evalRes = TitleMatch.evaluate({
-      wantedTitle: track.title,
-      wantedArtists: [track.artist],
-      wantedAlbum: track.album,
-      wantedDurationMs: wantedDurMs,
-      candidateTitle: cand.title,
-      candidateArtist,
-      candidateAlbum: cand.album,
-      candidateDurationMs: cand.duration ? cand.duration * 1000 : undefined,
-    });
-    if (evalRes.accepted) {
-      scored.push({ ...cand, matchScore: Math.round(evalRes.score * 100) });
-    }
+    const score = candidateScore({ ...track, duration }, cand, cand.id === track.id);
+    if (score) scored.push({ ...cand, matchScore: Math.round(score * 100) });
   }
 
   return scored.sort((a, b) => {
@@ -611,7 +599,17 @@ function matchingTrack(track: StreamTrack): StreamTrack {
   return track.source === 'youtube' ? { ...track, artist: youtubeArtistName(track.artist) } : track;
 }
 
+function isSpotifyOrigin(track: StreamTrack): boolean {
+  return track.source === 'spotify' || /^(spotify:|https:\/\/open\.spotify\.com\/)/.test(track.id);
+}
+
+// Keep recording names like "(Blue)" and version markers like "Nightcore".
+function bridgeTitle(title: string): string {
+  return TitleMatch.cleanTitle(title).replace(/\s*(?:[|–—-]\s*|[([{]\s*)(?:official\s+)?lyrics?(?:\s+video)?\s*[)\]}]?\s*$/iu, '').trim() || title;
+}
+
 function sourceSearchQuery(track: StreamTrack): string {
+  if (isSpotifyOrigin(track)) return `${bridgeTitle(track.title)} ${track.artist}`.trim();
   const title = recordingVersionTokens(track).length ? track.title : TitleMatch.cleanTitle(track.title);
   return `${title} ${track.artist}`.trim();
 }
@@ -626,7 +624,7 @@ async function sourceTrackDuration(track: StreamTrack, signal?: AbortSignal): Pr
 
 function linkedSpotifyId(track: StreamTrack): string | undefined {
   return spotifyTrackId(track.spotifyUri) ||
-    (track.source === 'spotify' || /^(spotify:|https:\/\/open\.spotify\.com\/)/.test(track.id)
+    (isSpotifyOrigin(track)
       ? spotifyTrackId(track.id)
       : undefined);
 }
@@ -649,6 +647,34 @@ function findSpotifyLibraryId(track: StreamTrack, likedSongs: StreamTrack[]): st
   return match && linkedSpotifyId(match);
 }
 
+// Below every accepted TitleMatch score (>= 0.74).
+const VIDEO_BACKUP_SCORE = 0.7;
+
+function candidateScore(track: StreamTrack, candidate: MultiTrackCandidate, original = false): number {
+  const artist = candidate.source === 'youtube' ? youtubeArtistName(candidate.artist) : candidate.artist;
+  if (!track.artist || !artist || !isrcCompatible(track, candidate)) return 0;
+  const bridge = isSpotifyOrigin(track) && (candidate.source === 'youtube' || candidate.source === 'soundcloud');
+  const wantedTitle = bridge ? bridgeTitle(track.title) : track.title;
+  const candidateTitle = bridge ? bridgeTitle(candidate.title) : candidate.title;
+  const strict = original || antiRemixGuard(track, candidate);
+  if (!strict) {
+    // A lyric video may trim a few seconds. Only use it after strict matches,
+    // with exact credits and title, never for catalog upgrades or unknown lengths.
+    const delta = Math.abs((track.duration ?? 0) - candidate.duration);
+    const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (!bridge || candidate.source !== 'youtube' || !track.duration ||
+      !(delta > 2 && delta <= Math.min(4, track.duration * 0.05)) || !key(wantedTitle) || key(wantedTitle) !== key(candidateTitle) ||
+      key(track.artist) !== key(artist) || !sameRecordingVersion(track, candidate)) return 0;
+  }
+  const result = TitleMatch.evaluate({
+    wantedTitle, wantedArtists: [track.artist], wantedAlbum: track.album,
+    wantedDurationMs: track.duration ? track.duration * 1000 : undefined,
+    candidateTitle, candidateArtist: artist, candidateAlbum: candidate.album,
+    candidateDurationMs: candidate.duration ? candidate.duration * 1000 : undefined,
+  });
+  return result.accepted ? (strict ? result.score : VIDEO_BACKUP_SCORE) : 0;
+}
+
 async function resolveBySourceId(
   source: AudioSourceId,
   track: StreamTrack,
@@ -664,31 +690,9 @@ async function resolveBySourceId(
   const versioned = recordingVersionTokens(track).length > 0;
 
   const pickBest = (candidates: MultiTrackCandidate[], requireCloseMatch = false, duration = track.duration): MultiTrackCandidate | null => {
-    const wantedDurMs = duration ? duration * 1000 : undefined;
-    let best: MultiTrackCandidate | null = null;
-    let bestScore = requireCloseMatch ? 0.90 : 0.72;
-    for (const c of candidates) {
-      // With a known original duration, an unmeasured alternative cannot be
-      // distinguished reliably from a short edit or a different recording.
-      const artist = c.source === 'youtube' ? youtubeArtistName(c.artist) : c.artist;
-      if (!track.artist || !artist || (wantedDurMs && !c.duration)) continue;
-      if (!isrcCompatible(track, c) || !antiRemixGuard({ ...track, duration }, c)) continue;
-      const res = TitleMatch.evaluate({
-        wantedTitle: track.title,
-        wantedArtists: [track.artist],
-        wantedAlbum: track.album,
-        wantedDurationMs: wantedDurMs,
-        candidateTitle: c.title,
-        candidateArtist: artist,
-        candidateAlbum: c.album,
-        candidateDurationMs: c.duration ? c.duration * 1000 : undefined,
-      });
-      if (res.accepted && res.score > bestScore) {
-        bestScore = res.score;
-        best = c;
-      }
-    }
-    return best;
+    return candidates.map(candidate => ({ candidate, score: candidateScore({ ...track, duration }, candidate) }))
+      .filter(({ score }) => score > (requireCloseMatch ? 0.90 : 0.72))
+      .sort((a, b) => b.score - a.score)[0]?.candidate ?? null;
   };
 
   if (source === 'tidal' || source === 'qobuz' || source === 'deezer') {
@@ -750,23 +754,47 @@ async function resolveBySourceId(
       if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false };
       if (versioned) return null;
     }
-    for (const searchFn of [ytmusicSearchSongs, ytmusicSearchVideos]) {
+    const bridge = isSpotifyOrigin(track);
+    const searches = [
+      { search: ytmusicSearchSongs, text: query },
+      { search: ytmusicSearchVideos, text: query },
+    ];
+    if (bridge) {
+      const original = `${track.title} ${track.artist}`.trim();
+      const alternate = original !== query ? original : bridgeTitle(track.title);
+      if (alternate !== query) searches.push({ search: ytmusicSearchVideos, text: alternate });
+    }
+    const tried = new Set([exactVideoId]);
+    const backups = new Set<string>();
+    const open = async (id: string) => {
+      tried.add(id);
+      const url = await ytmusicGetStreamUrl(id, signal, tier).catch(() => null);
+      return url ? { url, qualityLabel: 'YouTube Audio', lossless: false } : null;
+    };
+    for (const { search, text } of searches) {
       if (signal?.aborted) return null;
-      const ytm = await searchFn(query, 5, signal);
-      if (signal?.aborted) return null;
-      const cands: MultiTrackCandidate[] = ytm.filter(y => y.id !== exactVideoId).map((y) => ({
+      const results = await search(text, 5, signal).catch(() => []);
+      const ranked = results.map(y => ({
         id: y.id,
-        title: y.title,
-        artist: y.artist,
-        duration: y.duration,
-        source: 'youtube',
-        qualityLabel: 'YouTube Audio',
-      }));
-      const match = pickBest(cands);
-      if (match && !signal?.aborted) {
-        const url = await ytmusicGetStreamUrl(match.id, signal, tier);
-        if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false };
+        score: candidateScore(track, { ...y, source: 'youtube', qualityLabel: 'YouTube Audio' }),
+      })).sort((a, b) => b.score - a.score);
+      for (const { id, score } of ranked) {
+        if (signal?.aborted) return null;
+        if (!score || tried.has(id)) continue;
+        if (score === VIDEO_BACKUP_SCORE) {
+          backups.add(id);
+          continue;
+        }
+        const audio = await open(id);
+        if (audio) return audio;
+        if (!bridge) break;
       }
+    }
+    for (const id of backups) {
+      if (signal?.aborted) return null;
+      if (tried.has(id)) continue;
+      const audio = await open(id);
+      if (audio) return audio;
     }
   } else if (source === 'spotify' && settings.nativeSpotifyEnabled) {
     // A linked URI alone does not identify a YouTube edit or remix.
@@ -881,7 +909,7 @@ export async function resolveUniversalStream(
   const normalizedTrack = matchingTrack(track);
   const isSoundCloudTrack = normalizedTrack.source === 'soundcloud' || isSoundCloudTrackId(track.id);
   const guardedYouTube = !isSoundCloudTrack && track.source === 'youtube' && recordingVersionTokens(track).length > 0;
-  const spotifyOrigin = track.source === 'spotify' || /^spotify:|^https:\/\/open\.spotify\.com\//.test(track.id);
+  const spotifyOrigin = isSpotifyOrigin(track);
   const originSpotifyId = spotifyOrigin ? spotifyTrackId(track.id) : undefined;
   const spotifyId = originSpotifyId ?? (settings.nativeSpotifyEnabled && (!forceSource || forceSource === 'spotify')
     ? findSpotifyLibraryId(normalizedTrack, likedSongs) : undefined);
@@ -902,7 +930,7 @@ export async function resolveUniversalStream(
       ...(!strictRoute && (preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube)) ? [preferred] : []),
       ...(isSoundCloudTrack && !spotifyId && preferred !== 'spotify' ? ['soundcloud' as const] : []),
       'spotify', 'youtube',
-      ...(!guardedYouTube && !spotifyOrigin ? ['soundcloud' as const] : []),
+      ...(!guardedYouTube ? ['soundcloud' as const] : []),
     ]),
   ]).filter(source => {
     if (excludedSources.includes(source)) return false;

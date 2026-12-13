@@ -56,13 +56,16 @@ function namedVersion(title: string): string {
     .filter(Boolean).join(' ');
 }
 
-export function antiRemixGuard(track: Recording, candidate: Recording): boolean {
+export function sameRecordingVersion(track: Recording, candidate: Recording): boolean {
   const wanted = recordingVersionTokens(track);
   const offered = recordingVersionTokens(candidate);
+  return wanted.join(',') === offered.join(',') && namedVersion(track.title) === namedVersion(candidate.title);
+}
+
+export function antiRemixGuard(track: Recording, candidate: Recording): boolean {
   const duration = track.duration ?? 0;
   const candidateDuration = candidate.duration ?? 0;
-  return wanted.join(',') === offered.join(',') &&
-    namedVersion(track.title) === namedVersion(candidate.title) &&
+  return sameRecordingVersion(track, candidate) &&
     Number.isFinite(duration) && duration > 0 &&
     Number.isFinite(candidateDuration) && candidateDuration > 0 &&
     Math.abs(duration - candidateDuration) <= 2;
