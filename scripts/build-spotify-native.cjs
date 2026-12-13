@@ -16,5 +16,12 @@ const resources = path.join(nativeDir, '.spotify-resources');
 const executable = process.platform === 'win32' ? 'archivetune-spotify.exe' : 'archivetune-spotify';
 fs.mkdirSync(resources, { recursive: true });
 const destination = path.join(resources, executable);
-fs.copyFileSync(path.join(target, 'release', executable), destination);
-if (process.platform !== 'win32') fs.chmodSync(destination, 0o755);
+// A running Linux desktop may still be executing the previous bridge.
+const staging = destination + '.' + process.pid + '.tmp';
+try {
+  fs.copyFileSync(path.join(target, 'release', executable), staging);
+  if (process.platform !== 'win32') fs.chmodSync(staging, 0o755);
+  fs.renameSync(staging, destination);
+} finally {
+  fs.rmSync(staging, { force: true });
+}

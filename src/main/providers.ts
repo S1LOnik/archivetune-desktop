@@ -773,7 +773,9 @@ async function resolveBySourceId(
     };
     for (const { search, text } of searches) {
       if (signal?.aborted) return null;
-      const results = await search(text, 5, signal).catch(() => []);
+      // Signed-in results can put covers ahead of the album track. Rank the
+      // full first page already returned by InnerTube before switching searches.
+      const results = await search(text, bridge ? 20 : 5, signal).catch(() => []);
       const ranked = results.map(y => ({
         id: y.id,
         score: candidateScore(track, { ...y, source: 'youtube', qualityLabel: 'YouTube Audio' }),

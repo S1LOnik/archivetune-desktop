@@ -27,6 +27,7 @@ export function isNativeSpotifyBundled(): boolean {
 const errors: Record<string, string> = {
   SignIn: 'Sign in to Spotify to enable Spotify audio.',
   SessionRejected: 'Spotify rejected this session. Sign in again with an eligible Spotify Premium account.',
+  TokenUnavailable: 'Could not obtain a Spotify audio token. Try again later.',
   TrackUnavailable: 'Spotify could not open this recording.',
   VorbisUnavailable: 'Spotify has no 320 kbps Vorbis stream for this recording.',
   AudioKeyDenied: 'Spotify denied audio access. This account or recording may be ineligible for native playback.',

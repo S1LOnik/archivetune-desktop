@@ -153,3 +153,27 @@ test('Spotify audio skips auth without the bridge and prefers the active profile
   bundled.mock.mockImplementation(() => true);
   assert.equal((await spotify.getSpotifyAudioCredentials()).token, 'current');
 });
+
+test('Spotify fallback finds the 302s Nirvana album recording sixth in signed-in song results', async t => {
+  const { resolveUniversalStream, songs, search, open } = setup(t, async () => []);
+  const nirvana = {
+    source: 'spotify', id: 'spotify:4CeeEOM32jQcH3eN9Q2dGj', title: 'Smells Like Teen Spirit',
+    artist: 'Nirvana', album: 'Nevermind (Remastered)', duration: 302,
+  };
+  const page = [
+    ['ng_vqlKtxLs', 'In Bloom', 'Nirvana', 256],
+    ['3KGxbUtqvic', 'Smells Like Teen Spirit (v3)', 'Bardcore North', 289],
+    ['3OB4KKHjr8g', nirvana.title, 'The Dreamers', 316],
+    ['bZXcc-8-HcY', 'Smells Like Teen Spirit (Nirvana)', 'Josephine Alexandra', 296],
+    ['IEsnB4TPu88', nirvana.title, 'Samuel Kim', 243],
+    ['ljUtuoFt-8c', nirvana.title, 'Nirvana', 302],
+  ].map(([id, title, artist, duration]) => ({ source: 'youtube', id, title, artist, duration }));
+  songs.mock.mockImplementation(async (_, limit) => page.slice(0, limit));
+  require('../dist/main/spotify.js').getSpotifyAudioCredentials.mock.mockImplementation(async () => ({ token: 'test' }));
+  const native = t.mock.method(require('../dist/main/spotifyNative.js'), 'resolveNativeSpotify', async () => null);
+  const result = await resolveUniversalStream(nirvana);
+  assert.equal(native.mock.callCount(), 1);
+  assert.equal(result.actualSource, 'youtube');
+  assert.deepEqual(open.mock.calls.map(c => c.arguments[0]), ['ljUtuoFt-8c']);
+  assert.equal(search.mock.callCount(), 0);
+});
