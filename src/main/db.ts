@@ -199,6 +199,7 @@ export interface AppSettings {
   downloadFormat: DownloadFormat;
   downloadPath: string;
   playbackCacheMB: number;
+  playbackCacheMinutes?: number;
   nativeSpotifyEnabled: boolean;
   embedMetadataAndLyrics: boolean;
 

@@ -31,7 +31,7 @@ import { setupOfflineIPC } from './offline';
 import { downloadedAudio, downloadExtension, saveResolvedAudio } from './downloadRouting';
 import type { DownloadFormat } from '../shared/downloadAudio';
 import type { SmartStreamResolution } from './providers';
-import { getPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
+import { refreshPlaybackCache, setupPlaybackCacheIPC } from './playbackCache';
 import { setupLocalAudioAnalysisIPC, smartDjPreAnalyzer } from './localAudioAnalysis';
 import { setupNativeSpotifyIPC } from './spotifyNative';
 import { getSpotifyAudioCredentials } from './spotify';
@@ -648,7 +648,6 @@ class DualDeckMpvPlayer {
     ++this.prebufferRevision;
     this.cancelAnalysis(true);
     cancelPrebufferResolution();
-    getPlaybackCache().cancel();
     this.failedSources.clear();
     const result = await this.playAttempt(url, meta);
     if (result.ok || revision !== this.playbackRevision) return result;
@@ -1092,6 +1091,7 @@ class DualDeckMpvPlayer {
     this.currentPlan = null;
     this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
 
+    refreshPlaybackCache();
     playerHooks.onTrackStart?.(inData.meta);
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('player:automixTransition', {
@@ -1145,7 +1145,6 @@ class DualDeckMpvPlayer {
   }
 
   public async stop(): Promise<void> {
-    getPlaybackCache().cancel();
     ++this.playbackRevision;
     ++this.prebufferRevision;
     this.cancelAnalysis(true);
@@ -1164,6 +1163,7 @@ class DualDeckMpvPlayer {
       d.currentTrackId = null;
       await this.sendDeckCommand(d, ['stop']);
     }
+    refreshPlaybackCache();
   }
 
   public async seek(sec: number): Promise<void> {
@@ -1392,13 +1392,15 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   setupLocalAudioAnalysisIPC(() => playerInstance.getStatus().isPlaying);
   playerHooks = hooks;
   setupOfflineIPC((track, excluded) => resolveUniversalStream(track, undefined, excluded, { priority: 'download' }));
-  setupPlaybackCacheIPC();
+  setupPlaybackCacheIPC(() => playerInstance.getStatus(), async track =>
+    resolveUniversalStream(track, undefined, [], { priority: 'download' }));
   setupNativeSpotifyIPC(getSpotifyAudioCredentials);
   if (win) playerInstance.setWindow(win);
   playerInstance.prewarm();
   ipcMain.handle('player:play', async (_e, url: string, meta: TrackPlayMeta) => {
     const res = await playerInstance.play(url, meta);
     if (res.ok && playerInstance.getStatus().currentTrackId === meta?.id) {
+      refreshPlaybackCache();
       playerHooks.onTrackStart?.(meta);
     }
     return res;

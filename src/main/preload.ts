@@ -84,7 +84,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pinMix: (id: string, tracks: string[]) => ipcRenderer.invoke('cache:pinMix', id, tracks),
     previewTrip: (request: unknown) => ipcRenderer.invoke('cache:previewTrip', request),
     info: () => ipcRenderer.invoke('cache:info'),
-    configure: (limitMB: number) => ipcRenderer.invoke('cache:configure', limitMB),
+    configure: (limitMB: number, minutes: number | null) => ipcRenderer.invoke('cache:configure', limitMB, minutes),
+    lookup: (id: string) => ipcRenderer.invoke('cache:lookup', id),
+    fill: () => ipcRenderer.invoke('cache:fill'),
+    cancel: () => ipcRenderer.invoke('cache:cancel'),
     clear: () => ipcRenderer.invoke('cache:clear'),
   },
   offline: {

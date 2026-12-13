@@ -77,3 +77,44 @@ test('rapid saves preserve the latest snapshot without rewriting unchanged rows'
     await writeFile(file + '.tmp', JSON.stringify(snapshot));
     assert.equal(getDb().likedSongs[0].title, 'Recovered');
   });
+
+test('cache fill skips saved copies, continues past provider failures and releases protection on stop', async () => {
+  const db = getDb();
+  const previous = db.likedSongs;
+  const previousMinutes = db.settings.playbackCacheMinutes;
+  const entries = [];
+  const pins = new Set(['manual']);
+  const cache = new PlaybackCache({
+    list: () => [...entries],
+    find: id => entries.find(e => e.track.id === id),
+    save: async track => {
+      const entry = { track, bytes: 42, savedAt: 1 };
+      entries.push(entry);
+      return entry;
+    },
+    remove: id => entries.splice(entries.findIndex(e => e.track.id === id), 1),
+  }, () => Infinity, () => pins);
+  try {
+    db.likedSongs = ['bad', 'manual', 'next'].map(id => ({ id, duration: 180, source: 'youtube' }));
+    db.settings.playbackCacheMinutes = 60;
+    const calls = [];
+    const result = await cache.fill(async track => {
+      calls.push(track.id);
+      if (track.id === 'bad') throw new Error('Unavailable');
+      return { streamUrl: 'https://example.org/audio' };
+    });
+    assert.deepEqual(calls, ['bad', 'next']);
+    assert.equal(result.saved, 1);
+    assert.equal(result.bytes, 42);
+    pins.add('next');
+    db.settings.playbackCacheMinutes = 0;
+    cache.enforceLimit();
+    assert.equal(entries.length, 1);
+    pins.delete('next');
+    cache.enforceLimit();
+    assert.equal(entries.length, 0);
+  } finally {
+    db.settings.playbackCacheMinutes = previousMinutes;
+    db.likedSongs = previous;
+  }
+});
