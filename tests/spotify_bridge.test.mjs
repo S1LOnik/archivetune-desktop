@@ -177,3 +177,29 @@ test('Spotify fallback finds the 302s Nirvana album recording sixth in signed-in
   assert.deepEqual(open.mock.calls.map(c => c.arguments[0]), ['ljUtuoFt-8c']);
   assert.equal(search.mock.callCount(), 0);
 });
+
+const monster = { source: 'spotify', id: 'spotify:0KQ1LhU7vGiXqn7eAw1nfl', title: 'Monster', artist: 'Meg & Dia', duration: 162 };
+const lyrics = { source: 'youtube', id: 'uCi8x4HQDEg', title: 'Meg & Dia- Monster- Lyrics', artist: 'mysi365', duration: 160 };
+
+test('Monster accepts exact in-title credits on a lyric channel after rejecting other recordings', async t => {
+  const { resolveUniversalStream, open } = setup(t, async () => [
+    { ...lyrics, id: 'wrongArtist', title: 'Other - Monster - Lyrics' },
+    { ...lyrics, id: 'wrongLength', duration: 150 },
+    { ...lyrics, id: 'wrongRecord', title: 'Meg & Dia - Monster (Remix) - Lyrics' },
+    lyrics,
+  ]);
+  assert.equal((await resolveUniversalStream(monster)).streamUrl, 'https://example.invalid/' + lyrics.id);
+  assert.equal(open.mock.callCount(), 1);
+});
+
+test('manual Spotify with rejected session reports a single playable fallback and login guidance', async t => {
+  const { resolveUniversalStream } = setup(t, async () => [lyrics]);
+  const native = require('../dist/main/spotifyNative.js');
+  t.mock.method(native, 'nativeSpotifyNeedsLogin', () => true);
+  const result = await resolveUniversalStream(monster, 'spotify');
+  assert.ok(result.streamUrl);
+  assert.equal(result.actualSource, 'youtube');
+  assert.ok(!result.error);
+  assert.match(result.switchedReason, /sign in again.*playing youtube/i);
+  assert.doesNotMatch(result.switchedReason, /switching|manual switch/i);
+});

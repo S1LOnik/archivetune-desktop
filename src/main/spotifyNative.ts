@@ -87,6 +87,10 @@ function start(): ChildProcess | null {
   proc.on('exit', ended);
   return proc;
 }
+export function nativeSpotifyNeedsLogin(): boolean {
+  return lastError === errors.SessionRejected || lastError === errors.SignIn;
+}
+
 export function isNativeSpotifyConnected(): boolean {
   return connected;
 }
@@ -191,6 +195,7 @@ export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredenti
   ipcMain.handle('spotify:nativeStatus', () => ({
     enabled: getDb().settings.nativeSpotifyEnabled ?? false,
     connected,
+    needsLogin: nativeSpotifyNeedsLogin(),
     lastError,
     bundled: isNativeSpotifyBundled(),
   }));

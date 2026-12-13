@@ -22,6 +22,12 @@ export default function SpotifyPage() {
     queryFn: () => window.electronAPI?.spotify.getStatus() ?? Promise.resolve({ connected: false }),
   });
 
+  const { data: native } = useQuery({
+    queryKey: ['spotifyNativeStatus'],
+    queryFn: () => window.electronAPI.spotify.nativeStatus(),
+    refetchInterval: 5000,
+  });
+
   // Login mutation
   const loginMutation = useMutation({
     mutationFn: async () => {
@@ -234,10 +240,13 @@ export default function SpotifyPage() {
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold text-on-surface">{status.user?.displayName || 'Spotify User'}</h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1DB954]/20 text-[#1DB954] uppercase tracking-wider">
-                Connected
+                Library connected
               </span>
             </div>
-            <p className="text-xs text-on-surface-variant">Spotify Library, Canvaz & BPM Synced</p>
+            <p className="text-xs text-on-surface-variant">
+              {native?.needsLogin ? 'Sign in again for native Spotify audio' :
+                native?.connected ? 'Native Spotify audio connected' : 'Native Spotify audio inactive'}
+            </p>
           </div>
         </div>
 

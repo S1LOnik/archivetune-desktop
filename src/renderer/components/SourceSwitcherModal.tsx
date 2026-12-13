@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, CheckCircle2, Sparkles, ArrowRight } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
@@ -32,6 +33,12 @@ export default function SourceSwitcherModal() {
     setDspOption,
   } = usePlayerStore();
   const { playTrack } = usePlayer();
+  const { data: native } = useQuery({
+    queryKey: ['spotifyNativeStatus'],
+    queryFn: () => window.electronAPI.spotify.nativeStatus(),
+    enabled: Boolean(sourceSwitcherTrack),
+    refetchInterval: 5000,
+  });
 
   const [candidates, setCandidates] = useState<MultiTrackCandidate[]>([]);
   const [loading, setLoading] = useState(false);
@@ -71,6 +78,15 @@ export default function SourceSwitcherModal() {
 
   if (!sourceSwitcherTrack) return null;
 
+  const keepCurrentAudio = (src: string) => {
+    if (src === 'spotify' && native?.needsLogin && currentTrack?.id === sourceSwitcherTrack.id &&
+        usePlayerStore.getState().isPlaying && resolvedSourceId !== 'spotify') {
+      pushToast('Sign in again for Spotify audio. Keeping the current audio playing.', 'switch');
+      return true;
+    }
+    return false;
+  };
+
   const handleSelectCandidate = async (cand: MultiTrackCandidate) => {
     const targetTrack = {
       ...sourceSwitcherTrack,
@@ -86,7 +102,8 @@ export default function SourceSwitcherModal() {
       duration: cand.duration || sourceSwitcherTrack.duration,
     };
     setSourceSwitcherTrack(null);
-    pushToast(`Switching to ${cand.source.toUpperCase()} (${cand.qualityLabel})...`, 'switch');
+
+    if (keepCurrentAudio(cand.source)) return;
     await playTrack(targetTrack, cand.source as AudioSourceId);
   };
 
@@ -185,6 +202,7 @@ export default function SourceSwitcherModal() {
                 key={src}
                 onClick={() => {
                   setSourceSwitcherTrack(null);
+                  if (keepCurrentAudio(src)) return;
                   void playTrack(sourceSwitcherTrack, src);
                 }}
                 className={`px-2.5 py-1 rounded-full text-[11px] font-semibold  transition hover:brightness-110 ${
@@ -192,6 +210,7 @@ export default function SourceSwitcherModal() {
                 }`}
               >
                 {src.toUpperCase()}
+                {src === 'spotify' && native?.needsLogin && ' • Sign in again for native audio'}
                 {currentTrack?.id === sourceSwitcherTrack.id && resolvedSourceId === src && ' • ACTIVE'}
               </button>
             ))}

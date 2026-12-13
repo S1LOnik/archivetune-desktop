@@ -5,6 +5,7 @@ export default function SpotifyNativeStatus() {
   const [state, setState] = useState<{
     enabled: boolean;
     connected: boolean;
+    needsLogin: boolean;
     lastError: string;
     bundled: boolean;
   } | null>(null);
@@ -22,6 +23,8 @@ export default function SpotifyNativeStatus() {
 
   useEffect(() => {
     void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
   }, []);
 
   const handleConnect = async () => {
@@ -69,7 +72,7 @@ export default function SpotifyNativeStatus() {
                 </span>
               ) : (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                  {isEnabled ? 'Waiting for audio' : 'Disabled'}
+                  {isEnabled ? state?.needsLogin ? 'Sign in again' : 'Waiting for audio' : 'Disabled'}
                 </span>
               )}
             </h4>

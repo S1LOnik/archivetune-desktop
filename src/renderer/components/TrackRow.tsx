@@ -30,7 +30,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
   const { playTrack, retryCurrentTrack, playFromQueue, pause, resume, toggleLikeCurrent } = usePlayer();
 
   const handleClick = async () => {
-    if (isLoading) return;
+    if (isLoading) return playTrack(track);
     if (isActive && hasError) {
       await retryCurrentTrack();
     } else if (isActive) {

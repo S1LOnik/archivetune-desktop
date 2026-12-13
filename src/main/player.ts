@@ -24,7 +24,7 @@ import {
   auditTrackAcousticQuality,
 } from './automix';
 import { getDb, updateSettings } from './db';
-import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
+import { resolveUniversalStream, cancelPlaybackResolution, cancelPrebufferResolution } from './providers';
 import { STREAM_USER_AGENT, ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
@@ -65,6 +65,7 @@ export interface PlayerStatus {
 }
 
 interface TrackPlayMeta {
+  generation?: number;
   id: string;
   title?: string;
   artist?: string;
@@ -197,7 +198,7 @@ class DualDeckMpvPlayer {
   ): void {
     if (revision !== this.playbackRevision) return;
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send('player:recovery', { ...state, trackId, revision });
+      this.mainWindow.webContents.send('player:recovery', { ...state, trackId, revision, generation: this.activeMeta?.generation });
     }
   }
 
@@ -229,7 +230,7 @@ class DualDeckMpvPlayer {
 
       while (revision === this.playbackRevision) {
         const replacement = await resolveUniversalStream(resolveOpts, refreshYouTube ? 'youtube' : undefined,
-          [...this.failedSources], { recovery: true });
+          [...this.failedSources], { priority: 'playback', recovery: true });
         if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
         if (replacement.streamUrl && !this.failedSources.has(replacement.actualSource)) {
           const badge = `${replacement.actualSource.toUpperCase()} • ${replacement.qualityLabel}`;
@@ -480,8 +481,12 @@ class DualDeckMpvPlayer {
   private async loadDeckStream(
     deck: DeckInstance, url: string, headers?: Record<string, string>
   ): Promise<void> {
+    const revision = this.playbackRevision;
+    const preparation = this.prebufferRevision;
     await this.sendDeckCommand(deck, ['set_property', 'http-header-fields',
       Object.entries(headers || {}).map(([name, value]) => `${name}: ${value}`)]);
+    if (revision !== this.playbackRevision || deck.currentUrl !== url ||
+        (deck !== this.getActiveDeck() && preparation !== this.prebufferRevision)) throw new Error('Playback cancelled');
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => finish('Audio stream loading timed out'), 20000);
       const finish = (error?: string) => {
@@ -704,6 +709,7 @@ class DualDeckMpvPlayer {
       if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
       if (typeof active.pendingSeekPosition === 'number' && active.pendingSeekPosition > 0) {
         await this.sendDeckCommand(active, ['set_property', 'time-pos', active.pendingSeekPosition]);
+        if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
         active.position = active.pendingSeekPosition;
         active.pendingSeekPosition = null;
       }
@@ -714,6 +720,7 @@ class DualDeckMpvPlayer {
       // Emit an immediate initial progress snapshot instead of waiting 250ms for the first poll tick
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.mainWindow.webContents.send('player:progress', {
+          generation: meta.generation,
           trackId: active.currentTrackId,
           position: active.position,
           duration: active.duration,
@@ -770,6 +777,7 @@ class DualDeckMpvPlayer {
   }
 
   private async prepareNext(nextData: NextQueueTrackData | null): Promise<{ ok: boolean }> {
+    if (this.isAutomixing) this.cancelAutomix();
     const revision = ++this.prebufferRevision;
     this.prebufferAnalysisController?.abort();
     this.prebufferAnalysisController = null;
@@ -793,6 +801,8 @@ class DualDeckMpvPlayer {
     }
     await this.ensureDeckSpawned(standby);
     if (revision !== this.prebufferRevision || standby !== this.getStandbyDeck()) return { ok: false };
+    standby.position = 0;
+    standby.duration = nextData.meta.duration || 0;
     standby.currentUrl = nextData.url;
     standby.currentTrackId = nextData.meta.id;
     standby.paused = true;
@@ -866,7 +876,11 @@ class DualDeckMpvPlayer {
 
   private handleNaturalEnd(deck: DeckInstance): void {
     if (this.queuedGapless) return;
-    if (deck !== this.getActiveDeck() || deck.paused || this.isAutomixing) return;
+    if (deck !== this.getActiveDeck() || deck.paused || deck.pendingLoad) return;
+    if (this.isAutomixing && this.nextPrepared && this.activeMeta) {
+      this.promoteStandby(this.activeMeta, this.nextPrepared);
+      return;
+    }
     deck.paused = true;
     const endedTrackId = deck.currentTrackId;
     const revision = this.playbackRevision;
@@ -876,7 +890,7 @@ class DualDeckMpvPlayer {
       return;
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send('player:ended', { trackId: endedTrackId, revision });
+      this.mainWindow.webContents.send('player:ended', { trackId: endedTrackId, revision, generation: this.activeMeta?.generation });
     }
   }
 
@@ -963,6 +977,7 @@ class DualDeckMpvPlayer {
 
         if (this.mainWindow && !this.mainWindow.isDestroyed()) {
           this.mainWindow.webContents.send('player:progress', {
+            generation: this.activeMeta?.generation,
             trackId: deck.currentTrackId,
             position: deck.position,
             duration: deck.duration,
@@ -987,7 +1002,7 @@ class DualDeckMpvPlayer {
 
         if (
           !this.isAutomixing &&
-          this.nextPrepared &&
+          this.nextPrepared && this.getStandbyDeck().prepared && !this.sleepAfterTrack &&
           effectiveFadeSec > 0.2 && !getDb().settings.bitPerfect &&
           deck.duration > 8 &&
           deck.position >= triggerPointSec - 0.65 * this.currentSpeed
@@ -1036,7 +1051,8 @@ class DualDeckMpvPlayer {
       return;
     }
     const now = await this.sendDeckCommand(outDeck, ['get_property', 'time-pos']);
-    if (!valid() || typeof now !== 'number') { this.cancelAutomix(); return; }
+    if (!valid()) return;
+    if (typeof now !== 'number') { this.handleNaturalEnd(outDeck); return; }
     const start = Math.max(now, plan.transitionStartMs / 1000);
     const cue = plan.incomingCueMs / 1000;
     const rate = plan.incomingPlaybackRate;
@@ -1050,13 +1066,13 @@ class DualDeckMpvPlayer {
       this.sendDeckCommand(inDeck, ['set_property', 'volume', this.mpvVolume()]),
       this.sendDeckCommand(inDeck, ['set_property', 'time-pos', cue]),
     ]);
-    if (!valid()) { this.cancelAutomix(); return; }
+    if (!valid()) return;
     // Only transport and ownership depend on IPC. PCM gain never depends on timer ticks.
     let busy = false;
     let nextCheck = 0;
     const tick = async () => {
       if (busy || performance.now() < nextCheck || this.automixInterval !== interval) return;
-      if (!valid()) { this.cancelAutomix(); return; }
+      if (!valid()) return;
       busy = true;
       try {
         const pos = await this.sendDeckCommand(outDeck, ['get_property', 'time-pos']);
@@ -1071,21 +1087,46 @@ class DualDeckMpvPlayer {
           await this.sendDeckCommand(inDeck, ['set_property', 'pause', false]);
         }
         if (!valid() || (typeof pos === 'number' && pos < ramps.endSec)) return;
-        outDeck.paused = true;
-        inDeck.prepared = false;
-        this.activeDeckId = inDeck.id;
-        this.cancelAutomix();
-        this.finishTransition(outMeta, inData, revision);
+        this.promoteStandby(outMeta, inData);
       } finally {
         busy = false;
       }
     };
-    const interval = setInterval(() => void tick().catch(() => this.cancelAutomix()), 4);
+    const interval = setInterval(() => void tick().catch(() => { if (valid()) this.cancelAutomix(); }), 4);
     this.automixInterval = interval;
   }
 
+  // The ramp timer and mpv EOF race. Commit ownership synchronously so only
+  // the winner can advance, even when the last timestamp is short of the ramp.
+  private promoteStandby(outMeta: TrackPlayMeta, next: NextQueueTrackData): void {
+    const incoming = this.getStandbyDeck();
+    const values = this.observation(incoming).values;
+    const position = values.get('time-pos');
+    const duration = values.get('duration');
+    if (typeof position === 'number') incoming.position = position;
+    if (typeof duration === 'number' && duration > 0) incoming.duration = duration;
+    const outgoing = this.getActiveDeck();
+    outgoing.paused = true;
+    // EOF may arrive before the first timestamp query installs the ramps.
+    if (!this.ramps.size) {
+      void this.sendDeckCommand(outgoing, ['stop']);
+      void this.applyFiltersToDeck(incoming);
+      void this.sendDeckCommand(incoming, ['set_property', 'speed', this.currentSpeed]);
+    }
+    incoming.prepared = false;
+    this.activeDeckId = incoming.id;
+    this.cancelAutomix();
+    if (incoming.paused) {
+      incoming.paused = false;
+      void this.sendDeckCommand(incoming, ['set_property', 'volume', this.mpvVolume()]);
+      void this.sendDeckCommand(incoming, ['set_property', 'pause', false]);
+    }
+    this.finishTransition(outMeta, next, this.playbackRevision);
+  }
+
   private finishTransition(outMeta: TrackPlayMeta, inData: NextQueueTrackData, revision: number): void {
-    this.activeMeta = inData.meta;
+    const deck = this.getActiveDeck();
+    this.activeMeta = { ...inData.meta, headers: inData.headers, generation: outMeta.generation };
     this.failedSources.clear();
     this.currentAnalysis = this.nextAnalysis;
     this.nextPrepared = null;
@@ -1093,9 +1134,12 @@ class DualDeckMpvPlayer {
     this.currentPlan = null;
     this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
 
-    playerHooks.onTrackStart?.(inData.meta);
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('player:automixTransition', {
+        generation: outMeta.generation,
+        position: deck.position,
+        duration: deck.duration,
+        track: { ...inData.meta, source: inData.meta.originalSource },
         fromTrackId: outMeta.id,
         nextTrackId: inData.meta.id,
         spotifyId: inData.meta.spotifyId,
@@ -1105,6 +1149,7 @@ class DualDeckMpvPlayer {
         revision,
       });
     }
+    playerHooks.onTrackStart?.(this.activeMeta);
   }
 
   private cancelAutomix(): void {
@@ -1150,13 +1195,16 @@ class DualDeckMpvPlayer {
     ++this.playbackRevision;
     ++this.prebufferRevision;
     this.cancelAnalysis(true);
-    cancelPrebufferResolution();
+    cancelPlaybackResolution();
     this.cancelAutomix();
     this.clearGapless();
     playerHooks.onTrackStop?.();
     this.nextPrepared = null;
-    for (const id of ['A', 'B'] as const) {
+    this.activeMeta = null;
+    this.currentPlan = null;
+    await Promise.all((['A', 'B'] as const).map(async id => {
       const d = this.decks[id];
+      d.pendingLoad?.('Playback cancelled');
       d.paused = true;
       d.position = 0;
       d.pendingSeekPosition = null;
@@ -1164,7 +1212,7 @@ class DualDeckMpvPlayer {
       d.currentUrl = null;
       d.currentTrackId = null;
       await this.sendDeckCommand(d, ['stop']);
-    }
+    }));
   }
 
   public async seek(sec: number): Promise<void> {
