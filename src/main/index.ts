@@ -263,6 +263,7 @@ app.whenReady().then(async () => {
     if (payload.trackId !== liveTrackId || !connectServer?.isDesktopActive()) return;
     connectServer?.updateDesktopLiveSync({
       lyrics: {
+        cueOffsetMs: payload.offsetMs - getDb().settings.lyricsOffset,
         trackId: payload.trackId, offsetMs: payload.offsetMs + getDb().settings.lyricsOffset,
         tempoRatio: payload.tempoRatio, tempoMode: payload.alignmentSource,
       },

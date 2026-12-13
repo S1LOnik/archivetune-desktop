@@ -253,55 +253,50 @@ function parseTimeTagToSeconds(tag: string): number {
 export function parseLRC(lrc: string): { lines: LyricLine[]; hasWordSync: boolean } {
   const lines: LyricLine[] = [];
   let hasWordSync = false;
-  const lineRe = /^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/;
-  const wordTagRe = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
+  const explicitEnds = new Set<LyricLine>();
+  const lineRe = /^\[(\d{1,3}:\d{2}(?:\.\d{1,3})?)\]/;
+  const wordTagRe = /<(\d{1,3}:\d{2}(?:\.\d{1,3})?)>([^<]*)/g;
 
   for (const rawLine of lrc.split('\n')) {
-    const m = rawLine.trim().match(lineRe);
-    if (!m) continue;
-
-    const mins = parseInt(m[1], 10);
-    const secs = parseInt(m[2], 10);
-    const ms = m[3] ? parseInt(m[3].padEnd(3, '0'), 10) : 0;
-    const lineStartTime = mins * 60 + secs + ms / 1000;
-    const content = m[4].trim();
-    if (!content) continue;
-
+    const times: number[] = [];
+    let content = rawLine.trim();
+    let stamp: RegExpMatchArray | null;
+    while ((stamp = content.match(lineRe))) {
+      times.push(parseTimeTagToSeconds(stamp[1]));
+      content = content.slice(stamp[0].length).trimStart();
+    }
+    if (!times.length || !content) continue;
+    const lineStartTime = times[0];
     const words: LyricWord[] = [];
     let match: RegExpExecArray | null;
+    let hasInlineTag = false;
+    let explicitEnd = false;
     wordTagRe.lastIndex = 0;
     while ((match = wordTagRe.exec(content)) !== null) {
-      const wMin = parseInt(match[1], 10);
-      const wSec = parseInt(match[2], 10);
-      const wMs = match[3] ? parseInt(match[3].padEnd(3, '0'), 10) : 0;
-      const wTime = wMin * 60 + wSec + wMs / 1000;
-      const wText = match[4];
-      if (wText) {
-        words.push({
-          text: wText,
-          startTime: wTime,
-          endTime: wTime + 0.35,
-        });
+      const time = parseTimeTagToSeconds(match[1]);
+      if (!hasInlineTag && match.index > 0) {
+        words.push({ text: content.slice(0, match.index), startTime: lineStartTime, endTime: time });
       }
+      hasInlineTag = true;
+      const previous = words.at(-1);
+      if (previous && time > previous.startTime) previous.endTime = time;
+      explicitEnd = !match[2] && !!previous && time > previous.startTime;
+      if (match[2]) words.push({ text: match[2], startTime: time, endTime: time + 0.35 });
     }
 
-    if (words.length > 0) {
-      hasWordSync = true;
-      for (let i = 0; i < words.length - 1; i++) {
-        words[i].endTime = Math.max(words[i].startTime + 0.08, words[i + 1].startTime);
+    if (hasInlineTag && !words.length) continue;
+    const text = words.length ? words.map(w => w.text).join('').trim() : content;
+    for (const time of times) {
+      if (!words.length) {
+        lines.push({ time, text });
+        continue;
       }
-      const plainText = words.map((w) => w.text).join('').trim();
-      lines.push({
-        time: lineStartTime,
-        endTime: words[words.length - 1].endTime,
-        text: plainText,
-        words,
-      });
-    } else {
-      lines.push({
-        time: lineStartTime,
-        text: content.replace(/<\d{1,2}:\d{2}(?:\.\d{1,3})?>/g, '').trim(),
-      });
+      hasWordSync = true;
+      const shift = time - lineStartTime;
+      const shifted = words.map(w => ({ ...w, startTime: w.startTime + shift, endTime: w.endTime + shift }));
+      const line = { time, text, words: shifted, endTime: shifted[shifted.length - 1].endTime };
+      if (explicitEnd) explicitEnds.add(line);
+      lines.push(line);
     }
   }
 
@@ -310,7 +305,7 @@ export function parseLRC(lrc: string): { lines: LyricLine[]; hasWordSync: boolea
     if (!lines[i].endTime) {
       lines[i].endTime = lines[i + 1].time;
     }
-    if (lines[i].words && lines[i].words!.length > 0) {
+    if (!explicitEnds.has(lines[i]) && lines[i].words && lines[i].words!.length > 0) {
       const lastWord = lines[i].words![lines[i].words!.length - 1];
       if (lines[i + 1].time > lastWord.startTime) {
         lastWord.endTime = Math.min(lastWord.startTime + 1.5, lines[i + 1].time);
@@ -864,6 +859,7 @@ export function shouldRunLevel2Alignment(input: Level2GateInput): boolean {
   if (input.lyricsSource === LYRICS_ARCHIVE_SOURCE) return false;
   if (!input.hasOverlayOpen && !input.hasWaybarConsumer) return false;
   if (input.forceRealign) return true;
+  if (input.lyricsSource?.endsWith(' Word-Sync')) return false;
   if (!input.audioAlignEnabled) return false;
   if (!input.isTempoVariant) return false;
   if (input.existingAlignmentSource === 'level2' || input.existingAlignmentSource === 'manual') {
@@ -1037,10 +1033,16 @@ function broadcastAlignmentUpdate(payload: LyricsAlignmentUpdatePayload, publish
   if (publish) onLocalAlignment?.(payload);
 }
 
+// Keep legacy patches round-trippable until a local edit replaces the record.
+const legacyAlignments = new WeakSet<object>();
+
 export function readLiveLyricsSync(trackId: string): LiveLyricsSync {
   const saved = getLyricsAlignment(trackId);
+  const globalOffset = getDb().settings.lyricsOffset;
+  const localOffset = saved?.offsetMs ?? 0;
   return {
-    trackId, offsetMs: (saved?.offsetMs ?? 0) + getDb().settings.lyricsOffset,
+    ...(saved && legacyAlignments.has(saved) ? {} : { cueOffsetMs: localOffset - globalOffset }),
+    trackId, offsetMs: localOffset + globalOffset,
     tempoRatio: saved?.tempoRatio ?? 1, tempoMode: saved?.alignmentSource ?? 'none',
   };
 }
@@ -1049,7 +1051,10 @@ export function applyLiveLyricsSync(lyrics: LiveLyricsSync): void {
   const ctx = baseLyricsByTrackId.get(lyrics.trackId);
   const automatic = lyrics.tempoMode === 'level1' || lyrics.tempoMode === 'level2';
   if (automatic && ctx?.baseResult.source === LYRICS_ARCHIVE_SOURCE) return;
-  const offsetMs = lyrics.offsetMs - getDb().settings.lyricsOffset;
+  const globalOffset = getDb().settings.lyricsOffset;
+  const offsetMs = lyrics.cueOffsetMs === undefined
+    ? lyrics.offsetMs - globalOffset
+    : lyrics.cueOffsetMs + globalOffset;
   // Live sync carries no confidence score, so enforce the absolute limits here.
   if (automatic && !withinAudioAlignmentBounds(lyrics.tempoRatio, offsetMs)) return;
   cancelLevel2(lyrics.trackId);
@@ -1060,6 +1065,7 @@ export function applyLiveLyricsSync(lyrics: LiveLyricsSync): void {
     alignmentSource: lyrics.tempoMode,
     updatedAt: Date.now(),
   });
+  if (lyrics.cueOffsetMs === undefined) legacyAlignments.add(saved);
   if (!ctx) return;
   broadcastAlignmentUpdate({
     trackId: lyrics.trackId, tempoRatio: saved.tempoRatio, offsetMs: saved.offsetMs,

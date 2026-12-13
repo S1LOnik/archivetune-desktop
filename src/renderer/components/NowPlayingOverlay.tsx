@@ -352,7 +352,9 @@ export default function NowPlayingOverlay() {
   useEffect(() => {
     const container = lyricsContainerRef.current;
     const el = activeLyricRef.current;
-    if (container && el) {
+    if (container && activeIndex < 0) {
+      container.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+    } else if (container && el) {
       const targetTop = el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2;
       container.scrollTo({ top: Math.max(0, targetTop), behavior: reducedMotion ? 'auto' : 'smooth' });
     }

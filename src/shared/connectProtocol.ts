@@ -91,6 +91,8 @@ export interface WsHelloMessage {
 }
 
 export interface LiveLyricsSync {
+  /** Playback cue shift, independent of the receiver's global lyric setting. */
+  cueOffsetMs?: number;
   trackId: string;
   offsetMs: number;
   tempoRatio: number;

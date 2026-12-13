@@ -341,7 +341,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const idx = Math.max(0, s.queueIndex + 1);
       const nextQueue = [...s.queue];
       nextQueue.splice(idx, 0, track);
-      return { queue: nextQueue, originalQueue: [...s.originalQueue, track] };
+      return { queue: nextQueue, originalQueue: s.shuffle ? [...s.originalQueue, track] : nextQueue };
     });
     persistQueueState(get());
   },
@@ -378,7 +378,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (fromIndex === s.queueIndex) newCurrentIdx = toIndex;
       else if (fromIndex < s.queueIndex && toIndex >= s.queueIndex) newCurrentIdx--;
       else if (fromIndex > s.queueIndex && toIndex <= s.queueIndex) newCurrentIdx++;
-      return { queue: next, queueIndex: newCurrentIdx };
+      return { queue: next, originalQueue: s.shuffle ? s.originalQueue : next, queueIndex: newCurrentIdx };
     });
     persistQueueState(get());
   },
