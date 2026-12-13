@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Heart, ListMusic, LogIn, LogOut, Key, CheckCircle2, AlertCircle, Play, ChevronLeft, RefreshCw } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
+import SpotifyNativeStatus from '../components/SpotifyNativeStatus';
 import { Track, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 
@@ -38,6 +39,7 @@ export default function SpotifyPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyLiked'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyPlaylists'] });
     },
@@ -56,6 +58,7 @@ export default function SpotifyPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyLiked'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyPlaylists'] });
       setShowManualCookie(false);
@@ -71,6 +74,7 @@ export default function SpotifyPage() {
     mutationFn: () => window.electronAPI?.spotify.disconnect() ?? Promise.resolve({ ok: true }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] });
       setSelectedPlaylist(null);
     },
   });
@@ -245,7 +249,8 @@ export default function SpotifyPage() {
             </div>
             <p className="text-xs text-on-surface-variant">
               {native?.needsLogin ? 'Sign in again for native Spotify audio' :
-                native?.connected ? 'Native Spotify audio connected' : 'Native Spotify audio inactive'}
+                native?.connected ? 'Native Spotify audio connected' :
+                native && !native.enabled ? 'Native Spotify audio not enabled yet' : 'Native Spotify audio inactive'}
             </p>
           </div>
         </div>
@@ -266,6 +271,8 @@ export default function SpotifyPage() {
           </button>
         </div>
       </div>
+
+      <SpotifyNativeStatus onStatusChange={() => void queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] })} />
 
       {/* Detail view for selected playlist */}
       {selectedPlaylist ? (

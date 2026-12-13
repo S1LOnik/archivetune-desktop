@@ -1075,7 +1075,9 @@ export async function resolveUniversalStream(
         if (preferSpotify && actualSource !== 'spotify') {
           switchedReason = nativeSpotifyNeedsLogin()
             ? `Sign in again for Spotify audio. Playing ${resolved.qualityLabel}.`
-            : `Spotify audio unavailable. Playing ${resolved.qualityLabel}.`;
+            : !settings.nativeSpotifyEnabled
+              ? `Enable Spotify playback in Spotify or Integrations. Playing ${resolved.qualityLabel}.`
+              : `Spotify audio unavailable. Playing ${resolved.qualityLabel}.`;
         } else if (forceSource && actualSource !== forceSource) {
           switchedReason = `${forceSource.toUpperCase()} unavailable. Playing ${resolved.qualityLabel}.`;
         } else if (forceSource) switchedReason = `Manual switch → ${resolved.qualityLabel}`;

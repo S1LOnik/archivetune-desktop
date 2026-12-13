@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Radio, CheckCircle2, AlertCircle, RefreshCw, Zap } from 'lucide-react';
 
-export default function SpotifyNativeStatus() {
+export default function SpotifyNativeStatus({ onStatusChange }: { onStatusChange?: () => void } = {}) {
   const [state, setState] = useState<{
     enabled: boolean;
     connected: boolean;
@@ -36,6 +36,7 @@ export default function SpotifyNativeStatus() {
         setError(result.error || 'Failed to activate native audio stream');
       }
       await refresh();
+      onStatusChange?.();
     } catch {
       setError('Native connection check failed');
     } finally {
@@ -49,6 +50,7 @@ export default function SpotifyNativeStatus() {
     try {
       await window.electronAPI.spotify.nativeDisable();
       await refresh();
+      onStatusChange?.();
     } finally {
       setBusy(false);
     }

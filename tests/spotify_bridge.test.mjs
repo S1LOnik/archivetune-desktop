@@ -220,3 +220,16 @@ test('manual Deezer playback falls back to matching YouTube audio and respects d
   assert.equal((await play()).streamUrl, null);
   assert.equal(open.mock.callCount(), 1);
 });
+
+test('manual Spotify with native playback disabled guides the user to enable it', async t => {
+  const { resolveUniversalStream, settings } = setup(t, async () => [video]);
+  const native = require('../dist/main/spotifyNative.js');
+  t.mock.method(native, 'nativeSpotifyNeedsLogin', () => false);
+  settings.nativeSpotifyEnabled = false;
+  const result = await resolveUniversalStream(track, 'spotify');
+  assert.ok(result.streamUrl);
+  assert.equal(result.actualSource, 'youtube');
+  assert.ok(!result.error);
+  assert.match(result.switchedReason, /enable spotify playback.*playing youtube/i);
+  assert.doesNotMatch(result.switchedReason, /switching|manual switch/i);
+});

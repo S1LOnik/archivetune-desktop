@@ -218,7 +218,7 @@ export default function SourceSwitcherModal() {
                 }`}
               >
                 {src.toUpperCase()}
-                {src === 'spotify' && native?.needsLogin && ' • Sign in again for native audio'}
+                {src === 'spotify' && (native?.needsLogin ? ' • Sign in again for native audio' : native && !native.enabled ? ' • Not enabled' : '')}
                 {currentTrack?.id === sourceSwitcherTrack.id && resolvedSourceId === src && ' • ACTIVE'}
               </button>
             ))}
