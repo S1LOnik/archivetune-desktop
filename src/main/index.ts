@@ -340,8 +340,11 @@ app.whenReady().then(async () => {
           break;
       }
     },
+    onHandoffFailure: error => sendRemoteCommand('handoffFailure', error),
     onPauseForHandoff: (msg) => {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return false;
       sendRemoteCommand('pauseForHandoff', msg);
+      return true;
     },
     localCopy: async (track, expected) => {
       // Only open indexed paths. Peers can supply metadata and a digest, never a path.
@@ -420,6 +423,9 @@ app.whenReady().then(async () => {
         track
       ) ?? { ok: false, error: 'NOT_READY' }
   );
+  ipcMain.on('connect:handoffProgress', (_event, id: string, track: string, position: number | null) => {
+    connectServer?.desktopHandoffProgress(id, track, position);
+  });
   ipcMain.handle(
     'connect:transferPlayback',
     (_e, targetDeviceId: string, playImmediately = true) =>

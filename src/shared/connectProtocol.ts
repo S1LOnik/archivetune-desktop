@@ -176,6 +176,9 @@ export interface WsCommandMessage {
 
 export interface WsTransferRequestMessage {
   type: 'transfer_request' | 'handoff_to_device';
+  atomicHandoff?: boolean;
+  expectedSourceDeviceId?: string;
+  expectedTrackId?: string;
   contentHash?: string | null;
   transferId: string;
   fromDeviceId: string;
@@ -188,6 +191,7 @@ export interface WsPauseForHandoffMessage {
   type: 'pause_for_handoff';
   transferId: string;
   newActiveDeviceId: string;
+  rollback?: boolean;
 }
 
 export interface WsAssumePlaybackMessage {
@@ -229,8 +233,21 @@ export interface WsErrorMessage {
   refId?: string | null;
 }
 
+// Controller-facing phases are separate from v2 renderer scheduling messages.
+export interface WsHandoffStatusMessage {
+  type: 'handoff_status';
+  transferId: string;
+  fromDeviceId: string;
+  targetDeviceId: string;
+  trackId: string;
+  phase: 'prepare' | 'target_ack' | 'commit_pause_source' | 'committed' | 'rollback';
+  reason?: string;
+}
+
 export interface WsHandoffMessage {
   type: 'handoff';
+  trackId?: string;
+  positionMs?: number;
   phase: 'prepare' | 'ready' | 'commit' | 'started' | 'rollback';
   transferId: string;
   fromDeviceId: string;
@@ -254,6 +271,7 @@ export interface WsOfflinePlan {
 }
 
 export type WsWireMessage =
+  | WsHandoffStatusMessage
   | WsHandoffMessage
   | WsOfflinePlan
   | WsHelloMessage
@@ -403,6 +421,7 @@ export interface ConnectCapabilities {
   noisePairing: boolean;
   clipSync: boolean;
   scheduledHandoff: boolean;
+  atomicHandoff?: boolean;
   cacheServe: boolean;
   liveSync?: boolean;
   transactionalHandoff?: boolean;

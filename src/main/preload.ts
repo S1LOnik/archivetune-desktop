@@ -347,6 +347,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateLiveSync: (patch: object) => ipcRenderer.send('connect:updateLiveSync', patch),
     sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
       ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),
+    handoffProgress: (id: string, track: string, position: number | null) =>
+      ipcRenderer.send('connect:handoffProgress', id, track, position),
     transferPlayback: (targetDeviceId: string, playImmediately = true) =>
       ipcRenderer.invoke('connect:transferPlayback', targetDeviceId, playImmediately),
     syncStatsHint: () => ipcRenderer.invoke('connect:syncStatsHint'),

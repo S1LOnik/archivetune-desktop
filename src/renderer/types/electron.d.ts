@@ -588,6 +588,7 @@ declare global {
           value?: unknown,
           track?: ConnectTrack | null
         ) => Promise<{ ok: boolean; error?: string }>;
+        handoffProgress: (id: string, track: string, position: number | null) => void;
         transferPlayback: (
           targetDeviceId: string,
           playImmediately?: boolean
