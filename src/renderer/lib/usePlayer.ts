@@ -615,7 +615,7 @@ function toConnectTrack(t: Track): ConnectTrack {
   };
 }
 
-function fromConnectTrack(ct: ConnectTrack): Track {
+export function fromConnectTrack(ct: ConnectTrack): Track {
   if (ct.source === 'local') {
     const local = useLibraryStore.getState().tracks.find(track => track.id === ct.id);
     if (local) return local;

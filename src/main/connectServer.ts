@@ -685,6 +685,22 @@ export class ConnectServer {
     this.sendJson(res, 404, { error: 'NOT_FOUND' });
   }
 
+  private pruneOfflineDuplicates(peer: PairedDeviceRecord): boolean {
+    const devices = this.config.pairedDevices;
+    this.config.pairedDevices = devices.filter((paired) => {
+      if (paired.deviceId === peer.deviceId || paired.deviceName !== peer.deviceName ||
+          paired.platform !== peer.platform) return true;
+      for (const conn of this.connectedClients.values()) {
+        if (conn.deviceId === paired.deviceId && this.isClientConnected(conn)) return true;
+      }
+      this.clearReconnectTimer(paired.deviceId);
+      this.remoteStates.delete(paired.deviceId);
+      if (this.activeDeviceId === paired.deviceId) this.setActiveDevice(this.config.deviceId);
+      return false;
+    });
+    return devices.length !== this.config.pairedDevices.length;
+  }
+
   private registerPairedDevice(
     deviceId: string,
     deviceName: string,
@@ -711,6 +727,7 @@ export class ConnectServer {
     } else {
       this.config.pairedDevices.push(record);
     }
+    this.pruneOfflineDuplicates(record);
     this.saveConfig();
     this.broadcastDevicesUpdate();
     this.emitStatus();
@@ -817,6 +834,7 @@ export class ConnectServer {
     // so rapid reconnects never leave duplicate or stale entries.
     this.closeStaleConnectionsForDevice(client.auth.deviceId, client.id);
     this.clearReconnectTimer(client.auth.deviceId);
+    if (this.pruneOfflineDuplicates(client.auth)) this.saveConfig();
 
     // Wait for `hello` message to register device state
     this.connectedClients.set(client.id, {
@@ -1692,6 +1710,9 @@ export class ConnectServer {
 
     for (const paired of this.config.pairedDevices) {
       if (seen.has(paired.deviceId)) continue;
+      // Hide legacy duplicates even if both peers were online before one disconnected.
+      if (list.some((dev) => dev.isOnline && dev.deviceId !== this.config.deviceId &&
+          dev.deviceName === paired.deviceName && dev.platform === paired.platform)) continue;
       list.push({
         deviceId: paired.deviceId,
         deviceName: paired.deviceName,

@@ -38,7 +38,10 @@ import PlaybackPulse from './PlaybackPulse';
 import SeekBar from './SeekBar';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { usePlayerStore, useUIStore, PlayerStyleId, generateMaterialYouScheme, hexToRgb } from '../store';
-import { usePlayer } from '../lib/usePlayer';
+import type { RemoteAction } from '../../shared/connectProtocol';
+import { resolvePlaybackDuration } from '../../shared/playerHelpers';
+import { useRemotePlayback } from '../lib/useRemotePlayback';
+import { fromConnectTrack, usePlayer } from '../lib/usePlayer';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
 import AudioVisualizer from './AudioVisualizer';
 import ConnectDevicePopover from './ConnectDevicePopover';
@@ -109,15 +112,15 @@ const EQ_PRESET_MAP: Record<string, number[]> = {
 export default function NowPlayingOverlay() {
   const { reducedMotion, panelTransition, controlTransition, press } = useInterfaceMotion();
   const {
-    currentTrack,
-    isPlaying,
-    loading,
+    currentTrack: localCurrentTrack,
+    isPlaying: localIsPlaying,
+    loading: localLoading,
     loadingStage,
-    playbackError,
+    playbackError: localPlaybackError,
     automixing,
-    position,
-    duration,
-    resolvedSourceBadge,
+    position: localPosition,
+    duration: localDuration,
+    resolvedSourceBadge: localResolvedSourceBadge,
     repeat,
     shuffle,
     speed,
@@ -174,17 +177,41 @@ export default function NowPlayingOverlay() {
   const setLyricsRomanize = (val: boolean) => setLyricsSettings({ lyricsRomanize: val });
   const setLyricsTranslate = (val: boolean) => setLyricsSettings({ lyricsTranslate: val });
   const {
-    pause,
-    resume,
+    pause: localPause,
+    resume: localResume,
     retryCurrentTrack,
-    seek,
-    skipNext,
-    skipPrev,
+    seek: localSeek,
+    skipNext: localSkipNext,
+    skipPrev: localSkipPrev,
     changeSpeed,
     toggleNormalization,
     toggleLikeCurrent,
-    downloadCurrentTrack,
   } = usePlayer();
+
+  const { remoteState, remotePosSec, setRemotePosSec } = useRemotePlayback();
+  const remoteTrack = remoteState?.currentTrack;
+  const currentTrack = React.useMemo(
+    () => remoteTrack ? fromConnectTrack(remoteTrack) : localCurrentTrack,
+    [remoteTrack, localCurrentTrack],
+  );
+  const duration = resolvePlaybackDuration(localDuration, localCurrentTrack, remoteTrack);
+  const position = remoteState ? remotePosSec : localPosition;
+  const isPlaying = remoteState?.isPlaying ?? localIsPlaying;
+  const loading = !remoteState && localLoading;
+  const playbackError = remoteState ? null : localPlaybackError;
+  const resolvedSourceBadge = remoteState ? null : localResolvedSourceBadge;
+
+  const sendCommand = (action: RemoteAction, value?: number) =>
+    remoteState && window.electronAPI?.connect?.sendCommand(remoteState.deviceId, action, value);
+  const pause = remoteState ? () => sendCommand('pause') : localPause;
+  const resume = remoteState ? () => sendCommand('play') : localResume;
+  const skipPrev = remoteState ? () => sendCommand('previous') : localSkipPrev;
+  const skipNext = remoteState ? () => sendCommand('next') : localSkipNext;
+  const seek = async (seconds: number) => {
+    if (!remoteState) return localSeek(seconds);
+    setRemotePosSec(seconds);
+    await sendCommand('seek', Math.round(seconds * 1000));
+  };
 
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState('');
@@ -386,7 +413,7 @@ export default function NowPlayingOverlay() {
         }
       }
 
-      const res = await downloadCurrentTrack(downloadFormat, lrcContent);
+      const res = await window.electronAPI.player.downloadTrack({ ...currentTrack, format: downloadFormat, lrc: lrcContent });
       if (res?.ok) {
         setDownloadState('done');
         setDownloadMsg([res.attribution && downloadAudioLabel(res.attribution), res.filePath ? `Saved: ${res.filePath}` : 'File saved', res.warning].filter(Boolean).join(' · '));
@@ -550,7 +577,7 @@ export default function NowPlayingOverlay() {
       />
       <div className="flex justify-between text-xs text-on-surface-variant font-semibold tabular-nums">
         <span>{formatTime(displayPosition)}</span>
-        <span>{formatTime(duration)}</span>
+        <span>{duration ? formatTime(duration) : '--:--'}</span>
       </div>
     </div>
   );
@@ -1799,7 +1826,7 @@ export default function NowPlayingOverlay() {
               </div>
               <div className="flex items-center gap-3">
                 <span>POS: {formatTimecode(displayPosition)}</span>
-                <span>DUR: {formatTimecode(duration)}</span>
+                <span>DUR: {duration ? formatTimecode(duration) : '--:--'}</span>
               </div>
             </div>
 

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const {
   shouldEmitPlayerEnded,
+  resolvePlaybackDuration,
   computeHandoffStartPositionSec,
   createTrailingDebounce,
 } = require('../dist/shared/playerHelpers.js');
@@ -83,4 +84,21 @@ test('createTrailingDebounce coalesces rapid volume/seek slider drags', async ()
   debounced.cancel();
   await new Promise((r) => setTimeout(r, 60));
   assert.deepEqual(calls, [0.65, 0.8]);
+});
+
+test('duration uses track metadata while the player is loading and prefers valid playback data', () => {
+  const track = { id: 'song', duration: 183 };
+  assert.equal(resolvePlaybackDuration(0, track), 183);
+  assert.equal(resolvePlaybackDuration(NaN, track), 183);
+  assert.equal(resolvePlaybackDuration(182.5, track), 182.5);
+  assert.equal(resolvePlaybackDuration(0, null), 0);
+});
+
+test('remote duration converts milliseconds and never borrows a different song’s length', () => {
+  const track = { id: 'song', duration: 183 };
+  const remote = { id: 'remote', durationMs: 196750 };
+  assert.equal(resolvePlaybackDuration(120, track, remote), 196.75);
+  assert.equal(resolvePlaybackDuration(0, null, remote), 196.75);
+  assert.equal(resolvePlaybackDuration(120, track, { ...remote, durationMs: 0 }), 0);
+  assert.equal(resolvePlaybackDuration(0, track, { id: 'song', durationMs: 0 }), 183);
 });

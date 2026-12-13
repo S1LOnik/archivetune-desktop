@@ -1,5 +1,20 @@
 import type { PlaybackState } from './connectProtocol';
 
+export function resolvePlaybackDuration(
+  playerSeconds: number,
+  track: { id: string; duration: number } | null,
+  remoteTrack?: PlaybackState['currentTrack'],
+): number {
+  if (remoteTrack) {
+    const seconds = remoteTrack.durationMs / 1000;
+    if (Number.isFinite(seconds) && seconds > 0) return seconds;
+    // A previous local track must not supply the length of a different remote song.
+    if (remoteTrack.id !== track?.id) return 0;
+  }
+  if (Number.isFinite(playerSeconds) && playerSeconds > 0) return playerSeconds;
+  return track && Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
+}
+
 /**
  * Determine the effective source of a track even if `source` was omitted or
  * serialized through Connect/History/Library.

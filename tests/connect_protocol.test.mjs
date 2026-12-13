@@ -777,3 +777,45 @@ test('Android local transfer to Desktop resolves contentHash against the indexed
   server.updateDesktopState(state);
   assert.ok(messages.some(m=>m.phase==='started' && m.transferId==='local-back'));
 });
+
+test('pairing replaces offline namesakes only on the same platform and persists the change', (t) => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'));
+  server.registerPairedDevice('old', 'Phone', 'android');
+  server.registerPairedDevice('other', 'Tablet', 'android');
+  server.registerPairedDevice('desktop', 'Phone', 'desktop');
+  server.registerPairedDevice('new', 'Phone', 'android');
+
+  const restored = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'));
+  assert.deepEqual(restored.getStatus().pairedDevices.map(d => d.deviceId), ['other', 'desktop', 'new']);
+});
+
+test('Connect keeps online namesakes, hides offline duplicates and prunes them on reconnect', (t) => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'));
+  const connect = (deviceId, id) => {
+    const client = {
+      id, auth: { deviceId, deviceName: 'Phone', platform: 'android' },
+      socket: { destroyed: false, writable: true },
+      sendJson: () => true, close: t.mock.fn(),
+    };
+    server.handleWsConnection(client);
+    return client;
+  };
+  const phones = () => server.getStatus().devices.filter(d => d.platform === 'android').map(d => d.deviceId);
+  server.registerPairedDevice('first', 'Phone', 'android');
+  const first = connect('first', 'a');
+  server.registerPairedDevice('second', 'Phone', 'android');
+  const second = connect('second', 'b');
+  assert.deepEqual(phones(), ['first', 'second']);
+  assert.equal(server.getStatus().pairedDevices.length, 2);
+
+  server.handleWsDisconnect(first);
+  assert.deepEqual(phones(), ['second']);
+  server.handleWsDisconnect(second);
+  assert.deepEqual(phones(), ['first', 'second']);
+  connect('second', 'c');
+  assert.deepEqual(server.getStatus().pairedDevices.map(d => d.deviceId), ['second']);
+});

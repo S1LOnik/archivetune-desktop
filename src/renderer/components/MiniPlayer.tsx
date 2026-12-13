@@ -23,8 +23,8 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
-import { useConnectStore, computeEffectivePositionMs } from '../store/connectStore';
-import { createTrailingDebounce } from '../../shared/playerHelpers';
+import { useRemotePlayback } from '../lib/useRemotePlayback';
+import { createTrailingDebounce, resolvePlaybackDuration } from '../../shared/playerHelpers';
 import { REPEAT_LABELS } from '../lib/interfaceText';
 import PlaybackPulse from './PlaybackPulse';
 import SeekBar from './SeekBar';
@@ -72,40 +72,10 @@ export default function MiniPlayer() {
   } = useUIStore();
   const { pause, resume, retryCurrentTrack, seek, skipNext, skipPrev, toggleLikeCurrent } = usePlayer();
 
-  const connectStatus = useConnectStore((s) => s.status);
-  const [remotePosSec, setRemotePosSec] = useState(0);
+  const { localDeviceId, activeDeviceId, activeDevice, isRemoteControl, remoteState, remotePosSec, setRemotePosSec } =
+    useRemotePlayback();
   const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
-
-  const localDeviceId = connectStatus?.deviceId ?? null;
-  const activeDeviceId = connectStatus?.activeDeviceId ?? localDeviceId;
-  const activeDevice = connectStatus?.devices.find((d) => d.deviceId === activeDeviceId);
-  const isRemoteControl = Boolean(
-    activeDeviceId && localDeviceId && activeDeviceId !== localDeviceId && activeDevice?.isOnline
-  );
-  const remoteState = isRemoteControl && activeDeviceId ? connectStatus?.states?.[activeDeviceId] : undefined;
-
-  useEffect(() => {
-    if (!isRemoteControl || !remoteState) return;
-    const update = () => {
-      setRemotePosSec(computeEffectivePositionMs(remoteState) / 1000);
-    };
-    update();
-    if (!remoteState.isPlaying) return;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const syncVisibility = () => {
-      clearInterval(timer);
-      if (document.hidden) return;
-      update();
-      timer = setInterval(update, 250);
-    };
-    syncVisibility();
-    document.addEventListener('visibilitychange', syncVisibility);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', syncVisibility);
-    };
-  }, [isRemoteControl, remoteState]);
 
   const debouncedRemoteSeekRef = useRef(
     createTrailingDebounce(150, (deviceId: string, sec: number) => {
@@ -226,10 +196,7 @@ export default function MiniPlayer() {
   if (!effectiveTrack) return null;
 
   const effectiveIsPlaying = isRemoteControl && remoteState ? remoteState.isPlaying : isPlaying;
-  const effectiveDuration =
-    isRemoteControl && remoteState?.currentTrack
-      ? remoteState.currentTrack.durationMs / 1000
-      : duration;
+  const effectiveDuration = resolvePlaybackDuration(duration, currentTrack, remoteState?.currentTrack);
   const displayPosition = scrubPosition ?? (isRemoteControl && remoteState ? remotePosSec : position);
   const effectiveVolume = draggingVolume ?? (isRemoteControl && remoteState ? remoteState.volume : volume);
   const liked = currentTrack ? isTrackLiked(currentTrack) : false;

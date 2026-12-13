@@ -13,6 +13,7 @@ import {
   Pause,
   SkipForward,
   Maximize2,
+  X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useConnectStore } from '../store/connectStore';
@@ -30,7 +31,7 @@ export default function ConnectDevicePopover({
 }: ConnectDevicePopoverProps) {
   const [open, setOpen] = useState(false);
   const [transferringId, setTransferringId] = useState<string | null>(null);
-  const [transferError, setTransferError] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [selectedIpIndex, setSelectedIpIndex] = useState(0);
   const [copiedUri, setCopiedUri] = useState(false);
@@ -123,7 +124,7 @@ export default function ConnectDevicePopover({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [open, showQr, devices.length, transferError, updatePosition]);
+  }, [open, showQr, devices.length, deviceError, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -150,19 +151,29 @@ export default function ConnectDevicePopover({
     };
   }, [open]);
 
+  const handleUnpair = async (deviceId: string) => {
+    setDeviceError(null);
+    try {
+      const result = await window.electronAPI.connect.unpairDevice(deviceId);
+      if (!result.ok) setDeviceError('Failed to unpair device');
+    } catch {
+      setDeviceError('Failed to unpair device');
+    }
+  };
+
   const handleTransfer = async (targetDeviceId: string) => {
     if (transferringId) return;
     setTransferringId(targetDeviceId);
-    setTransferError(null);
+    setDeviceError(null);
     try {
       const result = await window.electronAPI?.connect?.transferPlayback(targetDeviceId, true);
       if (result?.ok) {
         setOpen(false);
       } else {
-        setTransferError(result?.error ?? 'Failed to transfer playback');
+        setDeviceError(result?.error ?? 'Failed to transfer playback');
       }
     } catch {
-      setTransferError('Failed to transfer playback');
+      setDeviceError('Failed to transfer playback');
     } finally {
       setTransferringId(null);
     }
@@ -248,6 +259,17 @@ export default function ConnectDevicePopover({
                     </div>
                   </div>
 
+                  {!isLocal && !dev.isOnline && status?.pairedDevices.some((d) => d.deviceId === dev.deviceId) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUnpair(dev.deviceId)}
+                      aria-label={`Unpair ${dev.deviceName}`}
+                      title="Unpair device"
+                      className="shrink-0 rounded-full p-1.5 text-on-surface-variant hover:bg-error/10 hover:text-error transition-colors"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                   {!isActive && dev.isOnline && (
                     <button
                       onClick={() => handleTransfer(dev.deviceId)}
@@ -262,7 +284,7 @@ export default function ConnectDevicePopover({
                 </div>
               );
             })}
-            {transferError && <p role="alert" className="px-2 text-xs text-error">{transferError}</p>}
+            {deviceError && <p role="alert" className="px-2 text-xs text-error">{deviceError}</p>}
 
             {/* Remote Quick Controls (works whether remote is playing or paused) */}
             {isRemoteActive && activeDeviceId && activeRemoteState?.currentTrack && (
@@ -381,7 +403,7 @@ export default function ConnectDevicePopover({
       <button
         ref={triggerRef}
         onClick={() => {
-          setTransferError(null);
+          setDeviceError(null);
           setOpen((v) => !v);
         }}
         className={`relative p-2 rounded-lg transition-colors ${
