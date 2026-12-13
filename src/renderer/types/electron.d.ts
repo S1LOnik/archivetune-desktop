@@ -1,3 +1,4 @@
+import type { LyricsProvider } from '../../shared/lyricsPriority';
 import type { DownloadAuditResult } from '../../shared/downloadAudit';
 import type { DownloadFormat, DownloadedAudio } from '../../shared/downloadAudio';
 import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
@@ -246,6 +247,8 @@ export interface AppSettings {
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
   lyricsAudioAlignEnabled: boolean;
+  lyricsPreferredProvider: LyricsProvider;
+  lyricsPrioritizeWords: boolean;
   lyricsGithubEnabled: boolean;
   lyricsGithubRepo: string;
   downloadFormat: DownloadFormat;
@@ -530,6 +533,7 @@ declare global {
           trackId?: string,
           spotifyId?: string,
           isrc?: string,
+          preview?: (result: LyricsFetchResult) => void,
         ) => Promise<LyricsFetchResult>;
         importArchive: () => Promise<{ count?: number; canceled?: boolean; error?: string }>;
         exportArchive: () => Promise<{ count?: number; canceled?: boolean; error?: string }>;

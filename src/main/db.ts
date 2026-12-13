@@ -1,3 +1,4 @@
+import type { LyricsProvider } from '../shared/lyricsPriority';
 import type { DownloadFormat } from '../shared/downloadAudio';
 /**
  * db.ts — Persistent Database & State Engine for ArchiveTune Desktop V2
@@ -189,6 +190,8 @@ export interface AppSettings {
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
   lyricsAudioAlignEnabled: boolean;
+  lyricsPreferredProvider: LyricsProvider;
+  lyricsPrioritizeWords: boolean;
   lyricsGithubEnabled: boolean;
   lyricsGithubRepo: string;
 
@@ -362,6 +365,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
   lyricsAudioAlignEnabled: true,
+  lyricsPreferredProvider: 'Lyrics Archive',
+  lyricsPrioritizeWords: false,
   lyricsGithubEnabled: false,
   lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
 

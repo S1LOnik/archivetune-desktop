@@ -1,3 +1,4 @@
+import type { LyricsProvider } from '../../shared/lyricsPriority';
 import type { DownloadFormat } from '../../shared/downloadAudio';
 import { create } from 'zustand';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
@@ -129,6 +130,8 @@ interface PlayerState {
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
   lyricsAudioAlignEnabled: boolean;
+  lyricsPreferredProvider: LyricsProvider;
+  lyricsPrioritizeWords: boolean;
   lyricsGithubEnabled: boolean;
   lyricsGithubRepo: string;
   sponsorBlockEnabled: boolean;
@@ -262,6 +265,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsTranslate: false,
   lyricsTranslateLang: 'en',
   lyricsAudioAlignEnabled: true,
+  lyricsPreferredProvider: 'Lyrics Archive',
+  lyricsPrioritizeWords: false,
   lyricsGithubEnabled: false,
   lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
   sponsorBlockEnabled: true,
@@ -1433,6 +1438,8 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       lyricsTranslate: s.lyricsTranslate ?? false,
       lyricsTranslateLang: s.lyricsTranslateLang ?? 'en',
       lyricsAudioAlignEnabled: s.lyricsAudioAlignEnabled ?? true,
+      lyricsPreferredProvider: s.lyricsPreferredProvider ?? 'Lyrics Archive',
+      lyricsPrioritizeWords: s.lyricsPrioritizeWords ?? false,
       lyricsGithubEnabled: s.lyricsGithubEnabled ?? false,
       lyricsGithubRepo: s.lyricsGithubRepo ?? DEFAULT_LYRICS_GITHUB_REPO,
       sponsorBlockEnabled: s.sponsorBlockEnabled ?? true,
