@@ -6,6 +6,7 @@
  * remote control routing, and /api/connect/stats/sync.
  */
 
+import { connect } from '../shared/core-manifest.json';
 import http from 'http';
 import dgram from 'dgram';
 import os from 'os';
@@ -61,7 +62,9 @@ import type {
   WsWireMessage,
 } from '../shared/connectProtocol';
 
-const UDP_BEACON_PORT = 27482;
+const UDP_BEACON_PORT = connect.beaconPort;
+const V1 = connect.version as 1;
+const V2 = connect.extensionVersion as 2;
 const UDP_BEACON_INTERVAL_MS = 5000;
 const RECONNECT_GRACE_MS = 1500;
 const MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024; // 8 MB for stats sync batches
@@ -99,7 +102,7 @@ interface PendingPairV2Session {
   expiresAtMs: number;
 }
 
-const MAX_LEASE_MS = 10_000;
+const MAX_LEASE_MS = connect.maxLeaseMs;
 
 export class ConnectServer {
   private readonly userDataDir: string;
@@ -183,7 +186,7 @@ export class ConnectServer {
             enabled: parsed.enabled ?? true,
             deviceId: parsed.deviceId,
             deviceName: parsed.deviceName || os.hostname() || 'ArchiveTune Desktop',
-            port: typeof parsed.port === 'number' && parsed.port > 0 ? parsed.port : 27481,
+            port: typeof parsed.port === 'number' && parsed.port > 0 ? parsed.port : connect.defaultPort,
             pairingPin:
               typeof parsed.pairingPin === 'string' && /^\d{6}$/.test(parsed.pairingPin)
                 ? parsed.pairingPin
@@ -202,7 +205,7 @@ export class ConnectServer {
       enabled: true,
       deviceId: crypto.randomUUID(),
       deviceName: os.hostname() || 'ArchiveTune Desktop',
-      port: 27481,
+      port: connect.defaultPort,
       pairingPin: this.generatePin(),
       autoTrustLocalNetwork: false,
       pairedDevices: [],
@@ -478,7 +481,7 @@ export class ConnectServer {
       const trusted =
         this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
       const info: ConnectInfoResponse = {
-        protocolVersion: 1,
+        protocolVersion: V1,
         deviceId: this.config.deviceId,
         deviceName: this.config.deviceName,
         platform: 'desktop',
@@ -494,7 +497,7 @@ export class ConnectServer {
       const trusted =
         this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
       const infoV2: ConnectInfoV2Response = {
-        protocolVersion: 2,
+        protocolVersion: V2,
         deviceId: this.config.deviceId,
         deviceName: this.config.deviceName,
         platform: 'desktop',
@@ -623,7 +626,7 @@ export class ConnectServer {
         authToken,
         serverDeviceId: this.config.deviceId,
         serverDeviceName: this.config.deviceName,
-        protocolVersion: 1,
+        protocolVersion: V1,
       };
       this.sendJson(res, 200, resp);
       return;
@@ -944,7 +947,7 @@ export class ConnectServer {
 
         const welcome: WsWelcomeMessage = {
           type: 'welcome',
-          protocolVersion: msg.protocolVersion === 2 || entry.transactional ? 2 : 1,
+          protocolVersion: msg.protocolVersion === V2 || entry.transactional ? V2 : V1,
           capabilities: this.getCapabilities(),
           serverTimeMs: Date.now(),
           activeDeviceId: this.activeDeviceId,

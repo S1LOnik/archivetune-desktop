@@ -4,7 +4,8 @@ const path = require('node:path');
 
 const sourceUrl = 'https://github.com/S1LOnik/archivetune-core.git';
 const root = path.resolve(__dirname, '..');
-const revision = fs.readFileSync(path.join(root, 'native', 'core-revision.txt'), 'utf8').trim();
+const { revision } = require('../src/shared/core-manifest.json');
+if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Invalid core revision");
 const checkout = path.join(root, 'native', '.core-build');
 const resources = path.join(root, 'native', '.core-resources');
 const platforms = {

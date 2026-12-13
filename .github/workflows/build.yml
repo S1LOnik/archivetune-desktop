@@ -117,7 +117,7 @@ jobs:
         id: core
         shell: bash
         run: |
-          printf 'revision=%s\n' "$(tr -d '\r\n' < native/core-revision.txt)" >> "$GITHUB_OUTPUT"
+          printf 'revision=%s\n' "$(node -p "require('./src/shared/core-manifest.json').revision")" >> "$GITHUB_OUTPUT"
       - name: Checkout pinned native core
         uses: actions/checkout@v7
         with:

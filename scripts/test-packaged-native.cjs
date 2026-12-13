@@ -14,7 +14,10 @@ async function verifyPackagedCore() {
   assert.ok(core.isNativeCoreLoaded());
   const addon = core.loadAtNapi();
   assert.equal(addon, require(addonPath));
-  assert.match(core.getCoreVersion(), /^\d+\.\d+\.\d+/);
+  const manifest = require('../src/shared/core-manifest.json');
+  assert.equal(core.getCoreVersion(), manifest.crateVersion);
+  assert.equal(addon.coreContractVersion(), manifest.contractVersion);
+  assert.equal(addon.normalizeTrackTitle(manifest.matching.title), manifest.matching.normalized);
   for (const name of ['auditAudioFile', 'generateSpectrogram', 'generateSpectrogramFromPcm']) {
     assert.equal(typeof addon[name], 'function', name);
   }
@@ -56,7 +59,7 @@ if (executable === '--inside') {
   for (const file of ['at_napi.node', 'COPYING', 'SOURCE.txt', 'archivetune-core-source.tar.gz']) {
     assert.ok(fs.statSync(path.join(resourceDir, 'native', file)).size > 0, file);
   }
-  const revision = fs.readFileSync(path.join(__dirname, '../native/core-revision.txt'), 'utf8').trim();
+  const { revision } = require('../src/shared/core-manifest.json');
   assert.ok(fs.readFileSync(path.join(resourceDir, 'native', 'SOURCE.txt'), 'utf8').includes(revision));
   const spotifyBinary = process.platform === 'win32' ? 'archivetune-spotify.exe' : 'archivetune-spotify';
   const spotify = spawnSync(path.join(resourceDir, 'spotify-native', spotifyBinary), [], {
