@@ -68,12 +68,14 @@ const INNERTUBE_CONTEXT = {
   },
 };
 
+export const STREAM_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
-export function ytmusicInvalidateStreamCache(videoId: string): void {
+export function ytmusicInvalidateStreamCache(videoId: string, failedUrl?: string): void {
   if (videoId) {
     for (const key of streamUrlCache.keys()) {
-      if (key.startsWith(videoId + ':')) streamUrlCache.delete(key);
+      if (key.startsWith(videoId + ':') || streamUrlCache.get(key)?.url === failedUrl) streamUrlCache.delete(key);
     }
   }
 }
@@ -793,7 +795,7 @@ function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boo
           const info = JSON.parse(stdout);
           rememberTrackDuration(videoId, Number(info.duration));
           const formats = (info.formats || []).filter((f: any) =>
-            f.vcodec === 'none' && f.acodec !== 'none' && f.protocol === 'https' && f.url);
+            f.vcodec === 'none' && f.acodec !== 'none' && f.protocol === 'https' && typeof f.url === 'string' && f.url.startsWith('https://'));
           if (tier !== 'manual') {
             return resolve(rankAudio<any>(formats, tier, f => f.abr || f.tbr).map(f => f.url));
           }
@@ -804,10 +806,10 @@ function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boo
   });
 }
 
-function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Promise<boolean> {
-  const probeSignal = redirects === 2 ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : signal;
+function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Promise<boolean | null> {
+  const probeSignal = redirects === 2 ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : signal;
   return new Promise((resolve) => {
-    const req = https.get(url, { signal: probeSignal, headers: { Range: 'bytes=0-0' } }, (res) => {
+    const req = https.get(url, { signal: probeSignal, headers: { Range: 'bytes=0-16383', 'User-Agent': STREAM_USER_AGENT, 'Accept-Encoding': 'identity' } }, (res) => {
       const { statusCode = 0, headers } = res;
       res.destroy();
       if (redirects > 0 && statusCode >= 300 && statusCode < 400 && headers.location) {
@@ -821,20 +823,31 @@ function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Pr
       }
       resolve(statusCode === 200 || statusCode === 206);
     });
-    req.on('error', () => resolve(false));
+    // A slow probe is inconclusive. Explicit CDN denials still reject the URL.
+    req.on('error', error => resolve(probeSignal.reason?.name === 'TimeoutError' ||
+      (error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? null : false));
   });
 }
 
-async function resolveExtractedStream(videoId: string, signal: AbortSignal, fast: boolean, tier: StreamTier): Promise<string | null> {
+async function resolveExtractedStream(
+  videoId: string, signal: AbortSignal, fast: boolean, tier: StreamTier, unverified: Set<string>,
+): Promise<string | null> {
   const candidates = await extractStreamCandidates(videoId, signal, fast, tier);
   for (let i = 0; i < candidates.length && !signal.aborted; i += 4) {
     const batch = candidates.slice(i, i + 4);
+
     const url = await firstAvailable(batch.map(async (candidate, index) => {
       // Give the highest-quality format a head start without waiting on a slow CDN.
       if (index > 0) await delay(120, undefined, { signal });
-      return await isStreamAccessible(candidate, signal) ? candidate : null;
+      const accessible = await isStreamAccessible(candidate, signal);
+      if (accessible === null) unverified.add(candidate);
+      else unverified.delete(candidate);
+      return accessible ? candidate : null;
     }));
     if (url) return url;
+    if (signal.aborted) return null;
+    const tentative = batch.find(candidate => unverified.has(candidate));
+    if (tentative) return tentative;
   }
   return null;
 }
@@ -854,20 +867,22 @@ export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSigna
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.url);
 
   let entry = pendingStreams.get(key);
-  if (!entry) {
+  if (!entry || entry.controller.signal.aborted) {
     const controller = new AbortController();
     const { signal } = controller;
     const promise = (async () => {
       try {
+        const unverified = new Set<string>();
         const direct = fetchDirectInnerTubeStream(videoId, signal, tier).catch(() => null);
         // Most tracks need only the direct lookup or the single-client extractor.
         const fast = Promise.race([direct, delay(200, null, { signal }).catch(() => null)])
-          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier) : null)))
+          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier, unverified) : null)))
           .catch(() => null);
         const fallback = Promise.race([fast, delay(2000, null, { signal }).catch(() => null)])
-          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier) : url));
+          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier, unverified) : url));
         const url = await firstAvailable([direct, fast, fallback]);
-        if (url) {
+        if (signal.aborted) return null;
+        if (url && !unverified.has(url)) {
           if (streamUrlCache.size >= 150) streamUrlCache.delete(streamUrlCache.keys().next().value!);
           streamUrlCache.set(key, { url, expiresAt: Date.now() + 20 * 60 * 1000 });
         }

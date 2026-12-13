@@ -25,7 +25,7 @@ import {
 } from './automix';
 import { getDb, updateSettings } from './db';
 import { resolveUniversalStream, cancelPrebufferResolution } from './providers';
-import { ytmusicInvalidateStreamCache } from './ytmusic';
+import { STREAM_USER_AGENT, ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
 import { downloadedAudio, downloadExtension, saveResolvedAudio } from './downloadRouting';
@@ -219,10 +219,10 @@ class DualDeckMpvPlayer {
         duration: meta.duration, source: meta.originalSource || meta.source || 'youtube',
         spotifyUri: meta.spotifyUri, isrc: meta.isrc,
       };
-      let refreshYouTube = meta.source === 'youtube' && resolveOpts.source === 'youtube' &&
+      let refreshYouTube = meta.source === 'youtube' && (resolveOpts.source === 'youtube' || resolveOpts.source === 'spotify') &&
         !this.failedSources.has('youtube');
       if (refreshYouTube) {
-        ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''));
+        ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''), this.getActiveDeck().currentUrl ?? undefined);
       } else {
         this.failedSources.add(meta.source || 'youtube');
       }
@@ -577,7 +577,7 @@ class DualDeckMpvPlayer {
       '--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
       '--force-seekable=yes',
       '--ytdl-format=bestaudio/best',
-      '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      `--user-agent=${STREAM_USER_AGENT}`,
       '--really-quiet',
     ];
     if (this.audioDevice && this.audioDevice !== 'auto') {
@@ -754,6 +754,7 @@ class DualDeckMpvPlayer {
       if (revision === this.playbackRevision) {
         const failedDeck = this.getActiveDeck();
         failedDeck.paused = true;
+        if (meta.source === 'youtube') ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''), url);
         failedDeck.currentUrl = null;
         failedDeck.currentTrackId = null;
       }

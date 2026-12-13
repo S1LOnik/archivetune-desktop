@@ -20,6 +20,7 @@ export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUr
   syncedLyrics?: string;
   plainLyrics?: string;
   pipeline?: PipelineLyricsRecord;
+  hq_version?: number | null;
 }
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -82,6 +83,10 @@ function matchesSpelling(track: LyricsTrack, record: LyricsArchiveRecord): boole
   return !!alias && archiveSpelling(alias.title) === title && archiveSpelling(alias.artist) === artist;
 }
 
+function hqVersion(record: LyricsArchiveRecord): number {
+  return record.pipeline?.hq_version ?? record.hq_version ?? 0;
+}
+
 function bestMatch(records: readonly LyricsArchiveRecord[], key: string, track: LyricsTrack): LyricsArchiveRecord | undefined {
   let best: LyricsArchiveRecord | undefined;
   let distance = Infinity;
@@ -91,7 +96,7 @@ function bestMatch(records: readonly LyricsArchiveRecord[], key: string, track: 
     if (!/^(?:yt|sp|isrc):/.test(key)) {
       if (gap > 2 || gap > track.duration * 0.05 || !matchesSpelling(track, record)) continue;
     }
-    if (!best || gap < distance) {
+    if (!best || hqVersion(record) > hqVersion(best) || (hqVersion(record) === hqVersion(best) && gap < distance)) {
       best = record;
       distance = gap;
     }
@@ -114,6 +119,8 @@ function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
   if (item.title.length > 1024 || item.artist.length > 1024 ||
       (syncedLyrics?.length ?? 0) + (plainLyrics?.length ?? 0) > 256 * 1024) return undefined;
   const record = { yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics,
+    hq_version: typeof item.hq_version === 'number' && Number.isSafeInteger(item.hq_version) && item.hq_version >= 0
+      ? item.hq_version : undefined,
     pipeline: parsePipelineLyrics(item.pipeline) };
   if (!yt && !sp && !isrc && (record.duration <= 0 || !lyricsRecordKeys(record).length)) return undefined;
   return record;
@@ -167,7 +174,7 @@ function identity(record: LyricsArchiveRecord): string {
 }
 
 async function fetchShard(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(1100) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(url.endsWith('/index.json') ? 4000 : 1100) });
   if (!response.ok || !response.body) return null;
   const reader = response.body.getReader();
   const data: Uint8Array[] = [];
@@ -329,9 +336,9 @@ export class LyricsArchive {
     });
     const matches = await Promise.all(candidates);
     for (const index of keys.keys()) {
-      for (const records of matches) {
-        if (records[index]) return records[index];
-      }
+      const candidates = matches.map(records => records[index]).filter(record => record !== undefined);
+      const best = bestMatch(candidates, keys[index], track);
+      if (best) return best;
     }
   }
 
@@ -371,21 +378,27 @@ export class LyricsArchive {
   }
 
   async lookup(track: LyricsTrack, githubRepo?: string): Promise<LyricsArchiveRecord | undefined> {
-    const local = this.lookupLocal(track, true);
     const repo = githubRepo && normalizeLyricsGithubRepo(githubRepo);
-    if (local || !repo) return local ?? this.lookupLocal(track);
-    const localMetadata = this.lookupLocal(track);
+    if (!repo) return this.lookupLocal(track);
+    // Recheck the cached index even on an exact disk hit. A concurrent import may
+    // also have changed the local version while the requests were in flight.
     const canonical = await this.lookupCanonical(repo, this.lookupKeys(track), track);
-    const imported = this.lookupLocal(track, true);
-    if (imported) return imported;
-    if (canonical) return this.remember(canonical);
+    const exact = this.lookupLocal(track, true);
+    const localMetadata = this.lookupLocal(track);
+    if (canonical) {
+      const exactMatch = lyricsArchiveKeys(track).some(key => !key.startsWith('meta:') && lyricsRecordKeys(canonical).includes(key));
+      if (exact && !exactMatch) return exact;
+      const local = exactMatch ? exact : localMetadata;
+      if (local && hqVersion(local) >= hqVersion(canonical)) return local;
+      return this.remember(canonical);
+    }
     const keys = lyricsArchiveKeys(track).filter(key => !key.startsWith('meta:') || (!localMetadata && track.duration > 0));
     const shards = await Promise.all(keys.map(key => this.getShard(repo, lyricsArchiveShard(key))));
     // An import or parallel lookup may have filled the local database while GitHub was responding.
     for (const [index, key] of keys.entries()) {
       const filled = bestMatch(this.byKey.get(key) ?? [], key, track);
-      if (filled) return filled;
       const record = bestMatch(shards[index]?.get(key) ?? [], key, track);
+      if (filled && (!record || hqVersion(filled) >= hqVersion(record))) return filled;
       if (!record) continue;
       return this.remember(record);
     }

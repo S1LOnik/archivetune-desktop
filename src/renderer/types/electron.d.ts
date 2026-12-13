@@ -88,6 +88,7 @@ export interface MultiTrackCandidate {
   lossless?: boolean;
   matchScore?: number;
   externalId?: string;
+  isrc?: string;
 }
 
 export interface ProviderLatencyInfo {

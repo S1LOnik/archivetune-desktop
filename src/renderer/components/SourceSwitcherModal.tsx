@@ -75,6 +75,11 @@ export default function SourceSwitcherModal() {
     const targetTrack = {
       ...sourceSwitcherTrack,
       id: cand.id,
+      title: cand.title,
+      artist: cand.artist,
+      album: cand.album,
+      isrc: cand.isrc,
+      path: undefined,
       source: cand.source,
       spotifyUri: cand.source === 'spotify' ? cand.id : undefined,
       thumbnail: cand.thumbnail || sourceSwitcherTrack.thumbnail,

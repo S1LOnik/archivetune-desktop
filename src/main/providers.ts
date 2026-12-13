@@ -910,7 +910,10 @@ export async function resolveUniversalStream(
   const isSoundCloudTrack = normalizedTrack.source === 'soundcloud' || isSoundCloudTrackId(track.id);
   const guardedYouTube = !isSoundCloudTrack && track.source === 'youtube' && recordingVersionTokens(track).length > 0;
   const spotifyOrigin = isSpotifyOrigin(track);
-  const originSpotifyId = spotifyOrigin ? spotifyTrackId(track.id) : undefined;
+  const originSpotifyId = spotifyOrigin ? spotifyTrackId(track.id) ?? spotifyTrackId(track.spotifyUri) : undefined;
+  // A selected Spotify catalog recording can be served by matched audio.
+  // Keep explicit provider switches on non-catalog tracks strict.
+  const catalogSelection = forceSource === 'spotify' && spotifyOrigin;
   const spotifyId = originSpotifyId ?? (settings.nativeSpotifyEnabled && (!forceSource || forceSource === 'spotify')
     ? findSpotifyLibraryId(normalizedTrack, likedSongs) : undefined);
   const strictRoute = !forceSource && Boolean(spotifyOrigin || normalizeIsrc(track.isrc));
@@ -924,7 +927,8 @@ export async function resolveUniversalStream(
       (source === 'deezer' && settings.deezerQuality === 'FLAC'))
     : [];
   const originalProvider = losslessSources.find(source => source === track.source && track.id.startsWith(`${source}:`));
-  const chain = (forceSource ? [forceSource] : [
+  const manualSources: AudioSourceId[] = catalogSelection ? ['spotify', 'youtube', 'soundcloud'] : forceSource ? [forceSource] : [];
+  const chain = (forceSource ? manualSources : [
     ...new Set<AudioSourceId>([
       ...autoLosslessSources,
       ...(!strictRoute && (preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube)) ? [preferred] : []),
@@ -934,7 +938,7 @@ export async function resolveUniversalStream(
     ]),
   ]).filter(source => {
     if (excludedSources.includes(source)) return false;
-    if (forceSource) return source !== 'spotify' || settings.nativeSpotifyEnabled;
+    if (forceSource && !catalogSelection) return source !== 'spotify' || settings.nativeSpotifyEnabled;
     if (settings.enabledSources[source] === false) return false;
     if (source === 'spotify') return settings.nativeSpotifyEnabled;
     if (strictRoute && losslessSources.includes(source)) return true;
@@ -1057,7 +1061,7 @@ export async function resolveUniversalStream(
         const outcome: SmartStreamResolution = {
           qualityTier: tier,
           streamUrl: resolved.url,
-          spotifyId: resolved.spotifyId,
+          spotifyId: resolved.spotifyId ?? originSpotifyId,
           headers: resolved.headers,
           actualSource,
           originalSource: track.source,

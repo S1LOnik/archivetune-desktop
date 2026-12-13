@@ -20,6 +20,10 @@ const candidates = () => [
   ...(process.resourcesPath ? [path.join(process.resourcesPath, 'spotify-native', executable)] : []),
   path.join(__dirname, '../../native/.spotify-resources', executable),
 ];
+export function isNativeSpotifyBundled(): boolean {
+  return candidates().some(candidate => fs.existsSync(candidate));
+}
+
 const errors: Record<string, string> = {
   SignIn: 'Sign in to Spotify to enable Spotify audio.',
   SessionRejected: 'Spotify rejected this session. Sign in again with an eligible Spotify Premium account.',
@@ -171,7 +175,7 @@ export async function resolveNativeSpotify(
 }
 
 export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredentials | null>): void {
-  if (getDb().settings.nativeSpotifyEnabled && getDb().settings.enabledSources.spotify !== false) {
+  if (isNativeSpotifyBundled() && getDb().settings.nativeSpotifyEnabled && getDb().settings.enabledSources.spotify !== false) {
     const revision = bridgeRevision;
     void credentials().then(async auth => {
       if (revision !== bridgeRevision || !getDb().settings.nativeSpotifyEnabled) return;
@@ -179,19 +183,21 @@ export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredenti
         lastError = errors.SignIn;
         return;
       }
-      await requestNative({ warmup: true }, auth);
+      const result = await requestNative({ warmup: true }, auth);
+      if (result?.ok && revision === bridgeRevision) connected = true;
     }).catch(() => {});
   }
   ipcMain.handle('spotify:nativeStatus', () => ({
     enabled: getDb().settings.nativeSpotifyEnabled ?? false,
     connected,
     lastError,
-    bundled: candidates().some(candidate => fs.existsSync(candidate)),
+    bundled: isNativeSpotifyBundled(),
   }));
   ipcMain.handle('spotify:nativeConnect', async () => {
     cooldownUntil = 0;
     shutdownNativeSpotify();
     const revision = bridgeRevision;
+    if (!isNativeSpotifyBundled()) return { ok: false, error: 'The Rust Spotify audio engine is missing from this build.' };
     const track = getDb().likedSongs.find((t) => /^spotify:(track:)?[A-Za-z0-9]{22}$/.test(t.id));
     const auth = await credentials();
     if (revision !== bridgeRevision) return { ok: false, error: 'Spotify verification was cancelled.' };

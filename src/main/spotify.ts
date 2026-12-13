@@ -1,4 +1,4 @@
-import { shutdownNativeSpotify } from './spotifyNative';
+import { isNativeSpotifyBundled, shutdownNativeSpotify } from './spotifyNative';
 /**
  * spotify.ts — Spotify Core Integration (ported from S1LOnik/ArchiveTune :spotifycore & SpotifyLibraryRepository)
  *
@@ -23,9 +23,9 @@ import { SmartDjAutomixManager } from './automix';
 
 function getConfigPath(): string {
   const electronPath = path.join(os.homedir(), '.config', 'Electron', 'spotify.json');
-  if (fs.existsSync(electronPath)) return electronPath;
   try {
-    return path.join(app.getPath('userData'), 'spotify.json');
+    const profile = path.join(app.getPath('userData'), 'spotify.json');
+    return fs.existsSync(profile) || !fs.existsSync(electronPath) ? profile : electronPath;
   } catch {
     return path.join(os.homedir(), '.config', 'archivetune-desktop', 'spotify.json');
   }
@@ -415,6 +415,7 @@ async function fetchSpotifyProfileGql(tokenOverride?: string): Promise<{
 }
 
 export async function getSpotifyAudioCredentials(): Promise<{ token: string; user?: string } | null> {
+  if (!isNativeSpotifyBundled()) return null;
   const token = await getValidSpotifyTokenOrNull();
   return token ? { token, user: getStoredConfig().user?.id } : null;
 }

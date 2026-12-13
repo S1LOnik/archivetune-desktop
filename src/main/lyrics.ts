@@ -1339,7 +1339,10 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
         return aligned;
       };
 
-      const localRecord = archive.lookupLocal(track, settings.lyricsGithubEnabled);
+      const local = archive.lookupLocal(track, settings.lyricsGithubEnabled);
+      const localRecord = local && settings.lyricsGithubEnabled
+        ? await archive.lookup(track, settings.lyricsGithubRepo).catch(() => local)
+        : local;
       if (localRecord && preferred === 'Lyrics Archive' && (!karaoke || archiveLyrics(localRecord).hasWordSync)) {
         return finalizeResult(await enrichLyricsWithRomanizationAndTranslation(archiveLyrics(localRecord)));
       }

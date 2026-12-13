@@ -102,3 +102,54 @@ test('SP falls through to enabled SoundCloud after YouTube misses', async t => {
   assert.equal(result.actualSource, 'soundcloud');
   assert.equal(result.streamUrl, 'https://example.invalid/stream');
 });
+
+const weezer = {
+  source: 'spotify', id: 'spotify:35SRuRfp5BvD1yArmXKNHO',
+  artist: 'Weezer', title: 'I Just Threw Out The Love Of My Dreams', duration: 158,
+};
+const matched = { ...weezer, source: 'youtube', id: 'r2dosVRzLSM' };
+
+test('selecting a Spotify catalog result allows matched audio without native auth', async t => {
+  const { resolveUniversalStream, settings } = setup(t, async () => [matched]);
+  for (const enabled of [true, false]) {
+    settings.nativeSpotifyEnabled = enabled;
+    const result = await resolveUniversalStream(weezer, 'spotify');
+    assert.equal(result.streamUrl, 'https://example.invalid/r2dosVRzLSM');
+    assert.equal(result.spotifyId, '35SRuRfp5BvD1yArmXKNHO');
+    assert.equal(result.actualSource, 'youtube');
+    assert.equal(result.originalSource, 'spotify');
+  }
+  assert.equal((await resolveUniversalStream(weezer, 'spotify', ['youtube'])).streamUrl, null);
+  settings.enabledSources.youtube = false;
+  assert.equal((await resolveUniversalStream(weezer, 'spotify')).streamUrl, null);
+});
+
+test('catalog selection uses the native ID first and recovers from bridge failure', async t => {
+  const { resolveUniversalStream, open } = setup(t, async () => [matched]);
+  require('../dist/main/spotify.js').getSpotifyAudioCredentials.mock.mockImplementation(async () => ({ token: 'test' }));
+  const native = t.mock.method(require('../dist/main/spotifyNative.js'), 'resolveNativeSpotify',
+    async () => ({ url: 'http://localhost/native' }));
+  assert.equal((await resolveUniversalStream(weezer, 'spotify')).actualSource, 'spotify');
+  assert.equal(native.mock.calls[0].arguments[0], '35SRuRfp5BvD1yArmXKNHO');
+  assert.equal(open.mock.callCount(), 0);
+  native.mock.mockImplementation(async () => null);
+  assert.equal((await resolveUniversalStream(weezer, 'spotify')).actualSource, 'youtube');
+});
+
+test('Spotify audio skips auth without the bridge and prefers the active profile over legacy Electron', async t => {
+  setup(t, async () => []);
+  const spotify = require('../dist/main/spotify.js');
+  spotify.getSpotifyAudioCredentials.mock.restore();
+  const native = require('../dist/main/spotifyNative.js');
+  const bundled = t.mock.method(native, 'isNativeSpotifyBundled', () => false);
+  const fs = require('node:fs');
+  const profile = require('node:path').join(process.cwd(), 'spotify.json');
+  t.mock.method(fs, 'existsSync', () => true);
+  const read = t.mock.method(fs, 'readFileSync', file => JSON.stringify({
+    accessToken: file === profile ? 'current' : 'legacy', expiresAt: Date.now() + 120000,
+  }));
+  assert.equal(await spotify.getSpotifyAudioCredentials(), null);
+  assert.equal(read.mock.callCount(), 0);
+  bundled.mock.mockImplementation(() => true);
+  assert.equal((await spotify.getSpotifyAudioCredentials()).token, 'current');
+});

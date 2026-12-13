@@ -514,3 +514,24 @@ test('legacy folding cannot merge distinct Cyrillic spellings or short clips at 
   assert.equal(await archive.lookup({ ...query, duration: 10 }, repo), undefined);
   assert.equal((await archive.lookup(query, repo)).title, source.title);
 });
+
+test('exact local lyrics upgrade to the newest HQ version and survive restart without downgrading', async () => {
+  for (const version of [undefined, null, 2]) {
+    const filename = path.join(root, 'hq-' + version + '.jsonl');
+    await writeFile(filename, JSON.stringify({ ...record, pipeline: { ...pipelineRecord, hq_version: version } }));
+    const remote = hq_version => Buffer.from(JSON.stringify({
+      ...pipelineRecord, hq_version, alignment_mode: 'forced', whisper_model: 'large', ref_similarity: 0.96,
+    }));
+    const lookup = latest => new LyricsArchive(filename, async url => {
+      const bytes = remote(url.includes('/HEAD/') ? latest : 2);
+      const file = trackPath(bytes);
+      if (url.endsWith('/index.json')) return { schema_version: 1, keys: { ['yt:' + track.id]: file } };
+      return url.endsWith(file) ? bytes : null;
+    });
+    const upgraded = await lookup(3).lookup(track, repo);
+    assert.equal(upgraded.pipeline.hq_version, 3);
+    assert.equal(upgraded.syncedLyrics, pipelineRecord.lrc);
+    assert.equal(new LyricsArchive(filename).lookupLocal(track).pipeline.hq_version, 3);
+    assert.equal((await lookup(2).lookup(track, repo)).pipeline.hq_version, 3);
+  }
+});

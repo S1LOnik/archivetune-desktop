@@ -306,7 +306,7 @@ export function usePlayer() {
           lossless: resolved.lossless,
           thumbnail: latestThumbnail,
           headers: resolved.headers,
-          strictSource: Boolean(forceSource),
+          strictSource: Boolean(forceSource) && !(forceSource === 'spotify' && track.source === 'spotify'),
           startSec,
           autoPlay,
         });
