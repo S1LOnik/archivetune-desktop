@@ -54,7 +54,8 @@ import type {
   WsQueueOpMessage,
   WsStateUpdateMessage,
   WsStatsSyncHintMessage,
-  HandoffReply,
+  WsHandoffMessage,
+  ConnectTrack,
   WsTransferRequestMessage,
   WsWelcomeMessage,
   WsWireMessage,
@@ -80,6 +81,7 @@ export interface ConnectServerHooks {
   onStatusChange?: (status: ConnectServerStatus) => void;
   onRemoteCommand?: (cmd: WsCommandMessage) => void;
   onPauseForHandoff?: (msg: WsPauseForHandoffMessage) => void;
+  localCopy?: (track: ConnectTrack, expected?: string) => Promise<{ id: string; hash: string } | undefined>;
   onAssumePlayback?: (msg: WsAssumePlaybackMessage) => void;
   onStatsUpdated?: () => void;
   onQueueOp?: (msg: WsQueueOpMessage) => void;
@@ -96,6 +98,8 @@ interface PendingPairV2Session {
   clientPublicKeyHex?: string;
   expiresAtMs: number;
 }
+
+const MAX_LEASE_MS = 10_000;
 
 export class ConnectServer {
   private readonly userDataDir: string;
@@ -534,7 +538,7 @@ export class ConnectServer {
         sessionId,
         deviceId: body.deviceId,
         deviceName: body.deviceName,
-        platform: body.platform === 'desktop' ? 'desktop' : 'android',
+        platform: body.platform === 'desktop' || body.platform === 'rpi' ? body.platform : 'android',
         clientPublicKeyHex: body.clientPublicKeyHex,
         expiresAtMs,
       });
@@ -612,7 +616,7 @@ export class ConnectServer {
       const authToken = this.registerPairedDevice(
         body.deviceId,
         body.deviceName,
-        body.platform === 'desktop' ? 'desktop' : 'android',
+        body.platform === 'desktop' || body.platform === 'rpi' ? body.platform : 'android',
       );
 
       const resp: PairResponse = {
@@ -879,9 +883,17 @@ export class ConnectServer {
     const identity = { deviceId, deviceName, platform };
 
     switch (msg.type) {
-      case 'ready':
-      case 'started':
-      case 'failed':
+      case 'offline_plan': {
+        const state = this.remoteStates.get(deviceId);
+        if (state && msg.version === 1 && Array.isArray(msg.decisions) &&
+            msg.readyMs !== undefined && Number.isSafeInteger(msg.readyMs) && msg.readyMs >= 0) {
+          state.offlineReadyMinutes = Math.floor(msg.readyMs / 60000);
+          this.wsServer?.broadcastJson({ type: 'state_update', state });
+          this.emitStatus();
+        }
+        break;
+      }
+      case 'handoff':
         this.receiveHandoff(client, msg);
         break;
       case 'hello': {
@@ -914,7 +926,8 @@ export class ConnectServer {
 
         const welcome: WsWelcomeMessage = {
           type: 'welcome',
-          protocolVersion: 1,
+          protocolVersion: msg.protocolVersion === 2 || entry.transactional ? 2 : 1,
+          capabilities: this.getCapabilities(),
           serverTimeMs: Date.now(),
           activeDeviceId: this.activeDeviceId,
           devices: this.getDevicesList(),
@@ -1111,11 +1124,16 @@ export class ConnectServer {
   private pendingTransfer?: {
     id: string;
     source: string;
-    target: WsClient<PairedDeviceRecord>;
+    target?: WsClient<PairedDeviceRecord>;
+    peer?: WsClient<PairedDeviceRecord>;
+    frame: WsHandoffMessage;
+    ready?: boolean;
+    dispatched?: boolean;
+    startTimer?: NodeJS.Timeout;
     requester?: WsClient<PairedDeviceRecord>;
     snapshot: PlaybackState;
     deadline: number;
-    playAt?: number;
+    committed?: boolean;
     timer: NodeJS.Timeout;
     finish?: (result: { ok: boolean; error?: string }) => void;
   };
@@ -1123,12 +1141,12 @@ export class ConnectServer {
   private readonly revokedUntil = new Map<string, number>();
 
   private canClaim(device: string) {
-    return this.pendingTransfer?.target.auth.deviceId !== device && (this.revokedUntil.get(device) ?? 0) <= Date.now();
+    return this.pendingTransfer?.frame.targetDeviceId !== device && (this.revokedUntil.get(device) ?? 0) <= Date.now();
   }
 
   private cancelForDevice(device: string) {
     const tx = this.pendingTransfer;
-    if (tx && (tx.source === device || tx.target.auth.deviceId === device)) this.rollback('Device disconnected');
+    if (tx && (tx.source === device || tx.frame.targetDeviceId === device)) this.rollback('Device disconnected');
   }
 
   private checkSource(device: string, state: Pick<PlaybackState, 'isPlaying' | 'currentTrack'>) {
@@ -1143,42 +1161,123 @@ export class ConnectServer {
     this.pendingTransfer = undefined;
     clearTimeout(tx.timer);
     // Source never stopped. Seeking it back would discard progress or undo a user pause.
-    this.revokedUntil.set(tx.target.auth.deviceId, Math.max(tx.deadline, Date.now() + 1000));
-    tx.target.sendJson({ type: 'rollback', transferId: tx.id });
+    this.revokedUntil.set(tx.frame.targetDeviceId, Math.max(tx.deadline, Date.now() + 1000));
+    clearTimeout(tx.startTimer);
+    const rollback = { ...tx.frame, phase: 'rollback', snapshot: undefined };
+    tx.target?.sendJson(rollback);
+    if (tx.requester !== tx.target) tx.requester?.sendJson(rollback);
+    if (tx.dispatched) this.hooks.onPauseForHandoff?.({
+      type: 'pause_for_handoff', transferId: tx.id, newActiveDeviceId: tx.source,
+    });
     tx.requester?.sendJson({ type: 'error', code: 'TRANSFER_FAILED', refId: tx.id, message });
     tx.finish?.({ ok: false, error: message });
   }
 
-  private receiveHandoff(client: WsClient<PairedDeviceRecord>, msg: HandoffReply) {
+  private beginLease(frame: WsHandoffMessage, snapshot: PlaybackState,
+    requester?: WsClient<PairedDeviceRecord>, target?: WsClient<PairedDeviceRecord>, external = false) {
+    this.recentTransfers.add(frame.transferId);
+    if (this.recentTransfers.size > 512) this.recentTransfers.delete(this.recentTransfers.values().next().value!);
+    this.pendingTransfer = {
+      id: frame.transferId, source: frame.fromDeviceId, frame, snapshot, requester, target,
+      peer: external ? requester : undefined, deadline: frame.expiresAtMs,
+      timer: setTimeout(() => this.rollback('Handoff expired'), frame.expiresAtMs - Date.now()),
+    };
+    if (!target) void this.prepareDesktop().catch(() => {
+      if (this.pendingTransfer?.frame === frame) this.rollback('Invalid playback snapshot');
+    });
+    else if (!target.sendJson(frame)) this.rollback('Prepare failed');
+    return !!this.pendingTransfer;
+  }
+
+  private async prepareDesktop() {
+    const tx = this.pendingTransfer!;
+    const { frame, snapshot } = tx;
+    let track = snapshot.currentTrack!;
+    if (track.source === 'local') {
+      if (typeof frame.contentHash !== 'string' || !/^[a-f0-9]{64}$/i.test(frame.contentHash))
+        return this.rollback('Invalid content hash');
+      const copy = await this.hooks.localCopy?.(track, frame.contentHash).catch(() => undefined);
+      if (tx !== this.pendingTransfer) return;
+      if (!copy || copy.hash !== frame.contentHash.toLowerCase()) return this.rollback('Local copy mismatch');
+      track = { ...track, id: copy.id };
+    }
+    const validIndex = snapshot.queue[snapshot.currentIndex]?.id === snapshot.currentTrack?.id;
+    const queue = validIndex ? [...snapshot.queue] : [track];
+    const currentIndex = validIndex ? snapshot.currentIndex : 0;
+    queue[currentIndex] = track;
+    tx.snapshot = { ...snapshot, currentTrack: track, queue, currentIndex };
+    if (!this.hooks.onAssumePlayback || Date.now() >= frame.startAtMs) return this.rollback('Desktop unavailable');
+    tx.ready = true;
+    if (tx.peer) {
+      if (!tx.peer.sendJson({ ...frame, phase: 'ready', snapshot: undefined })) this.rollback('Ready failed');
+    } else this.commitDesktop();
+  }
+
+  private commitDesktop() {
+    const tx = this.pendingTransfer!;
+    if (!tx.ready || tx.committed) return;
+    if (Date.now() >= tx.frame.startAtMs) return this.rollback('Late commit');
+    tx.committed = true;
+    tx.startTimer = setTimeout(() => {
+      if (this.pendingTransfer !== tx) return;
+      if (Date.now() >= tx.deadline) return this.rollback('Late start');
+      tx.dispatched = true;
+      this.hooks.onAssumePlayback?.({ type: 'assume_playback', transferId: tx.id,
+        sourceDeviceId: tx.source, snapshot: tx.snapshot, playImmediately: true });
+    }, tx.frame.startAtMs - Date.now());
+  }
+
+  private receiveHandoff(client: WsClient<PairedDeviceRecord>, msg: WsHandoffMessage) {
     const tx = this.pendingTransfer;
-    if (!tx || tx.target !== client || tx.id !== msg.transferId) return;
     const now = Date.now();
-    if (now >= tx.deadline || msg.type === 'failed') return this.rollback('Handoff failed or expired');
-    if (msg.type === 'ready' && !tx.playAt) {
-      const track = tx.snapshot.currentTrack;
-      if (track?.source === 'local' && track.sha256 !== msg.sha256) return this.rollback('Local copy mismatch');
-      tx.playAt = now + 250;
-      clearTimeout(tx.timer);
-      tx.deadline = tx.playAt + 3000;
-      tx.timer = setTimeout(() => this.rollback('Start timed out'), tx.deadline - now);
-      const positionMs = tx.snapshot.positionMs + (tx.snapshot.isPlaying ? Math.max(0, tx.playAt - tx.snapshot.updatedAtMs) : 0);
-      if (!client.sendJson({ type: 'commit', transferId: tx.id, playAtMs: tx.playAt,
-        leaseUntilMs: tx.deadline, positionMs })) this.rollback('Commit failed');
+    if (msg.phase === 'prepare') {
+      if (msg.fromDeviceId !== client.auth.deviceId || msg.targetDeviceId !== this.config.deviceId ||
+          typeof msg.transferId !== 'string' || !msg.transferId.trim() || tx?.id === msg.transferId) return;
+      const snapshot = msg.snapshot;
+      if (tx || this.activeDeviceId !== msg.fromDeviceId || this.recentTransfers.has(msg.transferId) ||
+          !snapshot?.currentTrack || !Array.isArray(snapshot.queue) ||
+          !Number.isSafeInteger(msg.startAtMs) || !Number.isSafeInteger(msg.expiresAtMs) ||
+          now >= msg.startAtMs || msg.startAtMs >= msg.expiresAtMs || msg.expiresAtMs - now > MAX_LEASE_MS) {
+        client.sendJson({ ...msg, phase: 'rollback', snapshot: undefined });
+        return;
+      }
+      this.beginLease(msg, snapshot, client, undefined, true);
       return;
     }
-    if (msg.type !== 'started' || !tx.playAt || now < tx.playAt) return;
-    if (!client.sendJson({ type: 'confirmed', transferId: tx.id })) return this.rollback('Confirmation failed');
+    if (!tx || (tx.target !== client && tx.peer !== client) || tx.id !== msg.transferId ||
+        tx.source !== msg.fromDeviceId || tx.frame.targetDeviceId !== msg.targetDeviceId ||
+        tx.frame.startAtMs !== msg.startAtMs || tx.deadline !== msg.expiresAtMs) return;
+    if (now >= tx.deadline || msg.phase === 'rollback') return this.rollback('Handoff failed or expired');
+    if (tx.peer) {
+      if (msg.phase === 'commit') this.commitDesktop();
+      return;
+    }
+    if (msg.phase === 'ready' && !tx.committed) {
+      if (now >= msg.startAtMs || (tx.frame.contentHash && tx.frame.contentHash !== msg.contentHash))
+        return this.rollback('Late or mismatched ready');
+      tx.committed = true;
+      if (!client.sendJson({ ...tx.frame, phase: 'commit', snapshot: undefined })) this.rollback('Commit failed');
+    } else if (msg.phase === 'started' && tx.committed && now >= msg.startAtMs) this.completeLease();
+  }
+
+  private completeLease() {
+    const tx = this.pendingTransfer!;
+    const started = { ...tx.frame, phase: 'started', snapshot: undefined };
+    const peer = tx.target ?? tx.peer;
+    if (Date.now() >= tx.deadline || (peer && !peer.sendJson(started))) return this.rollback('Confirmation failed');
     clearTimeout(tx.timer);
     this.pendingTransfer = undefined;
-    const target = client.auth.deviceId;
+    const target = tx.frame.targetDeviceId;
     this.revokedUntil.delete(target);
     this.deliverPauseForHandoff(tx.source, { type: 'pause_for_handoff', transferId: tx.id, newActiveDeviceId: target });
     this.setActiveDevice(target);
     this.broadcastDevicesUpdate();
     this.emitStatus();
-    tx.requester?.sendJson({ type: 'started', transferId: tx.id });
+    if (tx.requester !== peer) tx.requester?.sendJson(started);
     tx.finish?.({ ok: true });
   }
+
+  private desktopHash?: { id: string; hash?: string; pending?: Promise<void> };
 
   public handleTransferRequest(
     req: WsTransferRequestMessage,
@@ -1208,11 +1307,16 @@ export class ConnectServer {
     const sourceState = auth?.deviceId === oldActive && req.snapshot?.currentTrack
       ? { ...req.snapshot, deviceId: auth.deviceId, deviceName: auth.deviceName, platform: auth.platform }
       : this.getStateForDevice(oldActive);
-    if (!sourceState?.currentTrack) {
+    if (!sourceState?.currentTrack || !Array.isArray(sourceState.queue)) {
       return fail('TRANSFER_FAILED', 'No active track to transfer');
     }
+    const transactional = req.playImmediately && (toDesktop
+      ? this.findClientByDeviceId(oldActive)?.transactional : target?.transactional);
+    const contentHash = sourceState.currentTrack.source === 'local'
+      ? oldActive === this.config.deviceId ? this.desktopHash?.hash : auth?.deviceId === oldActive ? req.contentHash : undefined
+      : undefined;
     if (sourceState.currentTrack.source === 'local' &&
-        (!req.playImmediately || !target?.transactional || !/^[a-f0-9]{64}$/i.test(sourceState.currentTrack.sha256 ?? ''))) {
+        (!transactional || !/^[a-f0-9]{64}$/i.test(contentHash ?? ''))) {
       return fail('LOCAL_TRACK_UNSUPPORTED', 'Local files cannot be transferred across devices');
     }
 
@@ -1222,18 +1326,14 @@ export class ConnectServer {
     }
     this.liveSync.flush();
     const snapshot = this.projectLiveState({ ...sourceState, isActive: true });
-    if (target?.transactional && req.playImmediately) {
-      this.recentTransfers.add(req.transferId);
-      if (this.recentTransfers.size > 512) this.recentTransfers.delete(this.recentTransfers.values().next().value!);
-      this.pendingTransfer = {
-        id: req.transferId, source: oldActive, target: target.client, requester: senderClient, snapshot,
-        deadline: Date.now() + 15000, timer: setTimeout(() => this.rollback('Prepare timed out'), 15000),
-      };
-      if (!target.client.sendJson({ type: 'prepare', transferId: req.transferId, snapshot, playImmediately: true })) {
-        this.rollback('Prepare failed');
-        return { ok: false, error: 'Prepare failed' };
-      }
-      return { ok: true };
+    if (transactional) {
+      const now = Date.now();
+      const ok = this.beginLease({
+        type: 'handoff', phase: 'prepare', transferId: req.transferId, fromDeviceId: oldActive,
+        targetDeviceId: req.targetDeviceId, startAtMs: now + 4000, expiresAtMs: now + MAX_LEASE_MS - 1000,
+        snapshot, contentHash,
+      }, snapshot, senderClient, target?.client);
+      return ok ? { ok } : { ok, error: 'Prepare failed' };
     }
 
     // Explicit legacy transfer: deliver before pausing so a failed write preserves the source.
@@ -1270,12 +1370,21 @@ export class ConnectServer {
 
   public updateDesktopState(partial: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) {
     this.checkSource(this.config.deviceId, partial);
+    const track = partial.currentTrack;
+    if (track?.source !== 'local') this.desktopHash = undefined;
+    else if (this.desktopHash?.id !== track.id) {
+      const entry: NonNullable<ConnectServer['desktopHash']> = { id: track.id };
+      this.desktopHash = entry;
+      entry.pending = this.hooks.localCopy?.(track).then(copy => { entry.hash = copy?.hash; }).catch(() => {});
+    }
+    const tx = this.pendingTransfer;
+    if (tx?.dispatched && partial.isPlaying && track?.id === tx.snapshot.currentTrack?.id) this.completeLease();
     this.liveSync.seed(this.config.deviceId, {
       queue: { tracks: partial.queue, currentIndex: partial.currentIndex }, volume: partial.volume,
     });
     const wasPlaying = this.desktopState.isPlaying;
     const isNowActive =
-      partial.isPlaying && !wasPlaying && this.activeDeviceId !== this.config.deviceId;
+      this.canClaim(this.config.deviceId) && partial.isPlaying && !wasPlaying && this.activeDeviceId !== this.config.deviceId;
 
     if (isNowActive) {
       this.switchActiveDevice(this.config.deviceId, 'desktop-play');
@@ -1324,6 +1433,7 @@ export class ConnectServer {
   }
 
   public async awaitDesktopTransfer(target: string, playImmediately: boolean) {
+    if (this.desktopHash?.pending) await this.desktopHash.pending;
     const result = this.transferFromDesktop(target, playImmediately);
     const tx = this.pendingTransfer;
     if (!result.ok || !tx) return result;
@@ -1398,6 +1508,12 @@ export class ConnectServer {
 
   public getCapabilities(): ConnectCapabilities {
     return {
+      audioHandoff: true,
+      queueCrdt: this.queueCrdt !== null,
+      cacheTransfer: true,
+      noiseTransport: false,
+      spake2Pairing: false,
+      // Keep aliases consumed by earlier desktop builds.
       crdtQueue: this.queueCrdt !== null,
       noisePairing: this.noiseKeypair !== null,
       clipSync: true,

@@ -7,6 +7,7 @@ import type { DownloadFormat } from '../../shared/downloadAudio';
 import { useCallback, useEffect, useRef } from 'react';
 import {
   usePlayerStore,
+  useLibraryStore,
   useUIStore,
   useAccountsStore,
 } from '../store';
@@ -615,6 +616,10 @@ function toConnectTrack(t: Track): ConnectTrack {
 }
 
 function fromConnectTrack(ct: ConnectTrack): Track {
+  if (ct.source === 'local') {
+    const local = useLibraryStore.getState().tracks.find(track => track.id === ct.id);
+    if (local) return local;
+  }
   return {
     id: ct.id,
     title: ct.title,

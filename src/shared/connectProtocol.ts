@@ -16,7 +16,7 @@ export type TrackSource =
   | 'jiosaavn'
   | 'apple';
 export type RepeatMode = 'off' | 'one' | 'all';
-export type DevicePlatform = 'desktop' | 'android';
+export type DevicePlatform = 'desktop' | 'android' | 'rpi';
 
 export interface ConnectInfoResponse {
   protocolVersion: 1;
@@ -43,7 +43,6 @@ export interface PairResponse {
 }
 
 export interface ConnectTrack {
-  sha256?: string;
   id: string;
   title: string;
   artist: string;
@@ -56,6 +55,7 @@ export interface ConnectTrack {
 }
 
 export interface PlaybackState {
+  offlineReadyMinutes?: number | null;
   deviceId: string;
   deviceName: string;
   platform: DevicePlatform;
@@ -82,7 +82,7 @@ export interface ConnectDeviceInfo {
 
 export interface WsHelloMessage {
   type: 'hello';
-  protocolVersion: 1;
+  protocolVersion: 1 | 2;
   deviceId: string;
   deviceName: string;
   platform: DevicePlatform;
@@ -118,7 +118,8 @@ export interface WsLiveSyncUpdateMessage {
 
 export interface WsWelcomeMessage {
   type: 'welcome';
-  protocolVersion: 1;
+  protocolVersion: 1 | 2;
+  capabilities: ConnectCapabilities;
   serverTimeMs: number;
   activeDeviceId: string | null;
   devices: ConnectDeviceInfo[];
@@ -175,6 +176,7 @@ export interface WsCommandMessage {
 
 export interface WsTransferRequestMessage {
   type: 'transfer_request' | 'handoff_to_device';
+  contentHash?: string | null;
   transferId: string;
   fromDeviceId: string;
   targetDeviceId: string;
@@ -227,17 +229,33 @@ export interface WsErrorMessage {
   refId?: string | null;
 }
 
-export interface HandoffReply {
-  type: 'ready' | 'started' | 'failed';
+export interface WsHandoffMessage {
+  type: 'handoff';
+  phase: 'prepare' | 'ready' | 'commit' | 'started' | 'rollback';
   transferId: string;
-  sha256?: string;
+  fromDeviceId: string;
+  targetDeviceId: string;
+  startAtMs: number;
+  expiresAtMs: number;
+  snapshot?: PlaybackState | null;
+  contentHash?: string | null;
+}
+
+export interface WsOfflinePlan {
+  type: 'offline_plan';
+  version: number;
+  targetMinutes: number;
+  byteCap: number;
+  durationMs?: number;
+  readyMs?: number;
+  bytes?: number;
+  downloadBytes?: number;
+  decisions: unknown[];
 }
 
 export type WsWireMessage =
-  | HandoffReply
-  | { type: 'prepare'; transferId: string; snapshot: PlaybackState; playImmediately: boolean }
-  | { type: 'commit'; transferId: string; playAtMs: number; leaseUntilMs: number; positionMs: number }
-  | { type: 'rollback' | 'confirmed'; transferId: string }
+  | WsHandoffMessage
+  | WsOfflinePlan
   | WsHelloMessage
   | WsWelcomeMessage
   | WsPingMessage
@@ -376,6 +394,11 @@ export interface ConnectEndpoint {
 }
 
 export interface ConnectCapabilities {
+  audioHandoff: boolean;
+  queueCrdt: boolean;
+  cacheTransfer: boolean;
+  noiseTransport: boolean;
+  spake2Pairing: boolean;
   crdtQueue: boolean;
   noisePairing: boolean;
   clipSync: boolean;

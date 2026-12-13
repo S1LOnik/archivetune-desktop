@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { app, BrowserWindow, ipcMain, dialog, shell, globalShortcut } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -341,6 +342,22 @@ app.whenReady().then(async () => {
     },
     onPauseForHandoff: (msg) => {
       sendRemoteCommand('pauseForHandoff', msg);
+    },
+    localCopy: async (track, expected) => {
+      // Only open indexed paths. Peers can supply metadata and a digest, never a path.
+      for (const candidate of getDb().localTracks) {
+        if (candidate.source !== 'local' || !candidate.path || !path.isAbsolute(candidate.path)) continue;
+        if (candidate.id !== track.id && (!expected || candidate.title.toLowerCase() !== track.title.toLowerCase())) continue;
+        try {
+          const digest = createHash('sha256');
+          for await (const chunk of fs.createReadStream(candidate.path)) digest.update(chunk);
+          const hash = digest.digest('hex');
+          if (!expected || hash === expected.toLowerCase()) return { id: candidate.id, hash };
+        } catch {
+          // A library entry can disappear between scanning and playback.
+        }
+      }
+      return undefined;
     },
     onAssumePlayback: (msg) => {
       sendRemoteCommand('assumePlayback', msg);

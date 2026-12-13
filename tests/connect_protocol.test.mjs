@@ -656,13 +656,17 @@ test('getLocalAddresses prioritizes physical LAN RFC1918 over VPN/CGNAT and virt
   assert.equal(vpnOnly[0].isTailscale, true);
 });
 
-function transaction(t, local = false) {
+async function transaction(t, local = false) {
   const dir = makeTempDir();
   const pause = t.mock.fn();
-  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'), { onPauseForHandoff: pause });
+  const assume = t.mock.fn();
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'), {
+    onPauseForHandoff: pause, onAssumePlayback: assume,
+    localCopy: async () => ({ id: 'song', hash: 'a'.repeat(64) }),
+  });
   t.after(() => { server.stop(); fs.rmSync(dir, { recursive:true, force:true }); });
   const track = { id:'song', title:'Song', artist:'Artist', durationMs:90000,
-    source: local ? 'local' : 'youtube', sha256: local ? 'a'.repeat(64) : undefined };
+    source: local ? 'local' : 'youtube' };
   const state = { currentTrack:track, positionMs:1000, updatedAtMs:Date.now(), isPlaying:true,
     queue:[track], currentIndex:0, volume:1, repeatMode:'off', shuffle:false };
   server.updateDesktopState(state);
@@ -672,21 +676,23 @@ function transaction(t, local = false) {
   server.handleWsConnection(phone);
   server.handleWsMessage(phone,{type:'hello',capabilities:{transactionalHandoff:true}});
   const result = server.awaitDesktopTransfer('phone',true);
-  const { transferId } = messages.find(m=>m.type==='prepare');
-  const reply = (type,extra={})=>server.handleWsMessage(phone,{type,transferId,...extra});
-  return { server, messages, reply, pause, result, state, phone };
+  if (local) await server.desktopHash.pending;
+  const prepare = messages.find(m=>m.type==='handoff' && m.phase==='prepare');
+  const reply = (phase,extra={})=>server.handleWsMessage(phone,phase==='state_update'
+    ? { type:phase,...extra } : {...prepare,snapshot:null,phase,...extra});
+  return { server, messages, reply, pause, result, state, phone, assume, prepare };
 }
 
 test('transactional transfer only pauses after a matching, on-time started', async t => {
   let now = Date.now();
   t.mock.method(Date,'now',()=>now);
-  const { server, messages, reply, pause, result, state } = transaction(t);
+  const { server, messages, reply, pause, result, state } = await transaction(t);
   reply('started');
   reply('ready');
   reply('ready');
   reply('state_update',{state:{...state,isActive:true}});
-  assert.equal(messages.filter(m=>m.type==='commit').length,1);
-  now = messages.find(m=>m.type==='commit').playAtMs;
+  assert.equal(messages.filter(m=>m.phase==='commit').length,1);
+  now = messages.find(m=>m.phase==='commit').startAtMs;
   reply('started',{transferId:'wrong'});
   assert.equal(pause.mock.callCount(),0);
   reply('started');
@@ -699,18 +705,75 @@ test('transactional transfer only pauses after a matching, on-time started', asy
 for (const reason of ['failed','timeout','disconnect','hash','pause']) {
   test('transaction rolls back without pausing or restarting source on '+reason, async t => {
     t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
-    const { server, messages, reply, pause, result, state, phone } = transaction(t,reason==='hash');
-    if (reason==='failed') reply('failed');
+    const { server, messages, reply, pause, result, state, phone } = await transaction(t,reason==='hash');
+    if (reason==='failed') reply('rollback');
     else if (reason==='pause') server.updateDesktopState({...state,isPlaying:false});
     else if (reason==='disconnect') server.handleWsDisconnect(phone);
-    else reply('ready',{sha256:'b'.repeat(64)});
-    if (reason==='timeout') t.mock.timers.tick(4000);
+    else reply('ready',reason==='hash'?{contentHash:'b'.repeat(64)}:{});
+    if (reason==='timeout') t.mock.timers.tick(10001);
     reply('started');
     assert.equal((await result).ok,false);
-    assert.ok(messages.some(m=>m.type==='rollback'));
+    assert.ok(messages.some(m=>m.phase==='rollback'));
     assert.equal(pause.mock.callCount(),0);
     const status = server.getStatus();
     assert.equal(status.activeDeviceId,status.deviceId);
     assert.equal(status.states[status.deviceId].isPlaying,reason!=='pause');
   });
 }
+
+test('v2 desktop target enforces the lease and waits for matching playback', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const { server, messages, phone, state, assume, prepare, reply, result } = await transaction(t);
+  const welcome = messages.find(m => m.type === 'welcome');
+  assert.equal(welcome.protocolVersion, 2);
+  assert.equal(welcome.capabilities.transactionalHandoff, true);
+  assert.ok(prepare.expiresAtMs - Date.now() <= 10000);
+  reply('ready');
+  t.mock.timers.tick(prepare.startAtMs - Date.now());
+  reply('started');
+  assert.equal((await result).ok, true);
+  server.updateDesktopState({...state,isPlaying:false});
+  const send = msg => server.handleWsMessage(phone,msg);
+  send({type:'state_update',state:{...state,isActive:true}});
+  send({type:'offline_plan',version:1,readyMs:125000,decisions:[]});
+  assert.equal(server.getStatus().states.phone.offlineReadyMinutes,2);
+  const frame = {...prepare, transferId:'back', fromDeviceId:'phone', targetDeviceId:welcome.activeDeviceId,
+    startAtMs:Date.now()+500, expiresAtMs:Date.now()+5000, snapshot:state};
+  send({...frame,expiresAtMs:Date.now()+10001});
+  assert.ok(messages.some(m => m.transferId==='back' && m.phase==='rollback'));
+  send(frame);
+  assert.ok(messages.some(m => m.transferId==='back' && m.phase==='ready'));
+  send({...frame,phase:'commit',snapshot:null});
+  t.mock.timers.tick(499);
+  assert.equal(assume.mock.callCount(),0);
+  t.mock.timers.tick(1);
+  assert.equal(assume.mock.callCount(),1);
+  assert.equal(server.getStatus().activeDeviceId,'phone');
+  server.updateDesktopState(state);
+  assert.ok(messages.some(m => m.transferId==='back' && m.phase==='started'));
+  assert.equal(server.getStatus().activeDeviceId,welcome.activeDeviceId);
+});
+
+test('Android local transfer to Desktop resolves contentHash against the indexed copy', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server, prepare, reply, result, state, phone, assume, messages} = await transaction(t,true);
+  assert.equal(prepare.contentHash,'a'.repeat(64));
+  assert.equal('sha256' in prepare.snapshot.currentTrack,false);
+  reply('ready',{startAtMs:prepare.startAtMs+1});
+  assert.equal(messages.some(m=>m.phase==='commit'),false);
+  reply('ready');
+  t.mock.timers.tick(prepare.startAtMs-Date.now());
+  reply('started');
+  assert.equal((await result).ok,true);
+  server.updateDesktopState({...state,isPlaying:false});
+  const remoteTrack = {...state.currentTrack,id:'android-library-id'};
+  const snapshot = {...state,currentTrack:remoteTrack,queue:[remoteTrack]};
+  server.handleWsMessage(phone,{type:'transfer_request',transferId:'local-back',
+    fromDeviceId:'phone',targetDeviceId:prepare.fromDeviceId,snapshot,playImmediately:true,
+    contentHash:prepare.contentHash});
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(4000);
+  assert.equal(assume.mock.calls[0].arguments[0].snapshot.currentTrack.id,'song');
+  server.updateDesktopState(state);
+  assert.ok(messages.some(m=>m.phase==='started' && m.transferId==='local-back'));
+});
