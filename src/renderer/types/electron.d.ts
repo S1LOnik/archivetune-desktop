@@ -254,6 +254,7 @@ export interface AppSettings {
   downloadFormat: DownloadFormat;
   downloadPath: string;
   playbackCacheMB: number;
+  playbackCacheMinutes?: number;
   nativeSpotifyEnabled: boolean;
   embedMetadataAndLyrics: boolean;
   closeToTray: boolean;
@@ -357,9 +358,12 @@ declare global {
         isPinned: (id: string) => Promise<boolean>;
         pinMix: (id: string, tracks: string[]) => Promise<void>;
         previewTrip: (request: import('../../main/tripPack').TripRequest) => Promise<ReturnType<typeof import('../../main/tripPack').previewTripPack>>;
-        info: () => Promise<{ bytes: number; count: number; limitMB: number }>;
-        configure: (limitMB: number) => Promise<{ bytes: number; count: number; limitMB: number }>;
-        clear: () => Promise<{ bytes: number; count: number; limitMB: number }>;
+        info: () => Promise<CacheSummary>;
+        configure: (limitMB: number, minutes: number | null) => Promise<CacheSummary>;
+        clear: () => Promise<CacheSummary>;
+        lookup: (id: string) => Promise<{ url: string; lossless: boolean } | null>;
+        fill: () => Promise<CacheSummary & { saved: number }>;
+        cancel: () => Promise<void>;
       };
       offline: {
         find: (id: string) => Promise<{ filePath: string; track?: Track; attribution?: DownloadedAudio } | null>;
@@ -605,3 +609,5 @@ declare global {
     };
   }
 }
+
+type CacheSummary = ReturnType<import('../../main/playbackCache').PlaybackCache['summary']>;

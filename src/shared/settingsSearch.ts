@@ -244,7 +244,7 @@ export const SETTINGS_SEARCH_REGISTRY: SettingsSearchItem[] = [
     surface: 'advanced',
     title: 'Playback Cache & Storage',
     description: 'Cache size limit (MB), cache statistics, and clearing cached tracks',
-    keywords: ['cache', 'memory', 'storage', 'clear', 'size', 'disk'],
+    keywords: ['cache', 'memory', 'storage', 'clear', 'size', 'disk', 'smart offline cache plan', 'minutes', 'GB'],
   },
   {
     id: 'adv_system_scrobble',

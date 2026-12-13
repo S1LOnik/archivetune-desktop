@@ -62,6 +62,11 @@ async function resolveTrackStreamUrl(
     };
   }
 
+  if (!forceSource) {
+    const cached = await api.playbackCache?.lookup(track.id).catch(() => null);
+    if (cached) return { ...cached, badge: 'OFFLINE', actualSource: 'local', switched: false };
+  }
+
   const uni = await api.providers.resolveUniversal(
     {
       id: track.id,

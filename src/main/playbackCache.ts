@@ -1,4 +1,7 @@
 import { app, ipcMain } from 'electron';
+import { planOffline } from './offlinePlan';
+import type { SmartStreamResolution } from './providers';
+import { pathToFileURL } from 'url';
 import path from 'path';
 import { previewTripPack, type TripCopy, type TripRequest } from './tripPack';
 import { getOfflineLibrary, OfflineLibrary } from './offline';
@@ -20,18 +23,36 @@ export class PlaybackCache {
     }
     return previewTripPack(request, copies);
   }
+  private plan(includeNew = true) {
+    return planOffline(getDb(), this.library.list(), this.pins(),
+      getDb().settings.playbackCacheMinutes ?? null, this.limit(), includeNew);
+  }
   private trim(): void {
-    const entries = this.library.list();
-    let total = entries.reduce((n,e) => n + e.bytes, 0);
-    const limit = this.limit();
-    if (total <= limit) return;
-    const pins = this.pins();
-    entries.sort((a,b) => (a.lastAccessed || a.savedAt) - (b.lastAccessed || b.savedAt));
-    for (const entry of entries) {
-      if (total <= limit) break;
-      if (pins.has(entry.track.id)) continue;
-      this.library.remove(entry.track.id); total -= entry.bytes;
+    if (getDb().settings.playbackCacheMinutes == null && this.info().bytes <= this.limit()) return;
+    for (const id of this.plan(false).evict) this.library.remove(id);
+  }
+  summary() {
+    const { count, seconds, bytes, fetch } = this.plan();
+    return { ...this.info(), minutes: getDb().settings.playbackCacheMinutes ?? null,
+      preview: { count, seconds, bytes, missing: fetch.length } };
+  }
+  async fill(resolve: (track: PersistedTrack) => Promise<SmartStreamResolution>) {
+    this.cancel();
+    const revision = this.revision;
+    const saved = new Set<string>();
+    for (const track of this.plan().fetch) {
+      if (revision !== this.revision) break;
+      try {
+        const stream = await resolve(track);
+        if (revision !== this.revision) break;
+        if (!stream.streamUrl?.startsWith('http') || this.pins().has(track.id)) continue;
+        await this.store({ ...track, codec: stream.codec, lossless: stream.lossless }, stream.streamUrl, stream.headers);
+        saved.add(track.id);
+      } catch {
+        // A provider failure should not prevent the remaining tracks from being cached.
+      }
     }
+    return { ...this.summary(), saved: this.library.list().filter(e => saved.has(e.track.id)).length };
   }
   find(id: string) {
     if (this.limit() <= 0 && !this.pins().has(id)) return null;
@@ -39,7 +60,7 @@ export class PlaybackCache {
   }
   info() {
     const entries = this.library.list();
-    return { bytes: entries.reduce((n,e) => n + e.bytes, 0), count: entries.length, limitMB: this.limit() / 1024 / 1024 };
+    return { bytes: entries.reduce((n,e) => n + e.bytes, 0), count: entries.length, limitMB: this.limit() === Infinity ? -1 : this.limit() / 1024 / 1024 };
   }
   *analysisEntries() {
     if (this.limit() > 0) yield* this.library.analysisEntries();
@@ -96,23 +117,53 @@ export class PlaybackCache {
   enforceLimit(): void { this.trim(); }
 }
 let instance: PlaybackCache | undefined;
-export function getPlaybackCache() {
-  return instance ??= new PlaybackCache(new OfflineLibrary(path.join(app.getPath('userData'), 'playback-cache')), () => Math.max(0, getDb().settings.playbackCacheMB ?? 512) * 1024 * 1024);
+// A track protected during a budget change becomes eligible once playback moves on.
+export function refreshPlaybackCache() {
+  instance?.enforceLimit();
 }
-export function setupPlaybackCacheIPC(): void {
+
+type PlaybackStatus = { currentTrackId: string | null; standbyTrackId?: string | null };
+let status: () => PlaybackStatus = () => ({ currentTrackId: null });
+
+function protectedTracks() {
+  const ids = new Set(Object.values(getDb().pinnedMixes ?? {}).flat());
+  const { currentTrackId, standbyTrackId } = status();
+  if (currentTrackId) ids.add(currentTrackId);
+  if (standbyTrackId) ids.add(standbyTrackId);
+  for (const entry of getOfflineLibrary().list()) ids.add(entry.track.id);
+  return ids;
+}
+
+export function getPlaybackCache() {
+  return instance ??= new PlaybackCache(new OfflineLibrary(path.join(app.getPath('userData'), 'playback-cache')), () => {
+    const mb = getDb().settings.playbackCacheMB ?? 512;
+    return mb === -1 ? Infinity : Math.max(0, mb) * 1024 * 1024;
+  }, protectedTracks);
+}
+
+export function setupPlaybackCacheIPC(getStatus: () => PlaybackStatus,
+  resolve: (track: PersistedTrack) => Promise<SmartStreamResolution>): void {
+  status = getStatus;
+  ipcMain.handle('cache:lookup', (_event, id: string) => {
+    const entry = getOfflineLibrary().find(id) ?? getPlaybackCache().find(id);
+    return entry ? { url: pathToFileURL(entry.filePath).href, lossless: !!entry.track.lossless } : null;
+  });
+  ipcMain.handle('cache:fill', () => getPlaybackCache().fill(resolve));
+  ipcMain.handle('cache:cancel', () => getPlaybackCache().cancel());
   ipcMain.handle('cache:previewTrip', (_event, request: TripRequest) => getPlaybackCache().preview(request));
   ipcMain.handle('cache:isPinned', (_event, id: string) => Boolean(getDb().pinnedMixes[id]?.length));
   ipcMain.handle('cache:pinMix', (_event, id: string, tracks: string[]) => {
     pinMix(id, tracks);
     getPlaybackCache().enforceLimit();
   });
-  ipcMain.handle('cache:info', () => getPlaybackCache().info());
-  ipcMain.handle('cache:configure', async (_event, limitMB: number) => {
-    if (![0,128,256,512,1024,2048].includes(limitMB)) throw new Error('Invalid cache size limit');
+  ipcMain.handle('cache:info', () => getPlaybackCache().summary());
+  ipcMain.handle('cache:configure', async (_event, limitMB: number, minutes: number | null = null) => {
+    if ((minutes !== null && ![60,180,360].includes(minutes)) ||
+        (limitMB === -1 && minutes === null) || ![-1,0,128,256,512,1024,2048,4096].includes(limitMB)) throw new Error('Invalid cache size limit');
     const cache = getPlaybackCache(); cache.cancel();
-    updateSettings({ playbackCacheMB: limitMB });
+    updateSettings({ playbackCacheMB: limitMB, playbackCacheMinutes: minutes ?? undefined });
     cache.enforceLimit();
-    return cache.info();
+    return cache.summary();
   });
-  ipcMain.handle('cache:clear', async () => { const cache = getPlaybackCache(); await cache.clear(); return cache.info(); });
+  ipcMain.handle('cache:clear', async () => { const cache = getPlaybackCache(); await cache.clear(); return cache.summary(); });
 }
