@@ -142,7 +142,9 @@ function cacheLyrics(key: string, res: LyricsResult, spotifyId?: string, trackId
     lyricsCache.delete(lyricsCache.keys().next().value!);
   }
   // Recheck incomplete results so a temporary Spotify failure or a new login can recover.
-  const ttl = !res.synced.length || (spotifyId && res.source !== 'Spotify Synced') ? 60_000 : 30 * 60_000;
+  const ttl = !res.synced.length || (spotifyId && res.source !== 'Spotify Synced')
+    ? 60_000
+    : res.source === LYRICS_ARCHIVE_SOURCE ? 5 * 60_000 : 30 * 60_000;
   lyricsCache.set(key, { result: res, trackId, expiresAt: Date.now() + ttl });
 }
 

@@ -14,6 +14,12 @@ interface LyricsTrack {
   duration: number;
 }
 
+export interface ArchiveFetchOptions {
+  ifNoneMatch?: string;
+}
+
+export type ArchiveRequest = (url: string, options?: ArchiveFetchOptions) => Promise<unknown>;
+
 export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUri'> {
   yt?: string;
   sp?: string;
@@ -21,10 +27,40 @@ export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUr
   plainLyrics?: string;
   pipeline?: PipelineLyricsRecord;
   hq_version?: number | null;
+  fetchedAt?: number;
+  etag?: string;
+  version?: string;
 }
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;
+const LOCAL_FRESH_TTL_MS = 5 * 60_000;
+const MUTABLE_REMOTE_TTL_MS = 5 * 60_000;
+const IMMUTABLE_REMOTE_TTL_MS = 30 * 60_000;
+const NEGATIVE_REMOTE_TTL_MS = 60_000;
+const ARCHIVE_FETCH_RESPONSE = Symbol('archiveFetchResponse');
+const CANONICAL_TRACK_PATH_RE = /\/(tracks\/[0-9a-f]{2}\/[0-9a-f]{64}\.json)$/;
+
+interface ArchiveFetchResult {
+  [ARCHIVE_FETCH_RESPONSE]: true;
+  notModified?: boolean;
+  etag?: string;
+  body: Buffer | null;
+}
+
+interface ParsedFetch {
+  notModified: boolean;
+  etag?: string;
+  raw: unknown;
+}
+
+interface CachedRemoteEntry<T> {
+  expiresAt: number;
+  etag?: string;
+  sourceUrl?: string;
+  lastValue?: T | null;
+  contents: Promise<T | null>;
+}
 
 function youtubeId(value?: string): string | undefined {
   const id = value?.replace(/^(?:yt|youtube):/, '');
@@ -96,12 +132,48 @@ function bestMatch(records: readonly LyricsArchiveRecord[], key: string, track: 
     if (!/^(?:yt|sp|isrc):/.test(key)) {
       if (gap > 2 || gap > track.duration * 0.05 || !matchesSpelling(track, record)) continue;
     }
-    if (!best || hqVersion(record) > hqVersion(best) || (hqVersion(record) === hqVersion(best) && gap < distance)) {
+    const betterHq = best ? hqVersion(record) - hqVersion(best) : 1;
+    const equalRank = best && betterHq === 0 && gap === distance;
+    if (!best || betterHq > 0 || (betterHq === 0 && gap < distance) ||
+        (equalRank && (record.fetchedAt ?? 0) > (best.fetchedAt ?? 0))) {
       best = record;
       distance = gap;
     }
   }
   return best;
+}
+
+function recordContentHash(record: LyricsArchiveRecord): string {
+  return createHash('sha256').update(JSON.stringify({
+    title: record.title,
+    artist: record.artist,
+    duration: record.duration,
+    syncedLyrics: record.syncedLyrics ?? null,
+    plainLyrics: record.plainLyrics ?? null,
+    hqVersion: hqVersion(record),
+    pipeline: record.pipeline ? {
+      schema_version: record.pipeline.schema_version,
+      track: record.pipeline.track,
+      lrc: record.pipeline.lrc,
+      words: record.pipeline.words ?? null,
+      hq_version: record.pipeline.hq_version ?? null,
+    } : null,
+  })).digest('hex');
+}
+
+function isStaleLocal(record: LyricsArchiveRecord, now: number): boolean {
+  return record.fetchedAt === undefined || now - record.fetchedAt >= LOCAL_FRESH_TTL_MS;
+}
+
+function shouldReplaceLocal(local: LyricsArchiveRecord, remote: LyricsArchiveRecord, now: number): boolean {
+  const remoteHq = hqVersion(remote);
+  const localHq = hqVersion(local);
+  if (localHq > remoteHq) return false;
+  if (remoteHq > localHq) return true;
+  if (recordContentHash(remote) !== recordContentHash(local)) return true;
+  if (remote.version && local.version !== remote.version) return true;
+  if (remote.etag && local.etag !== remote.etag) return true;
+  return isStaleLocal(local, now);
 }
 
 function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
@@ -121,6 +193,10 @@ function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
   const record = { yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics,
     hq_version: typeof item.hq_version === 'number' && Number.isSafeInteger(item.hq_version) && item.hq_version >= 0
       ? item.hq_version : undefined,
+    fetchedAt: typeof item.fetchedAt === 'number' && Number.isFinite(item.fetchedAt) && item.fetchedAt >= 0
+      ? item.fetchedAt : undefined,
+    etag: typeof item.etag === 'string' && item.etag.trim() && item.etag.length <= 512 ? item.etag.trim() : undefined,
+    version: typeof item.version === 'string' && item.version.trim() && item.version.length <= 512 ? item.version.trim() : undefined,
     pipeline: parsePipelineLyrics(item.pipeline) };
   if (!yt && !sp && !isrc && (record.duration <= 0 || !lyricsRecordKeys(record).length)) return undefined;
   return record;
@@ -133,7 +209,9 @@ function fromPipeline(pipeline?: PipelineLyricsRecord): LyricsArchiveRecord | un
     yt: keys.find(key => key.startsWith('yt:'))?.slice(3),
     sp: keys.find(key => key.startsWith('sp:'))?.slice(3),
     isrc: keys.find(key => key.startsWith('isrc:'))?.slice(5),
-    title, artist, duration: duration_ms / 1000, syncedLyrics: pipeline.lrc, pipeline,
+    title, artist, duration: duration_ms / 1000, syncedLyrics: pipeline.lrc,
+    ...(pipeline.hq_version !== undefined ? { hq_version: pipeline.hq_version } : {}),
+    pipeline,
   };
 }
 
@@ -173,8 +251,18 @@ function identity(record: LyricsArchiveRecord): string {
   return key.startsWith('meta:') ? `${key}|${record.duration}` : key;
 }
 
-async function fetchShard(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(url.endsWith('/index.json') ? 4000 : 1100) });
+async function fetchShard(url: string, options?: ArchiveFetchOptions): Promise<ArchiveFetchResult | null> {
+  const headers: Record<string, string> = {};
+  if (options?.ifNoneMatch) headers['If-None-Match'] = options.ifNoneMatch;
+  const response = await fetch(url, {
+    cache: 'no-cache',
+    headers,
+    signal: AbortSignal.timeout(url.endsWith('/index.json') ? 4000 : 1100),
+  });
+  const etag = response.headers.get('etag')?.trim() || undefined;
+  if (response.status === 304) {
+    return { [ARCHIVE_FETCH_RESPONSE]: true, notModified: true, etag: etag ?? options?.ifNoneMatch, body: null };
+  }
   if (!response.ok || !response.body) return null;
   const reader = response.body.getReader();
   const data: Uint8Array[] = [];
@@ -182,7 +270,7 @@ async function fetchShard(url: string): Promise<unknown> {
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) return Buffer.concat(data, size);
+      if (done) return { [ARCHIVE_FETCH_RESPONSE]: true, etag, body: Buffer.concat(data, size) };
       size += value.byteLength;
       const limit = url.endsWith('/index.json') ? 32 * 1024 * 1024 : MAX_SHARD_BYTES;
       if (size > limit) {
@@ -194,6 +282,20 @@ async function fetchShard(url: string): Promise<unknown> {
   } finally {
     reader.releaseLock();
   }
+}
+
+async function normalizeFetchResult(result: unknown): Promise<ParsedFetch> {
+  if (result && typeof result === 'object' && ARCHIVE_FETCH_RESPONSE in result) {
+    const typed = result as ArchiveFetchResult;
+    return { notModified: Boolean(typed.notModified), etag: typed.etag, raw: typed.body };
+  }
+  if (typeof Response !== 'undefined' && result instanceof Response) {
+    const etag = result.headers.get('etag')?.trim() || undefined;
+    if (result.status === 304) return { notModified: true, etag, raw: null };
+    if (!result.ok) return { notModified: false, etag, raw: null };
+    return { notModified: false, etag, raw: Buffer.from(await result.arrayBuffer()) };
+  }
+  return { notModified: false, etag: undefined, raw: result };
 }
 
 function json(value: unknown): unknown {
@@ -224,10 +326,10 @@ function decodeShard(value: unknown): Shard | null {
 export class LyricsArchive {
   private records = new Map<string, LyricsArchiveRecord>();
   private byKey: Shard = new Map();
-  private shards = new Map<string, { expiresAt: number; contents: Promise<Shard | null> }>();
-  private canonical = new Map<string, { expiresAt: number; contents: Promise<unknown> }>();
+  private shards = new Map<string, CachedRemoteEntry<Shard>>();
+  private canonical = new Map<string, CachedRemoteEntry<unknown>>();
 
-  constructor(private file: string, private request = fetchShard, private now = Date.now) {
+  constructor(private file: string, private request: ArchiveRequest = fetchShard, private now = Date.now) {
     try {
       for (const record of parseLyricsArchive(fs.readFileSync(file, 'utf8'), 'jsonl')) {
         this.records.set(identity(record), record);
@@ -301,17 +403,38 @@ export class LyricsArchive {
   private canonicalFile(url: string): Promise<unknown> {
     const cached = this.canonical.get(url);
     if (cached && cached.expiresAt > this.now()) return cached.contents;
-    const entry = {
+    const isTrackFile = CANONICAL_TRACK_PATH_RE.test(url);
+    const positiveTtl = isTrackFile ? IMMUTABLE_REMOTE_TTL_MS : MUTABLE_REMOTE_TTL_MS;
+    const options = !isTrackFile && cached?.etag ? { ifNoneMatch: cached.etag } : undefined;
+    const entry: CachedRemoteEntry<unknown> = {
       expiresAt: Infinity,
-      contents: Promise.resolve().then(() => this.request(url)).then(raw => {
-        const value = json(raw);
+      etag: cached?.etag,
+      lastValue: cached?.lastValue,
+      contents: Promise.resolve().then(() => this.request(url, options)).then(async response => {
+        const parsed = await normalizeFetchResult(response);
+        if (parsed.notModified && cached?.lastValue != null) {
+          entry.etag = parsed.etag ?? cached.etag;
+          return cached.lastValue;
+        }
+        entry.etag = parsed.etag;
+        const value = json(parsed.raw);
         if (url.endsWith('/index.json')) return decodeIndex(value);
         const expected = url.slice(-69, -5);
-        if (Buffer.isBuffer(raw) && createHash('sha256').update(raw).digest('hex') !== expected) return null;
-        return fromPipeline(parsePipelineLyrics(value)) ?? null;
+        if (Buffer.isBuffer(parsed.raw) && createHash('sha256').update(parsed.raw).digest('hex') !== expected) return null;
+        const record = fromPipeline(parsePipelineLyrics(value));
+        if (!record) return null;
+        const trackMatch = CANONICAL_TRACK_PATH_RE.exec(url);
+        return {
+          ...record,
+          ...(trackMatch ? { version: trackMatch[1] } : {}),
+          ...(parsed.etag ? { etag: parsed.etag } : {}),
+        };
       }).catch(() => null),
     };
-    void entry.contents.then(value => { entry.expiresAt = this.now() + (value ? 30 * 60_000 : 60_000); });
+    void entry.contents.then(value => {
+      entry.lastValue = value;
+      entry.expiresAt = this.now() + (value ? positiveTtl : NEGATIVE_REMOTE_TTL_MS);
+    });
     if (this.canonical.size >= 96) {
       const oldest = this.canonical.keys().next().value;
       if (oldest) this.canonical.delete(oldest);
@@ -322,7 +445,7 @@ export class LyricsArchive {
 
   private async lookupCanonical(repo: string, keys: string[], track: LyricsTrack): Promise<LyricsArchiveRecord | undefined> {
     if (!keys.length) return;
-    const bases = ['lyrics-db', 'HEAD'].map(ref => `https://raw.githubusercontent.com/${repo}/${ref}`);
+    const bases = ['HEAD', 'lyrics-db'].map(ref => `https://raw.githubusercontent.com/${repo}/${ref}`);
     const indexes = bases.map(base => this.canonicalFile(`${base}/index.json`));
     const candidates = indexes.map(async (pending, index) => {
       const entries = await pending as Record<string, unknown> | null;
@@ -342,33 +465,69 @@ export class LyricsArchive {
     }
   }
 
-  private remember(record: LyricsArchiveRecord): LyricsArchiveRecord {
+  private remember(record: LyricsArchiveRecord, replaced?: LyricsArchiveRecord): LyricsArchiveRecord {
+    const hq = record.pipeline?.hq_version ?? record.hq_version;
+    const stamped: LyricsArchiveRecord = {
+      ...record,
+      ...(hq !== undefined && hq !== null ? { hq_version: hq } : {}),
+      fetchedAt: this.now(),
+    };
     try {
-      this.commit(new Map(this.records).set(identity(record), record));
+      const next = new Map(this.records);
+      const nextKey = identity(stamped);
+      if (replaced) {
+        const prevKey = identity(replaced);
+        if (prevKey !== nextKey) next.delete(prevKey);
+      }
+      this.commit(next.set(nextKey, stamped));
     } catch { /* The fetched lyrics remain usable if the local disk is unavailable. */ }
-    return record;
+    return stamped;
   }
 
   private getShard(repo: string, shard: string): Promise<Shard | null> {
     const cacheKey = `${repo.toLowerCase()}/${shard}`;
     const cached = this.shards.get(cacheKey);
     if (cached && cached.expiresAt > this.now()) return cached.contents;
-    const entry = {
+    const entry: CachedRemoteEntry<Shard> = {
       expiresAt: Infinity,
-      contents: (async () => {
-        for (const url of [
-          `https://raw.githubusercontent.com/${repo}/HEAD/index/${shard}.json`,
-          `https://github.com/${repo}/releases/latest/download/index-${shard}.json`,
-        ]) {
-          try {
-            const result = decodeShard(json(await this.request(url)));
-            if (result) return result;
-          } catch { /* Treat unavailable shards as misses. */ }
-        }
-        return null;
-      })(),
+      etag: cached?.etag,
+      sourceUrl: cached?.sourceUrl,
+      lastValue: cached?.lastValue,
+      contents: Promise.resolve(null),
     };
-    void entry.contents.then(shardContents => { entry.expiresAt = this.now() + (shardContents ? 30 * 60_000 : 60_000); });
+    entry.contents = (async () => {
+      for (const url of [
+        `https://raw.githubusercontent.com/${repo}/HEAD/index/${shard}.json`,
+        `https://github.com/${repo}/releases/latest/download/index-${shard}.json`,
+      ]) {
+        try {
+          const options = cached?.sourceUrl === url && cached.etag && cached.lastValue
+            ? { ifNoneMatch: cached.etag } : undefined;
+          const parsed = await normalizeFetchResult(await this.request(url, options));
+          if (parsed.notModified && cached?.lastValue) {
+            entry.sourceUrl = url;
+            entry.etag = parsed.etag ?? cached.etag;
+            return cached.lastValue;
+          }
+          const result = decodeShard(json(parsed.raw));
+          if (result) {
+            entry.sourceUrl = url;
+            entry.etag = parsed.etag;
+            if (parsed.etag) {
+              for (const records of result.values()) {
+                for (const record of records) record.etag = parsed.etag;
+              }
+            }
+            return result;
+          }
+        } catch { /* Treat unavailable shards as misses. */ }
+      }
+      return null;
+    })();
+    void entry.contents.then(shardContents => {
+      entry.lastValue = shardContents;
+      entry.expiresAt = this.now() + (shardContents ? MUTABLE_REMOTE_TTL_MS : NEGATIVE_REMOTE_TTL_MS);
+    });
     if (this.shards.size >= 96) {
       const oldest = this.shards.keys().next().value;
       if (oldest) this.shards.delete(oldest);
@@ -383,24 +542,33 @@ export class LyricsArchive {
     // Recheck the cached index even on an exact disk hit. A concurrent import may
     // also have changed the local version while the requests were in flight.
     const canonical = await this.lookupCanonical(repo, this.lookupKeys(track), track);
+    const now = this.now();
     const exact = this.lookupLocal(track, true);
     const localMetadata = this.lookupLocal(track);
     if (canonical) {
       const exactMatch = lyricsArchiveKeys(track).some(key => !key.startsWith('meta:') && lyricsRecordKeys(canonical).includes(key));
       if (exact && !exactMatch) return exact;
       const local = exactMatch ? exact : localMetadata;
-      if (local && hqVersion(local) >= hqVersion(canonical)) return local;
-      return this.remember(canonical);
+      if (!local || shouldReplaceLocal(local, canonical, now)) {
+        return this.remember(canonical, local);
+      }
+      return local;
     }
-    const keys = lyricsArchiveKeys(track).filter(key => !key.startsWith('meta:') || (!localMetadata && track.duration > 0));
+    const keys = lyricsArchiveKeys(track).filter(key =>
+      !key.startsWith('meta:') || (track.duration > 0 && (!localMetadata || isStaleLocal(localMetadata, now))));
     const shards = await Promise.all(keys.map(key => this.getShard(repo, lyricsArchiveShard(key))));
     // An import or parallel lookup may have filled the local database while GitHub was responding.
     for (const [index, key] of keys.entries()) {
       const filled = bestMatch(this.byKey.get(key) ?? [], key, track);
       const record = bestMatch(shards[index]?.get(key) ?? [], key, track);
-      if (filled && (!record || hqVersion(filled) >= hqVersion(record))) return filled;
-      if (!record) continue;
-      return this.remember(record);
+      if (!record) {
+        if (filled) return filled;
+        continue;
+      }
+      if (!filled || shouldReplaceLocal(filled, record, now)) {
+        return this.remember(record, filled);
+      }
+      return filled;
     }
     return this.lookupLocal(track);
   }

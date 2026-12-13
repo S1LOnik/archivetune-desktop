@@ -535,3 +535,108 @@ test('exact local lyrics upgrade to the newest HQ version and survive restart wi
     assert.equal((await lookup(2).lookup(track, repo)).pipeline.hq_version, 3);
   }
 });
+
+test('stale local lyrics-archive.jsonl entries refresh on equal or missing hq_version with TTL and ETag revalidation', async () => {
+  const filename = path.join(root, 'stale-refresh.jsonl');
+  const stalePipeline = { ...pipelineRecord, hq_version: 3, lrc: '[00:05.00]Stale cached line\n' };
+  await writeFile(filename, JSON.stringify({
+    ...record,
+    syncedLyrics: stalePipeline.lrc,
+    pipeline: stalePipeline,
+  }) + '\n');
+
+  let clock = 1_000_000;
+  let remoteEtag = '"idx-v1"';
+  let activePipeline = { ...pipelineRecord, hq_version: 3, lrc: '[00:05.00]Fresh remote line\n' };
+  const requests = [];
+
+  const archive = new LyricsArchive(filename, async (url, options = {}) => {
+    requests.push({ url, ifNoneMatch: options.ifNoneMatch });
+    const bytes = Buffer.from(JSON.stringify(activePipeline));
+    const file = trackPath(bytes);
+    if (url.endsWith('/HEAD/index.json')) {
+      if (options.ifNoneMatch && options.ifNoneMatch === remoteEtag) {
+        return new Response(null, { status: 304, headers: { etag: remoteEtag } });
+      }
+      return new Response(JSON.stringify({ schema_version: 1, keys: { [`yt:${track.id}`]: file } }), {
+        status: 200,
+        headers: { etag: remoteEtag },
+      });
+    }
+    if (url.endsWith(`/HEAD/${file}`)) {
+      return new Response(bytes, { status: 200, headers: { etag: '"track-v1"' } });
+    }
+    return null;
+  }, () => clock);
+
+  const first = await archive.lookup(track, repo);
+  assert.equal(first.syncedLyrics, '[00:05.00]Fresh remote line\n');
+  assert.equal(first.pipeline.hq_version, 3);
+  assert.equal(first.fetchedAt, clock);
+  assert.ok(first.version);
+  assert.equal(first.etag, '"track-v1"');
+
+  const persisted = await readFile(filename, 'utf8');
+  assert.ok(!persisted.includes('Stale cached line'));
+  assert.ok(persisted.includes('Fresh remote line'));
+
+  const countBeforeFresh = requests.length;
+  clock += 30_000;
+  const cachedFresh = await archive.lookup(track, repo);
+  assert.equal(cachedFresh.syncedLyrics, '[00:05.00]Fresh remote line\n');
+  assert.equal(requests.length, countBeforeFresh);
+
+  clock += 5 * 60_000;
+  const revalidated304 = await archive.lookup(track, repo);
+  assert.equal(revalidated304.syncedLyrics, '[00:05.00]Fresh remote line\n');
+  assert.ok(requests.some(req => req.url.endsWith('/HEAD/index.json') && req.ifNoneMatch === '"idx-v1"'));
+
+  remoteEtag = '"idx-v2"';
+  activePipeline = { ...pipelineRecord, hq_version: 3, lrc: '[00:05.00]Updated remote line\n' };
+  clock += 6 * 60_000;
+  const refreshed = await archive.lookup(track, repo);
+  assert.equal(refreshed.syncedLyrics, '[00:05.00]Updated remote line\n');
+  assert.equal(refreshed.fetchedAt, clock);
+
+  remoteEtag = '"idx-v3"';
+  activePipeline = { ...pipelineRecord, hq_version: 2, lrc: '[00:05.00]Older HQ downgrade attempt\n' };
+  clock += 6 * 60_000;
+  const preserved = await archive.lookup(track, repo);
+  assert.equal(preserved.pipeline.hq_version, 3);
+  assert.equal(preserved.syncedLyrics, '[00:05.00]Updated remote line\n');
+});
+
+test('stale metadata-matched local entry refreshes from legacy GitHub shards without requiring hq_version bump', async () => {
+  const filename = path.join(root, 'stale-legacy.jsonl');
+  const legacyTrack = { title: 'Song Title', artist: 'Artist Name', duration: 200 };
+  const [key] = lyricsArchiveKeys(legacyTrack);
+  const shard = lyricsArchiveShard(key);
+  await writeFile(filename, JSON.stringify({
+    title: legacyTrack.title,
+    artist: legacyTrack.artist,
+    duration: legacyTrack.duration,
+    syncedLyrics: '[00:01.00]Old shard lyrics',
+    hq_version: 3,
+  }) + '\n');
+
+  const archive = new LyricsArchive(filename, async url => {
+    if (url.endsWith(`/HEAD/index/${shard}.json`)) {
+      return {
+        [key]: {
+          title: legacyTrack.title,
+          artist: legacyTrack.artist,
+          duration: legacyTrack.duration,
+          syncedLyrics: '[00:01.00]Fresh shard lyrics',
+          hq_version: 3,
+        },
+      };
+    }
+    return null;
+  }, () => 2_000_000);
+
+  const refreshed = await archive.lookup(legacyTrack, repo);
+  assert.equal(refreshed.syncedLyrics, '[00:01.00]Fresh shard lyrics');
+  assert.equal(refreshed.fetchedAt, 2_000_000);
+  const reloaded = new LyricsArchive(filename);
+  assert.equal(reloaded.lookupLocal(legacyTrack).syncedLyrics, '[00:01.00]Fresh shard lyrics');
+});
