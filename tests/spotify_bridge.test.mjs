@@ -136,7 +136,7 @@ test('catalog selection uses the native ID first and recovers from bridge failur
   assert.equal((await resolveUniversalStream(weezer, 'spotify')).actualSource, 'youtube');
 });
 
-test('Spotify audio skips auth without the bridge and prefers the active profile over legacy Electron', async t => {
+test('Spotify audio skips missing bridge and never passes the active WebPlayer token to librespot', async t => {
   setup(t, async () => []);
   const spotify = require('../dist/main/spotify.js');
   spotify.getSpotifyAudioCredentials.mock.restore();
@@ -151,7 +151,9 @@ test('Spotify audio skips auth without the bridge and prefers the active profile
   assert.equal(await spotify.getSpotifyAudioCredentials(), null);
   assert.equal(read.mock.callCount(), 0);
   bundled.mock.mockImplementation(() => true);
-  assert.equal((await spotify.getSpotifyAudioCredentials()).token, 'current');
+  assert.equal(await spotify.getSpotifyAudioCredentials(), null);
+  assert.equal(read.mock.calls[0].arguments[0], profile);
+  assert.equal(await spotify.getValidSpotifyTokenOrNull(), 'current');
 });
 
 test('Spotify fallback finds the 302s Nirvana album recording sixth in signed-in song results', async t => {

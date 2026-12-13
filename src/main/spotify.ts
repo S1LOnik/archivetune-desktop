@@ -1,4 +1,5 @@
-import { isNativeSpotifyBundled, shutdownNativeSpotify } from './spotifyNative';
+import { playbackGrant } from './spotifyPlaybackAuth';
+import { isNativeSpotifyBundled, playbackAuthorizationMissing, resetNativeSpotifyAccount } from './spotifyNative';
 /**
  * spotify.ts — Spotify Core Integration (ported from S1LOnik/ArchiveTune :spotifycore & SpotifyLibraryRepository)
  *
@@ -35,6 +36,7 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
 
 interface StoredConfig {
+  playbackRefresh?: string;
   spDc?: string;
   accessToken?: string;
   expiresAt?: number;
@@ -107,7 +109,7 @@ function saveConfig(cfg: StoredConfig): void {
     const configPath = getConfigPath();
     const dir = path.dirname(configPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf-8');
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), { encoding: 'utf-8', mode: 0o600 });
     storedConfig = cfg;
   } catch {
     /* ignore */
@@ -414,10 +416,15 @@ async function fetchSpotifyProfileGql(tokenOverride?: string): Promise<{
   return null;
 }
 
-export async function getSpotifyAudioCredentials(): Promise<{ token: string; user?: string } | null> {
+export async function getSpotifyAudioCredentials(interactive = false): Promise<{ token: string } | null> {
   if (!isNativeSpotifyBundled()) return null;
-  const token = await getValidSpotifyTokenOrNull();
-  return token ? { token, user: getStoredConfig().user?.id } : null;
+  const cfg = getStoredConfig();
+  if (!cfg.accessToken && !cfg.spDc) return null;
+  const grant = await playbackGrant(interactive, cfg.spDc, cfg.playbackRefresh, playbackRefresh => {
+    saveConfig({ ...getStoredConfig(), playbackRefresh });
+  });
+  if (!grant && !interactive && cfg.spDc === getStoredConfig().spDc) playbackAuthorizationMissing();
+  return grant ? { token: grant.token } : null;
 }
 
 export async function getSpotifyTrackRecording(id: string, signal?: AbortSignal): Promise<{
@@ -704,14 +711,13 @@ export function setupSpotifyIPC(): void {
     ) {
       const gqlProfile = await fetchSpotifyProfileGql();
       if (gqlProfile) {
-        cfg.user = gqlProfile;
-        saveConfig(cfg);
+        if (cfg === getStoredConfig()) saveConfig({ ...cfg, user: gqlProfile });
       }
     }
 
     return {
       connected,
-      user: cfg.user ?? null,
+      user: getStoredConfig().user ?? null,
     };
   });
 
@@ -770,6 +776,7 @@ export function setupSpotifyIPC(): void {
 
         verifying = true;
         try {
+          resetNativeSpotifyAccount();
           saveConfig({
             spDc,
             accessToken: token,
@@ -937,6 +944,7 @@ export function setupSpotifyIPC(): void {
       (input.length > 100 && !input.startsWith('AQ') && !input.startsWith('sp_dc='))
     ) {
       try {
+        resetNativeSpotifyAccount();
         saveConfig({
           accessToken: input,
           expiresAt: Date.now() + 3600 * 1000,
@@ -965,6 +973,7 @@ export function setupSpotifyIPC(): void {
     }
 
     try {
+      resetNativeSpotifyAccount();
       const authSession = session.fromPartition('persist:spotify', { cache: true });
       await authSession.cookies.set({
         url: 'https://open.spotify.com',
@@ -1001,7 +1010,7 @@ export function setupSpotifyIPC(): void {
   });
 
   ipcMain.handle('spotify:disconnect', async () => {
-    shutdownNativeSpotify();
+    resetNativeSpotifyAccount();
     saveConfig({});
     try {
       const authSession = session.fromPartition('persist:spotify');
