@@ -5,7 +5,7 @@ const { Arch } = require('builder-util');
 module.exports = ({ packager, electronPlatformName, arch }) => {
   const resources = path.join(packager.projectDir, 'native', '.core-resources');
   const stampPath = path.join(resources, 'target.json');
-  const revision = fs.readFileSync(path.join(packager.projectDir, 'native', 'core-revision.txt'), 'utf8').trim();
+  const { revision } = require('../src/shared/core-manifest.json');
   if (fs.existsSync(stampPath)) {
     const target = JSON.parse(fs.readFileSync(stampPath, 'utf8'));
     const required = ['at_napi.node', 'COPYING', 'SOURCE.txt', 'archivetune-core-source.tar.gz'];
