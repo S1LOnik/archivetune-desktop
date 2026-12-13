@@ -1,3 +1,4 @@
+export const LYRICS_ARCHIVE_SOURCE = 'Lyrics Archive';
 export const DEFAULT_LYRICS_GITHUB_REPO = 'S1LOnik/archivetune-lyrics-db';
 
 export function normalizeLyricsGithubRepo(value: string): string | undefined {

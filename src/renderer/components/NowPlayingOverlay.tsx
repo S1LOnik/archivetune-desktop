@@ -1,3 +1,4 @@
+import { LYRICS_ARCHIVE_SOURCE } from '../../shared/lyricsArchiveConfig';
 import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
 import React, { useEffect, useState, useRef } from 'react';
 import {
@@ -1267,7 +1268,7 @@ export default function NowPlayingOverlay() {
                   <RotateCcw size={10} />
                 </button>
               )}
-              {(lyricsAudioAlignEnabled || isTempoVariant) && lyrics.length > 0 && (
+              {lyricsSource !== LYRICS_ARCHIVE_SOURCE && (lyricsAudioAlignEnabled || isTempoVariant) && lyrics.length > 0 && (
                 <button
                   onClick={() => {
                     if (!currentTrack?.id || isRealigning || !window.electronAPI?.lyrics?.realign) return;

@@ -36,6 +36,7 @@ import {
   saveLyricsAlignment,
   type PersistedTrack,
 } from './db';
+import { LYRICS_ARCHIVE_SOURCE } from '../shared/lyricsArchiveConfig';
 import { LyricsArchive, type LyricsArchiveRecord } from './lyricsArchive';
 import { recordingVersionTokens } from '../shared/recordingVersion';
 import { decodePcmSegment } from './automix';
@@ -116,7 +117,7 @@ function archiveLyrics(record: LyricsArchiveRecord): LyricsResult {
   return {
     synced: parsed.lines,
     plain: record.plainLyrics ?? parsed.lines.map(line => line.text).join('\n'),
-    source: 'Lyrics Archive',
+    source: LYRICS_ARCHIVE_SOURCE,
     hasWordSync: parsed.hasWordSync,
     providerDurationSec: record.duration || undefined,
   };
@@ -832,7 +833,20 @@ async function enrichLyricsWithRomanizationAndTranslation(
   return result;
 }
 
+function withinAudioAlignmentBounds(tempoRatio: number, offsetMs: number): boolean {
+  return tempoRatio >= TEMPO_MIN && tempoRatio <= TEMPO_MAX && Math.abs(offsetMs) <= 5000;
+}
+
+// Reject dubious matches instead of clipping them to a different, untested alignment.
+export function isSafeAudioAlignment(
+  { tempoRatio, offsetMs, confidence }: { tempoRatio: number; offsetMs: number; confidence?: number }
+): boolean {
+  return withinAudioAlignmentBounds(tempoRatio, offsetMs) &&
+    confidence !== undefined && confidence >= 0.5 && confidence <= 1;
+}
+
 export interface Level2GateInput {
+  lyricsSource: string;
   audioAlignEnabled: boolean;
   isTempoVariant: boolean;
   hasOverlayOpen: boolean;
@@ -847,6 +861,7 @@ export interface Level2GateInput {
  * the Waybar/Caelestia lyrics consumer is active.
  */
 export function shouldRunLevel2Alignment(input: Level2GateInput): boolean {
+  if (input.lyricsSource === LYRICS_ARCHIVE_SOURCE) return false;
   if (!input.hasOverlayOpen && !input.hasWaybarConsumer) return false;
   if (input.forceRealign) return true;
   if (!input.audioAlignEnabled) return false;
@@ -924,6 +939,32 @@ function buildAlignedLyricsResult(
   opts: { trackId?: string; title: string; artist: string; trackDurationSec: number }
 ): LyricsResult {
   const { trackId, title, artist, trackDurationSec } = opts;
+  let persisted = trackId ? getLyricsAlignment(trackId) : null;
+
+  // Archive timestamps already follow this recording, including nightcore versions.
+  // The cache is keyed by track alone, so a previous provider's alignment can leak in.
+  if (base.source === LYRICS_ARCHIVE_SOURCE) {
+    if (trackId) cancelLevel2(trackId);
+    const manual = persisted?.alignmentSource === 'manual' ? persisted : null;
+    if (trackId && persisted && !manual) deleteLyricsAlignment(trackId);
+    const tempoRatio = manual?.tempoRatio ?? 1;
+    const offsetMs = manual?.offsetMs ?? 0;
+    return {
+      ...base,
+      synced: scaleLyricsLines(base.synced, tempoRatio, offsetMs),
+      tempoRatio,
+      offsetMs,
+      alignmentSource: manual ? 'manual' : 'none',
+      isTempoVariant: false,
+      variantHint: 'none',
+    };
+  }
+
+  if (trackId && persisted?.alignmentSource === 'level2' && !isSafeAudioAlignment(persisted)) {
+    deleteLyricsAlignment(trackId);
+    persisted = null;
+  }
+
   const level1 = computeLevel1TempoSync({
     title,
     artist,
@@ -931,8 +972,6 @@ function buildAlignedLyricsResult(
     lines: base.synced,
     providerDurationSec: base.providerDurationSec,
   });
-
-  const persisted = trackId ? getLyricsAlignment(trackId) : null;
 
   let tempoRatio = level1.tempoRatio;
   let offsetMs = level1.offsetMs;
@@ -1007,15 +1046,20 @@ export function readLiveLyricsSync(trackId: string): LiveLyricsSync {
 }
 
 export function applyLiveLyricsSync(lyrics: LiveLyricsSync): void {
+  const ctx = baseLyricsByTrackId.get(lyrics.trackId);
+  const automatic = lyrics.tempoMode === 'level1' || lyrics.tempoMode === 'level2';
+  if (automatic && ctx?.baseResult.source === LYRICS_ARCHIVE_SOURCE) return;
+  const offsetMs = lyrics.offsetMs - getDb().settings.lyricsOffset;
+  // Live sync carries no confidence score, so enforce the absolute limits here.
+  if (automatic && !withinAudioAlignmentBounds(lyrics.tempoRatio, offsetMs)) return;
   cancelLevel2(lyrics.trackId);
   const saved = saveLyricsAlignment({
     trackId: lyrics.trackId,
     tempoRatio: lyrics.tempoRatio,
-    offsetMs: lyrics.offsetMs - getDb().settings.lyricsOffset,
+    offsetMs,
     alignmentSource: lyrics.tempoMode,
     updatedAt: Date.now(),
   });
-  const ctx = baseLyricsByTrackId.get(lyrics.trackId);
   if (!ctx) return;
   broadcastAlignmentUpdate({
     trackId: lyrics.trackId, tempoRatio: saved.tempoRatio, offsetMs: saved.offsetMs,
@@ -1031,6 +1075,7 @@ async function runLevel2AlignmentForContext(
   const settings = getDb().settings;
   const persisted = getLyricsAlignment(ctx.trackId);
   const canRun = shouldRunLevel2Alignment({
+    lyricsSource: ctx.baseResult.source,
     audioAlignEnabled: Boolean(settings.lyricsAudioAlignEnabled),
     isTempoVariant: ctx.isTempoVariant,
     hasOverlayOpen: overlayLyricsVisible,
@@ -1090,9 +1135,7 @@ async function runLevel2AlignmentForContext(
       return { ok: false, reason: 'lazy_gate_closed' };
     }
 
-    if (!Number.isFinite(aligned.tempoRatio) || aligned.tempoRatio <= 0 ||
-        !Number.isFinite(aligned.offsetMs) || !Number.isFinite(aligned.confidence) ||
-        aligned.confidence <= 0 || aligned.confidence > 1) {
+    if (!isSafeAudioAlignment(aligned)) {
       return { ok: false, reason: 'insufficient_alignment_confidence' };
     }
 
@@ -1174,6 +1217,8 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
       if (!trackId) return null;
       cancelLevel2(trackId);
       const ctx = baseLyricsByTrackId.get(trackId) ?? (activeLyricsContext?.trackId === trackId ? activeLyricsContext : null);
+      if (ctx?.baseResult.source === LYRICS_ARCHIVE_SOURCE &&
+          patch?.alignmentSource && patch.alignmentSource !== 'manual') return null;
       const existing = getLyricsAlignment(trackId);
       const tempoRatio = clampTempoRatio(
         typeof patch?.tempoRatio === 'number'
