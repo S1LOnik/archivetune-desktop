@@ -1,3 +1,4 @@
+import type { LyricsFetchResult } from './types/electron';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -95,6 +96,7 @@ function AppContent() {
     connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
   const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
   const [waybarLyricsActive, setWaybarLyricsActive] = useState(false);
+  const lyricsPolicy = usePlayerStore(s => JSON.stringify([s.lyricsPreferredProvider, s.lyricsPrioritizeWords, s.lyricsGithubEnabled, s.lyricsGithubRepo]));
   const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? currentTrack : null);
 
   useEffect(() => {
@@ -150,7 +152,7 @@ function AppContent() {
         });
       }
     });
-    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId, track.isrc).then(result => {
+    const display = (result: LyricsFetchResult) => {
       if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
         window.electronAPI.desktop.updateLyrics(track.id, result.synced || [], {
           tempoRatio: result.tempoRatio,
@@ -160,12 +162,13 @@ function AppContent() {
           isTempoVariant: result.isTempoVariant,
         });
       }
-    }).catch(() => {});
+    };
+    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId, track.isrc, display).then(display).catch(() => {});
     return () => {
       cancelled = true;
       unsubscribeAlign?.();
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, waybarLyricsActive]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsPolicy, waybarLyricsActive]);
 
   useEffect(() => {
     if (!dynamicColorFromArt) return;

@@ -1,3 +1,4 @@
+import { lyricsProviders, type LyricsProvider } from '../../shared/lyricsPriority';
 import { useEffect, useState } from 'react';
 import { normalizeLyricsGithubRepo } from '../../shared/lyricsArchiveConfig';
 import { usePlayerStore, useUIStore } from '../store';
@@ -5,6 +6,8 @@ import { usePlayerStore, useUIStore } from '../store';
 const buttonClass = 'rounded-lg bg-surface-container-highest px-3 py-2 text-xs font-bold text-on-surface hover:bg-primary/15 disabled:opacity-40';
 
 export default function LyricsArchiveSettings() {
+  const preferred = usePlayerStore(state => state.lyricsPreferredProvider);
+  const karaoke = usePlayerStore(state => state.lyricsPrioritizeWords);
   const enabled = usePlayerStore(state => state.lyricsGithubEnabled);
   const repo = usePlayerStore(state => state.lyricsGithubRepo);
   const setSettings = usePlayerStore(state => state.setLyricsSettings);
@@ -35,6 +38,24 @@ export default function LyricsArchiveSettings() {
 
   return (
     <div className="space-y-3 rounded-xl bg-surface-container-high p-3 text-on-surface">
+      <label className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold">
+        Lyrics priority
+        <select className={buttonClass} value={karaoke ? 'words' : 'pin'}
+          onChange={event => setSettings({ lyricsPrioritizeWords: event.target.value === 'words' })}>
+          <option value="pin">Pin preferred provider</option>
+          <option value="words">Best word-synced regardless of source</option>
+        </select>
+      </label>
+      <label className="flex items-center justify-between gap-2 text-sm">
+        {karaoke ? 'Preferred provider for ties' : 'Preferred provider'}
+        <select className={buttonClass} value={preferred}
+          onChange={event => setSettings({ lyricsPreferredProvider: event.target.value as LyricsProvider })}>
+          {lyricsProviders.map(name => <option key={name} value={name}>{name === 'Lyrics Archive' ? 'Lyrics Archive (local / GitHub)' : name}</option>)}
+        </select>
+      </label>
+      <p className="text-xs text-on-surface-variant">
+        {karaoke ? 'Keep the preferred match if no word timing is available.' : 'Try other sources only if the preferred provider has no match.'}
+      </p>
       <label className="flex items-center justify-between gap-3 text-sm font-bold">
         GitHub lyrics provider
         <input

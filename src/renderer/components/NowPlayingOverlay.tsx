@@ -1,3 +1,4 @@
+import type { LyricsFetchResult } from '../types/electron';
 import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
 import React, { useEffect, useState, useRef } from 'react';
 import {
@@ -278,6 +279,7 @@ export default function NowPlayingOverlay() {
     return acc;
   }, -1);
 
+  const lyricsPolicy = usePlayerStore(s => JSON.stringify([s.lyricsPreferredProvider, s.lyricsPrioritizeWords, s.lyricsGithubEnabled, s.lyricsGithubRepo]));
   const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : currentTrack);
 
   useEffect(() => {
@@ -295,33 +297,34 @@ export default function NowPlayingOverlay() {
     setAlignmentConfidence(undefined);
     setIsTempoVariant(false);
     setIsRealigning(false);
+    const display = (res: LyricsFetchResult) => {
+      if (cancelled) return;
+      window.electronAPI.desktop.updateLyrics(currentTrack.id, res.synced, {
+        tempoRatio: res.tempoRatio,
+        offsetMs: res.offsetMs,
+        source: res.alignmentSource,
+      });
+      setLyrics(res.synced || []);
+      setPlainLyrics(res.plain || '');
+      setLyricsSource(res.source || 'none');
+      setHasWordSync(Boolean(res.hasWordSync));
+      setTempoRatio(typeof res.tempoRatio === 'number' ? res.tempoRatio : 1);
+      setTrackOffsetMs(typeof res.offsetMs === 'number' ? res.offsetMs : 0);
+      setAlignmentSource(res.alignmentSource || 'none');
+      setAlignmentConfidence(res.alignmentConfidence);
+      setIsTempoVariant(Boolean(res.isTempoVariant));
+      if (res.synced && res.synced.length > 0) {
+        setSelectedShareLines([0, Math.min(1, res.synced.length - 1)]);
+      }
+    };
     window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId, currentTrack.isrc)
-      .then((res) => {
-        if (cancelled) return;
-        window.electronAPI.desktop.updateLyrics(currentTrack.id, res.synced, {
-          tempoRatio: res.tempoRatio,
-          offsetMs: res.offsetMs,
-          source: res.alignmentSource,
-        });
-        setLyrics(res.synced || []);
-        setPlainLyrics(res.plain || '');
-        setLyricsSource(res.source || 'none');
-        setHasWordSync(Boolean(res.hasWordSync));
-        setTempoRatio(typeof res.tempoRatio === 'number' ? res.tempoRatio : 1);
-        setTrackOffsetMs(typeof res.offsetMs === 'number' ? res.offsetMs : 0);
-        setAlignmentSource(res.alignmentSource || 'none');
-        setAlignmentConfidence(res.alignmentConfidence);
-        setIsTempoVariant(Boolean(res.isTempoVariant));
-        if (res.synced && res.synced.length > 0) {
-          setSelectedShareLines([0, Math.min(1, res.synced.length - 1)]);
-        }
-      })
+      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId, currentTrack.isrc, display)
+      .then(display)
       .catch(() => {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsTranslate, lyricsRomanize, showQueue]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsPolicy, lyricsTranslate, lyricsRomanize, showQueue]);
 
   useEffect(() => {
     if (!currentTrack || !canvasEnabled || reducedMotion) {
