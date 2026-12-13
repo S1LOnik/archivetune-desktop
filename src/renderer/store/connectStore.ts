@@ -27,15 +27,21 @@ interface ConnectStoreState {
   fetchStatsSummary: () => Promise<void>;
 }
 
+let statusRevision = 0;
+
 export const useConnectStore = create<ConnectStoreState>((set) => ({
   status: null,
   statsSummary: null,
-  setStatus: (status) => set({ status }),
+  setStatus: (status) => {
+    statusRevision++;
+    set({ status });
+  },
   setStatsSummary: (statsSummary) => set({ statsSummary }),
   fetchStatus: async () => {
     try {
+      const revision = ++statusRevision;
       const status = await window.electronAPI?.connect?.getStatus();
-      if (status) set({ status });
+      if (status && revision === statusRevision) set({ status });
     } catch {
       /* ignore */
     }

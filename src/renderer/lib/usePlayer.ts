@@ -960,7 +960,8 @@ export function usePlayerEvents() {
       const store = usePlayerStore.getState();
       if (store.loading) return;
       if (fromTrackId && store.currentTrack?.id && store.currentTrack.id !== fromTrackId) return;
-      const idx = store.queue.findIndex((t) => t.id === nextTrackId);
+      let idx = store.queue.findIndex((t, i) => i > store.queueIndex && t.id === nextTrackId);
+      if (idx < 0) idx = store.queue.findIndex((t) => t.id === nextTrackId);
       if (idx >= 0) {
         const nextT = store.queue[idx];
         usePlayerStore.setState({ queueIndex: idx, currentTrack: nextT, position: 0, duration: nextT.duration || 0, playbackError: null, automixPlan: null });

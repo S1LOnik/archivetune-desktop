@@ -41,6 +41,7 @@ function sanitize(input: LivePlaybackPatch): LivePlaybackPatch {
   if (lyrics && trackText(lyrics.trackId) && lyrics.trackId && boundedNumber(lyrics.offsetMs, -600_000, 600_000) &&
       boundedNumber(lyrics.tempoRatio, 0.25, 4) && MODES.has(lyrics.tempoMode)) {
     patch.lyrics = { trackId: lyrics.trackId, offsetMs: lyrics.offsetMs, tempoRatio: lyrics.tempoRatio, tempoMode: lyrics.tempoMode };
+    if (boundedNumber(lyrics.cueOffsetMs, -600_000, 600_000)) patch.lyrics.cueOffsetMs = lyrics.cueOffsetMs;
   }
   return patch;
 }
