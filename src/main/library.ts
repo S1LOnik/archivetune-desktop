@@ -20,7 +20,10 @@ const AUDIO_EXTENSIONS = new Set([
   '.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.opus', '.wma', '.ape', '.wv', '.alac', '.aiff',
 ]);
 
+import { readLevels } from './automix';
+
 export interface TrackMeta {
+  levels?: import('./db').TrackLevels;
   id: string;
   path: string;
   title: string;
@@ -93,6 +96,7 @@ async function getMetadata(filePath: string): Promise<TrackMeta> {
 
     return {
       id,
+      levels: readLevels(metadata),
       path: filePath,
       title: common.title?.trim() || baseTitle,
       artist: common.artist?.trim() || common.albumartist?.trim() || 'Unknown Artist',

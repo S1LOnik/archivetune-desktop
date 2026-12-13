@@ -1,3 +1,4 @@
+import { resolveVisualizerColor } from '../lib/visualizerColor';
 import React, { memo, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore, useUIStore } from '../store';
@@ -23,7 +24,7 @@ export default memo(function AudioVisualizer({
     })));
 
   const activeStyle = styleOverride ?? visualizerStyle;
-  const accent = (dynamicColorFromArt && activeArtColor) || seedColor || '#cbb9f5';
+  const themeColor = (dynamicColorFromArt && activeArtColor) || seedColor;
 
   useEffect(() => {
     if (!visualizerEnabled) return;
@@ -31,13 +32,14 @@ export default memo(function AudioVisualizer({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    const accent = resolveVisualizerColor(ctx, themeColor);
 
     let rafId = 0;
     const bins = 40;
     const levels = new Float32Array(bins).fill(0.12);
     const barGradient = ctx.createLinearGradient(0, canvas.height * 0.3, 0, canvas.height);
     barGradient.addColorStop(0, accent);
-    barGradient.addColorStop(1, `${accent}33`);
+    barGradient.addColorStop(1, `color-mix(in srgb, ${accent} 20%, transparent)`);
     let phase = 0;
     let lastFrame = 0;
 
@@ -106,13 +108,14 @@ export default memo(function AudioVisualizer({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [visualizerEnabled, activeStyle, animate, accent, height]);
+  }, [visualizerEnabled, activeStyle, animate, themeColor, height]);
 
   if (!visualizerEnabled) return null;
 
   return (
     <canvas
       ref={canvasRef}
+      aria-label="Audio visualizer"
       width={360}
       height={height}
       className={`w-full pointer-events-none ${className}`}

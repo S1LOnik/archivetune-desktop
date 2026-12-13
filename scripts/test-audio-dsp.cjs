@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { runAudioDsp } = require('../dist/main/audioDspClient');
+const addon = require('../dist/main/archivetuneCore').loadAtNapi();
 
 const dist = path.resolve(__dirname, '../dist/main');
 const nativeBinary = path.join(dist, 'audio-dsp.wasm');
@@ -35,17 +36,74 @@ function signal(rate, duration, frequency) {
   });
 }
 
+function pcm16Wav(samples, sampleRate) {
+  const wav = Buffer.alloc(44 + samples.length * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  samples.forEach((value, i) => wav.writeInt16LE(Math.round(value * 32767), 44 + i * 2));
+  return wav;
+}
+
+test('Local file audit transfers native verdict, metrics and row-major spectrogram', async () => {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'archivetune-audit-'));
+  try {
+    const filePath = path.join(temporary, 'tones.wav');
+    const sampleRate = 44100;
+    await writeFile(filePath, pcm16Wav(signal(sampleRate, 3, 440), sampleRate));
+    const report = await runAudioDsp({ kind: 'audit-file', filePath });
+    if (!addon) {
+      assert.equal(report, null);
+      return;
+    }
+
+    const expected = addon.auditAudioFile(filePath);
+    const nativeSpectrum = addon.generateSpectrogram(filePath, 160, 96, 'Full');
+    const { spectrogram, declaredLossless, ...metrics } = report;
+    assert.deepEqual(metrics, expected);
+    assert.equal(declaredLossless, true);
+    assert.equal(metrics.sampleRate, sampleRate);
+    assert.equal(metrics.bitDepth, 16);
+    assert.ok(metrics.cutoffHz >= 400 && metrics.cutoffHz < 800);
+    assert.equal(nativeSpectrum.layout, 'row-major-top-to-bottom-high-to-low');
+    assert.deepEqual(spectrogram, {
+      columns: nativeSpectrum.width,
+      rows: nativeSpectrum.height,
+      intensity: Uint8Array.from(nativeSpectrum.pixels),
+      minFreqHz: nativeSpectrum.minFreqHz,
+      maxFreqHz: nativeSpectrum.maxFreqHz,
+      minDb: nativeSpectrum.minDb,
+      maxDb: nativeSpectrum.maxDb,
+      startSec: 0,
+      endSec: 3,
+    });
+    assert.equal(await runAudioDsp({ kind: 'audit-file', filePath: temporary }), null);
+    assert.equal(await runAudioDsp({ kind: 'audit-file', filePath: filePath + '.missing' }), null);
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
 test('the worker transfers PCM and handles overlapping analysis jobs', async () => {
   const sampleRate = 44100;
   const samples = signal(sampleRate, 3, 440);
-  const audit = runAudioDsp({ kind: 'audit', samples, sampleRate });
+  const audit = runAudioDsp({ kind: 'audit', samples, sampleRate, startSec: 15 });
   assert.equal(samples.byteLength, 0);
 
   const mix = runAudioDsp({
     kind: 'automix', samples: signal(22050, 6, 300), sampleRate: 22050, fftSize: 1024,
   });
   const silence = runAudioDsp({
-    kind: 'audit', samples: new Float32Array(sampleRate), sampleRate,
+    kind: 'audit', samples: new Float32Array(sampleRate), sampleRate, startSec: 0,
   });
   const [report, features, silentReport] = await Promise.all([audit, mix, silence]);
   assert.equal(report.verdict, 'SUSPECTED_FAKE');
@@ -54,6 +112,31 @@ test('the worker transfers PCM and handles overlapping analysis jobs', async () 
   assert.equal(features.energyCurve.length, 12);
   assert.equal(silentReport.isTrueLossless, false);
   assert.equal(silentReport.cutoffHz, 0);
+  assert.equal(report.spectrogram.endSec, 18);
+  assert.ok(silentReport.spectrogram.intensity.every(value => value === 0));
+});
+
+test('STFT keeps tone changes in time and AutoMix measures the vocal band', () => {
+  const { analyzeAutoMixFeatures, computeSpectrogram } = require('../dist/main/audioDsp');
+  const sampleRate = 22050;
+  const pcm = new Float32Array(sampleRate * 2);
+  pcm.set(signal(sampleRate, 1, 1000));
+  pcm.set(signal(sampleRate, 1, 8000), sampleRate);
+  const spectrum = computeSpectrogram(pcm, sampleRate, 5);
+  const strongestHz = (fraction) => {
+    const column = Math.floor(spectrum.columns * fraction);
+    const levels = Array.from({ length: spectrum.rows }, (_, row) => spectrum.intensity[row * spectrum.columns + column]);
+    return (spectrum.rows - levels.indexOf(Math.max(...levels)) - 0.5) * spectrum.maxFreqHz / spectrum.rows;
+  };
+  assert.ok(Math.abs(strongestHz(0.25) - 1000) < 120);
+  assert.ok(Math.abs(strongestHz(0.75) - 8000) < 120);
+  const { energyCurve, vocalCurve } = analyzeAutoMixFeatures(pcm, sampleRate, 1024);
+  assert.equal(vocalCurve.length, energyCurve.length);
+  assert.ok(vocalCurve[0] > 0.95, vocalCurve);
+  assert.ok(vocalCurve.at(-1) < 0.05, vocalCurve);
+  const silence = analyzeAutoMixFeatures(new Float32Array(sampleRate * 3), sampleRate, 1024);
+  assert.equal(silence.bpm, 0);
+  assert.ok(silence.energyCurve.every(value => value === 0));
 });
 
 test('Rust exposes the Hann coefficients for each prepared FFT size', {
@@ -91,8 +174,10 @@ test('Rust and TypeScript agree across FFT sizes and frequency bands', {
     const native = require('../dist/main/audioDsp');
     for (const [sampleRate, fftSize] of [[22050, 1024], [11025, 256], [11025, 512]]) {
       const pcm = signal(sampleRate, 6, 300);
-      assert.deepEqual(native.analyzeAutoMixFeatures(pcm, sampleRate, fftSize),
-        fallback.analyzeAutoMixFeatures(pcm, sampleRate, fftSize));
+      const actual = native.analyzeAutoMixFeatures(pcm, sampleRate, fftSize);
+      const expected = fallback.analyzeAutoMixFeatures(pcm, sampleRate, fftSize);
+      assert.deepEqual({ ...actual, vocalCurve: expected.vocalCurve }, expected);
+      assert.ok(actual.vocalCurve.every((value, index) => Math.abs(value - expected.vocalCurve[index]) < 1e-5));
     }
 
     // Exercise a second resize and both classifications with meaningful cutoffs.

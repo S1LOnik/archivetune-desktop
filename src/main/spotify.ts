@@ -1,3 +1,4 @@
+import { shutdownNativeSpotify } from './spotifyNative';
 /**
  * spotify.ts — Spotify Core Integration (ported from S1LOnik/ArchiveTune :spotifycore & SpotifyLibraryRepository)
  *
@@ -11,6 +12,7 @@
 
 import { app, ipcMain, BrowserWindow, session } from 'electron';
 import https from 'https';
+import { parseAddedAt } from '../shared/libraryHelpers';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -202,7 +204,7 @@ async function refreshWebToken(): Promise<string> {
       if (!resolved) {
         resolved = true;
         cleanup();
-        reject(new Error('Не удалось обновить токен Spotify. Пожалуйста, войдите заново.'));
+        reject(new Error('Failed to refresh Spotify token. Please sign in again.'));
       }
     }, 15000);
 
@@ -417,6 +419,30 @@ export async function getSpotifyAudioCredentials(): Promise<{ token: string; use
   return token ? { token, user: getStoredConfig().user?.id } : null;
 }
 
+export async function getSpotifyTrackRecording(id: string, signal?: AbortSignal): Promise<{
+  title: string; artist: string; duration: number; isrc?: string;
+} | null> {
+  const token = await getValidSpotifyTokenOrNull();
+  if (!token || signal?.aborted || !/^[A-Za-z0-9]{22}$/.test(id)) return null;
+  try {
+    const response = await fetch(`https://api.spotify.com/v1/tracks/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : AbortSignal.timeout(2500),
+    });
+    if (!response.ok) return null;
+    const track = await response.json();
+    if (track.id !== id || track.linked_from || typeof track.name !== 'string') return null;
+    return {
+      title: track.name,
+      artist: track.artists?.map((artist: { name: string }) => artist.name).join(', ') || '',
+      duration: Number(track.duration_ms) / 1000,
+      isrc: track.external_ids?.isrc,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function spotifyApi(endpoint: string, retries = 1): Promise<any> {
   const token = await getValidToken();
   const url = endpoint.startsWith('http') ? endpoint : `https://api.spotify.com/v1${endpoint}`;
@@ -502,11 +528,12 @@ export async function spotifyGetPlaylistTracks(playlistId: string): Promise<Pers
         title: item.track.name,
         artist: item.track.artists.map((a: any) => a.name).join(', '),
         album: item.track.album?.name,
-        duration: Math.round((item.track.duration_ms || 0) / 1000),
+        duration: (item.track.duration_ms || 0) / 1000,
+        isrc: item.track.external_ids?.isrc,
         thumbnail: item.track.album?.images?.[0]?.url,
         source: 'spotify' as const,
         spotifyUri: item.track.uri,
-        isrc: item.track.external_ids?.isrc,
+
       }));
   } catch (err) {
     console.error('spotifyGetPlaylistTracks error', err);
@@ -520,6 +547,7 @@ export async function resolveSpotifyTrackToStream(track: {
   artist: string;
   album?: string;
   duration?: number;
+  isrc?: string;
 }): Promise<{ url: string | null; id: string; resolvedSource?: string; quality?: string }> {
   // Fetch Spotify audio-features in background if track has Spotify ID so Smart DJ Automix knows exact BPM!
   if (track.id && track.id.startsWith('spotify:')) {
@@ -539,6 +567,7 @@ export async function resolveSpotifyTrackToStream(track: {
     artist: track.artist,
     album: track.album,
     duration: track.duration,
+    isrc: track.isrc,
     source: 'spotify',
   });
 
@@ -562,10 +591,8 @@ async function fetchLibraryTracksGqlPage(limit = 50, offset = 0): Promise<{
   for (const item of items) {
     const parsed = parseGqlTrackNode(item?.track);
     if (parsed) {
-      if (item?.addedAt?.isoString) {
-        const ts = Date.parse(item.addedAt.isoString);
-        if (!isNaN(ts)) parsed.likedAt = ts;
-      }
+      const ts = parseAddedAt(item.addedAt?.isoString ?? item.addedAt);
+      if (ts) parsed.addedAt = parsed.likedAt = ts;
       tracks.push(parsed);
     }
   }
@@ -613,7 +640,7 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
           duration: parsed.duration,
           thumbnail: parsed.thumbnail,
           source: 'spotify',
-          qualityLabel: 'Каталог Spotify • подбор аудио',
+          qualityLabel: 'Spotify Catalog • matched audio',
           codec: 'Vorbis',
           lossless: false,
         });
@@ -639,10 +666,11 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
       title: track.name,
       artist: (track.artists || []).map((a: any) => a.name).join(', '),
       album: track.album?.name,
-      duration: Math.round((track.duration_ms || 0) / 1000),
+      duration: (track.duration_ms || 0) / 1000,
+      isrc: track.external_ids?.isrc,
       thumbnail: track.album?.images?.[0]?.url,
       source: 'spotify',
-      qualityLabel: 'Каталог Spotify • подбор аудио',
+      qualityLabel: 'Spotify catalog • audio match',
       codec: 'Vorbis',
       lossless: false,
     }));
@@ -699,7 +727,7 @@ export function setupSpotifyIPC(): void {
       const authWindow = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в Spotify — ArchiveTune Desktop',
+        title: 'Sign in to Spotify — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -885,7 +913,7 @@ export function setupSpotifyIPC(): void {
       authWindow.on('closed', () => {
         cleanup();
         if (!resolved) {
-          resolve({ ok: false, error: 'Окно входа Spotify было закрыто.' });
+          resolve({ ok: false, error: 'Spotify sign-in window was closed.' });
         }
       });
     });
@@ -893,13 +921,13 @@ export function setupSpotifyIPC(): void {
 
   ipcMain.handle('spotify:connectManual', async (_e, rawInput: string) => {
     const input = rawInput.trim();
-    if (!input) return { ok: false, error: 'Введите куки sp_dc или Bearer-токен Spotify.' };
+    if (!input) return { ok: false, error: 'Enter a Spotify sp_dc cookie or Bearer token.' };
 
     if (/^[0-9a-fA-F]{32}$/.test(input)) {
       return {
         ok: false,
         error:
-          'Это Client ID (32 символа), а не сессионный куки sp_dc. Нажмите «Войти (WebWindow)» или вставьте значение куки sp_dc (начинается с AQ...).',
+          'That is a 32-character Client ID, not an sp_dc session cookie. Click "Sign in (WebWindow)" or paste your sp_dc cookie value (starts with AQ...).',
       };
     }
 
@@ -923,7 +951,7 @@ export function setupSpotifyIPC(): void {
         });
         return { ok: true, user: getStoredConfig().user };
       } catch (err: any) {
-        return { ok: false, error: `Невалидный Bearer-токен: ${err.message}` };
+        return { ok: false, error: `Invalid Bearer token: ${err.message}` };
       }
     }
 
@@ -931,7 +959,7 @@ export function setupSpotifyIPC(): void {
     if (cleanCookie.length < 40) {
       return {
         ok: false,
-        error: 'Слишком короткое значение sp_dc (куки sp_dc обычно длиннее 80 символов и начинается с AQ...).',
+        error: 'sp_dc value is too short (sp_dc cookies are usually over 80 characters and start with AQ...).',
       };
     }
 
@@ -966,12 +994,13 @@ export function setupSpotifyIPC(): void {
     } catch (err: any) {
       return {
         ok: false,
-        error: err.message || 'Не удалось авторизоваться по куки sp_dc.',
+        error: err.message || 'Failed to authenticate with sp_dc cookie.',
       };
     }
   });
 
   ipcMain.handle('spotify:disconnect', async () => {
+    shutdownNativeSpotify();
     saveConfig({});
     try {
       const authSession = session.fromPartition('persist:spotify');
@@ -1011,18 +1040,19 @@ export function setupSpotifyIPC(): void {
         const tracks: PersistedTrack[] = (data.items || [])
           .filter((item: any) => item?.track?.id)
           .map((item: any) => {
-            const addedAt = item.added_at ? Date.parse(item.added_at) : undefined;
+            const addedAt = parseAddedAt(item.added_at) || undefined;
             return {
               id: `spotify:${item.track.id}`,
               title: item.track.name,
               artist: item.track.artists.map((a: any) => a.name).join(', '),
               album: item.track.album?.name,
-              duration: Math.round((item.track.duration_ms || 0) / 1000),
+              duration: (item.track.duration_ms || 0) / 1000,
+              isrc: item.track.external_ids?.isrc,
               thumbnail: item.track.album?.images?.[0]?.url,
               source: 'spotify' as const,
               spotifyUri: item.track.uri,
-              addedAt: Number.isFinite(addedAt) ? addedAt : undefined,
-              likedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+              addedAt,
+              likedAt: addedAt,
             };
           });
         if (tracks.length > 0) upsertLikedSongsBatch(tracks, false);
@@ -1210,10 +1240,11 @@ export function setupSpotifyIPC(): void {
         title: track.name,
         artist: (track.artists || []).map((a: any) => a.name).join(', '),
         album: track.album?.name,
-        duration: Math.round((track.duration_ms || 0) / 1000),
+        duration: (track.duration_ms || 0) / 1000,
+        isrc: track.external_ids?.isrc,
         thumbnail: track.album?.images?.[0]?.url,
         source: 'spotify',
-        isrc: track.external_ids?.isrc,
+
       }));
     } catch {
       return [];
@@ -1269,7 +1300,8 @@ export function setupSpotifyIPC(): void {
         title: track.name,
         artist: (track.artists || []).map((a: any) => a.name).join(', '),
         album: track.album?.name,
-        duration: Math.round((track.duration_ms || 0) / 1000),
+        duration: (track.duration_ms || 0) / 1000,
+        isrc: track.external_ids?.isrc,
         thumbnail: track.album?.images?.[0]?.url,
         source: 'spotify',
       }));

@@ -10,6 +10,8 @@
 
 import { ipcMain, BrowserWindow, app } from 'electron';
 import os from 'os';
+import { RoomClock } from './roomClock';
+import { playerInstance } from './player';
 import { WebSocketServer, WebSocket } from 'ws';
 
 export interface TogetherParticipant {
@@ -38,12 +40,64 @@ export interface TogetherRoomState {
   queue: any[];
   queueIndex: number;
   isPlaying: boolean;
+  playAtMs?: number;
   positionSec: number;
   updatedAtMs: number;
   chat: TogetherChatMessage[];
 }
 
 class ListenTogetherManager {
+  private clock = new RoomClock();
+  private revision = 0;
+  private aligned = false;
+  private lastSync = '';
+  private cancelWait?: () => void;
+
+  private invalidate(): void {
+    this.revision++;
+    this.cancelWait?.();
+    this.aligned = false;
+    playerInstance.resetRoomSpeed();
+  }
+
+  public async ready(revision: number): Promise<boolean | null> {
+    const state = this.state;
+    const valid = () => revision === this.revision && this.state.role === 'guest' &&
+      playerInstance.getStatus().currentTrackId === state.currentTrack?.id;
+    if (!valid()) return null;
+    await playerInstance.pause();
+    if (!valid()) return null;
+    if (state.isPlaying && !this.clock.synchronized) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (!valid()) return null;
+    }
+    const { at, position } = this.clock.schedule(Date.now(), state);
+    await playerInstance.seek(position);
+    if (!valid()) return null;
+    if (state.isPlaying) {
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, Math.max(0, at - Date.now()));
+        this.cancelWait = () => { clearTimeout(timer); resolve(); };
+      });
+      if (!valid()) return null;
+      this.cancelWait = undefined;
+      await playerInstance.resume();
+      if (!valid()) return null;
+    }
+    this.aligned = true;
+    return state.isPlaying;
+  }
+
+  private async heartbeat(msg: { t0: number; serverTs: number; positionSec: number; trackId: string }) {
+    if (!this.clock.observe(msg.t0, msg.serverTs, Date.now()) || !this.aligned ||
+        !this.state.isPlaying || this.state.currentTrack?.id !== msg.trackId || !Number.isFinite(msg.positionSec)) return;
+    const revision = this.revision;
+    const local = await playerInstance.roomPosition(msg.trackId);
+    if (local !== null && revision === this.revision) {
+      playerInstance.correctRoomDrift(msg.positionSec + (Date.now() + this.clock.offset - msg.serverTs) / 1000 - local, local);
+    }
+  }
+
   private wss: WebSocketServer | null = null;
   private clientWs: WebSocket | null = null;
   private clients = new Map<WebSocket, TogetherParticipant>();
@@ -84,7 +138,7 @@ class ListenTogetherManager {
     }
   }
 
-  private emitSyncPlayback(payload: { track?: any; isPlaying?: boolean; positionSec?: number; queue?: any[]; queueIndex?: number }): void {
+  private emitSyncPlayback(payload: { revision?: number; track?: any; isPlaying?: boolean; positionSec?: number; queue?: any[]; queueIndex?: number }): void {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('together:syncPlayback', payload);
     }
@@ -145,7 +199,13 @@ class ListenTogetherManager {
             this.broadcastToGuests({ type: 'room_state', state: this.state });
             this.emitState();
           } else if (msg.type === 'ping') {
-            ws.send(JSON.stringify({ type: 'pong', t0: msg.t0, serverTs: Date.now() }));
+            if (!this.clients.has(ws)) return;
+            const trackId = this.state.currentTrack?.id;
+            void playerInstance.roomPosition(trackId).then(positionSec => {
+              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({
+                type: 'pong', t0: msg.t0, serverTs: Date.now(), positionSec, trackId,
+              }));
+            });
           } else if (msg.type === 'chat') {
             const p = this.clients.get(ws);
             const chatMsg: TogetherChatMessage = {
@@ -193,26 +253,28 @@ class ListenTogetherManager {
 
         ws.on('open', () => {
           ws.send(JSON.stringify({ type: 'hello', clientId, displayName, roomCode }));
+          ws.send(JSON.stringify({ type: 'ping', t0: Date.now() }));
           const pingTimer = setInterval(() => {
             if (ws.readyState !== WebSocket.OPEN) { clearInterval(pingTimer); return; }
             ws.send(JSON.stringify({ type: 'ping', t0: Date.now() }));
-          }, 5000);
+          }, 1000);
         });
 
         ws.on('message', (data) => {
           try {
             const msg = JSON.parse(data.toString());
+            if (ws !== this.clientWs) return;
+            if (msg.type === 'pong') { void this.heartbeat(msg); return; }
             if (msg.type === 'room_state' && msg.state) {
               this.state = { ...msg.state, active: true, role: 'guest', joinUrl: normalizedUrl };
               this.emitState();
-              if (msg.state.currentTrack) {
-                const elapsedSince = Math.max(0, (Date.now() - (msg.state.updatedAtMs || Date.now())) / 1000);
-                this.emitSyncPlayback({
-                  track: msg.state.currentTrack,
-                  isPlaying: msg.state.isPlaying,
-                  positionSec: msg.state.isPlaying ? msg.state.positionSec + elapsedSince : msg.state.positionSec,
-                  queue: msg.state.queue,
-                  queueIndex: msg.state.queueIndex,
+              const key = JSON.stringify([this.state.currentTrack?.id, this.state.updatedAtMs, this.state.isPlaying, this.state.positionSec]);
+              if (key !== this.lastSync) {
+                this.lastSync = key;
+                this.invalidate();
+                if (this.state.currentTrack) this.emitSyncPlayback({
+                  revision: this.revision, track: this.state.currentTrack,
+                  isPlaying: this.state.isPlaying, positionSec: this.state.positionSec,
                 });
               }
               resolve(this.state);
@@ -224,6 +286,8 @@ class ListenTogetherManager {
 
         ws.on('error', (err) => reject(err));
         ws.on('close', () => {
+          if (ws !== this.clientWs) return;
+          this.invalidate();
           if (this.state.role === 'guest') {
             this.state = { ...this.state, active: false, role: 'none' };
             this.emitState();
@@ -236,6 +300,8 @@ class ListenTogetherManager {
   }
 
   public hostUpdatePlayback(update: {
+    track?: any;
+    position?: number;
     currentTrack?: any;
     isPlaying?: boolean;
     positionSec?: number;
@@ -243,12 +309,15 @@ class ListenTogetherManager {
     queueIndex?: number;
   }): void {
     if (!this.state.active || this.state.role !== 'host') return;
+    if (update.track !== undefined) this.state.currentTrack = update.track;
+    if (update.position !== undefined) this.state.positionSec = update.position;
     if (update.currentTrack !== undefined) this.state.currentTrack = update.currentTrack;
     if (update.isPlaying !== undefined) this.state.isPlaying = update.isPlaying;
     if (update.positionSec !== undefined) this.state.positionSec = update.positionSec;
     if (update.queue !== undefined) this.state.queue = update.queue;
     if (update.queueIndex !== undefined) this.state.queueIndex = update.queueIndex;
     this.state.updatedAtMs = Date.now();
+    this.state.playAtMs = this.state.updatedAtMs + 450;
     this.broadcastToGuests({ type: 'room_state', state: this.state });
   }
 
@@ -271,6 +340,9 @@ class ListenTogetherManager {
   }
 
   public leaveRoom(): void {
+    this.invalidate();
+    this.lastSync = '';
+    this.clock = new RoomClock();
     if (this.wss) {
       for (const [ws] of this.clients) { try { ws.close(); } catch { /* ignore */ } }
       this.clients.clear();
@@ -323,6 +395,7 @@ export function setupTogetherIPC(win?: BrowserWindow): void {
     togetherManager.leaveRoom();
     return true;
   });
+  ipcMain.handle('together:ready', (_e, revision: number) => togetherManager.ready(revision));
   ipcMain.handle('together:syncHostState', (_e, update: any) => {
     togetherManager.hostUpdatePlayback(update);
     return true;

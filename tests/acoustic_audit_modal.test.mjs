@@ -41,7 +41,7 @@ test('formatAcousticAuditViewModel handles UPSCALED_LOSSY and SUSPECTED_FAKE ver
     isTrueLossless: false,
   });
   assert.equal(lossy.verdictLabel, 'UPSCALED LOSSY');
-  assert.equal(lossy.tone, 'neutral');
+  assert.equal(lossy.tone, 'warning');
   assert.match(lossy.codecOrStreamValue, /Lossy Cutoff/);
 
   const fake = formatAcousticAuditViewModel({
@@ -56,6 +56,19 @@ test('formatAcousticAuditViewModel handles UPSCALED_LOSSY and SUSPECTED_FAKE ver
   assert.equal(fake.verdictLabel, 'SUSPECTED FAKE');
   assert.equal(fake.tone, 'warning');
   assert.match(fake.codecOrStreamValue, /Suspected Transcode/);
+});
+
+test('formatAcousticAuditViewModel shows native codec, container, and available metrics', () => {
+  const view = formatAcousticAuditViewModel({
+    verdict: 'HIGH_QUALITY_LOSSY', codec: 'Opus', container: 'Ogg', declaredLossless: false,
+    cutoffHz: 20000, rollOffHz: 20000, nyquistHz: 24000, sampleRate: 48000,
+    bitDepth: 0, bitrateKbps: 192, summary: 'OPUS / OGG',
+  });
+  assert.equal(view.verdictLabel, 'HIGH QUALITY LOSSY');
+  assert.equal(view.codecOrStreamValue, 'OPUS (Lossy) / OGG');
+  assert.equal(view.sampleRateValue, '48.0 kHz • Nyquist 24.0 kHz');
+  assert.equal(view.rollOffValue, '192 kbps • 20.0 kHz');
+  assert.equal(view.summary, 'OPUS / OGG');
 });
 
 test('formatAcousticAuditViewModel handles legacy codec payloads and malformed inputs without throwing', () => {

@@ -51,6 +51,10 @@ const MAX_WAVE = 128;
 // Matches HOME_TILES_PER_PAGE in rust-wasm/src/lib.rs, including unused output slots.
 export const WASM_HOME_PAGE_STRIDE = 25;
 
+function clampBandCount(numBands: number): number {
+  return Number.isFinite(numBands) ? Math.max(4, Math.min(64, Math.trunc(numBands))) : 48;
+}
+
 let instancePromise: Promise<WasmVizExports | null> | null = null;
 let cachedExports: WasmVizExports | null = null;
 let currentBandCount = 48;
@@ -65,7 +69,7 @@ export function hashTrackId(id: string): number {
 }
 
 export async function initWasmVisualizer(numBands = 48): Promise<WasmVizExports | null> {
-  currentBandCount = Math.max(4, Math.min(64, numBands));
+  currentBandCount = clampBandCount(numBands);
   if (cachedExports) {
     cachedExports.viz_init(currentBandCount);
     return cachedExports;
@@ -113,18 +117,18 @@ export function stepWasmVisualizer(
   const exp = cachedExports;
   if (!exp) return null;
 
-  const clampedBands = Math.max(4, Math.min(64, numBands));
+  const clampedBands = clampBandCount(numBands);
   if (clampedBands !== currentBandCount) {
     currentBandCount = clampedBands;
     exp.viz_init(clampedBands);
   }
 
   exp.viz_process_telemetry(
-    dtSec,
+    Number.isFinite(dtSec) ? Math.max(0, Math.min(0.1, dtSec)) : 1 / 60,
     isPlaying ? 1 : 0,
-    positionSec,
-    volume,
-    speed,
+    Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0,
+    Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0,
+    Number.isFinite(speed) && speed > 0 ? speed : 1,
     trackHash >>> 0
   );
 

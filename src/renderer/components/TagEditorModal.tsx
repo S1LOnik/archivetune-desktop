@@ -72,10 +72,10 @@ export default function TagEditorModal() {
           album: album || undefined,
           ...(coverPath ? { thumbnail: `file://${coverPath}` } : {}),
         });
-        pushToast('Теги аудиофайла сохранены.', 'info');
+        pushToast('Audio tags saved.', 'info');
         setTagEditorTrack(null);
       } else {
-        pushToast(res?.error || 'Не удалось записать теги.', 'error');
+        pushToast(res?.error || 'Failed to write tags.', 'error');
       }
     } finally {
       setSaving(false);
@@ -94,7 +94,7 @@ export default function TagEditorModal() {
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
             <Tag size={17} className="text-primary" />
-            Редактор аудио-тегов (FFmpeg Lossless Copy)
+            Audio Tag Editor (FFmpeg Lossless Copy)
           </h2>
           <button
             onClick={() => setTagEditorTrack(null)}
@@ -105,7 +105,7 @@ export default function TagEditorModal() {
         </div>
 
         {loading ? (
-          <div className="py-8 text-center text-sm text-on-surface-variant">Чтение тегов...</div>
+          <div className="py-8 text-center text-sm text-on-surface-variant">Reading tags...</div>
         ) : (
           <div className="space-y-3">
             <div className="flex items-center gap-4">
@@ -122,14 +122,14 @@ export default function TagEditorModal() {
                   onClick={handlePickCover}
                   className="px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface inline-flex items-center gap-1.5"
                 >
-                  <ImageIcon size={14} /> Выбрать обложку
+                  <ImageIcon size={14} /> Choose Cover
                 </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 text-xs">
               <label className="space-y-1">
-                <span className="text-on-surface-variant font-medium">Название</span>
+                <span className="text-on-surface-variant font-medium">Title</span>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -137,7 +137,7 @@ export default function TagEditorModal() {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-on-surface-variant font-medium">Исполнитель</span>
+                <span className="text-on-surface-variant font-medium">Artist</span>
                 <input
                   value={artist}
                   onChange={(e) => setArtist(e.target.value)}
@@ -145,7 +145,7 @@ export default function TagEditorModal() {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-on-surface-variant font-medium">Альбом</span>
+                <span className="text-on-surface-variant font-medium">Album</span>
                 <input
                   value={album}
                   onChange={(e) => setAlbum(e.target.value)}
@@ -154,7 +154,7 @@ export default function TagEditorModal() {
               </label>
               <div className="grid grid-cols-3 gap-2">
                 <label className="space-y-1">
-                  <span className="text-on-surface-variant font-medium">Год</span>
+                  <span className="text-on-surface-variant font-medium">Year</span>
                   <input
                     value={year}
                     onChange={(e) => setYear(e.target.value)}
@@ -162,7 +162,7 @@ export default function TagEditorModal() {
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-on-surface-variant font-medium">Жанр</span>
+                  <span className="text-on-surface-variant font-medium">Genre</span>
                   <input
                     value={genre}
                     onChange={(e) => setGenre(e.target.value)}
@@ -170,7 +170,7 @@ export default function TagEditorModal() {
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-on-surface-variant font-medium">Трек №</span>
+                  <span className="text-on-surface-variant font-medium">Track #</span>
                   <input
                     value={trackNumber}
                     onChange={(e) => setTrackNumber(e.target.value)}
@@ -185,14 +185,14 @@ export default function TagEditorModal() {
                 onClick={() => setTagEditorTrack(null)}
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-on-surface-variant hover:bg-surface-container-high"
               >
-                Отмена
+                Cancel
               </button>
               <button
                 onClick={handleSave}
                 disabled={saving}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-primary text-on-primary inline-flex items-center gap-1.5 disabled:opacity-50"
               >
-                <Save size={14} /> {saving ? 'Сохранение...' : 'Сохранить теги'}
+                <Save size={14} /> {saving ? 'Saving...' : 'Save Tags'}
               </button>
             </div>
           </div>

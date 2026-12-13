@@ -3,7 +3,11 @@ import { Minus, Square, X } from 'lucide-react';
 import { version } from '../../../package.json';
 
 export default function TitleBar() {
-  const isMac = window.electronAPI?.platform === 'darwin';
+  const platform = window.electronAPI?.platform;
+  if (platform === 'linux') return null;
+
+  const isMac = platform === 'darwin';
+  const isWin = platform === 'win32';
   return (
     <div
       className={`flex items-center justify-between h-9 pr-4 bg-surface-container/70 backdrop-blur-xl flex-shrink-0 select-none z-50 ${isMac ? 'pl-24' : 'pl-4'}`}
@@ -19,28 +23,28 @@ export default function TitleBar() {
         </span>
       </div>
 
-      {!isMac && <div
+      {isWin && <div
         className="flex items-center gap-1"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <button
           onClick={() => window.electronAPI?.minimize()}
           className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-          title="Свернуть"
+          title="Minimize"
         >
           <Minus size={13} />
         </button>
         <button
           onClick={() => window.electronAPI?.maximize()}
           className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
-          title="Развернуть"
+          title="Maximize"
         >
           <Square size={11} />
         </button>
         <button
           onClick={() => window.electronAPI?.close()}
           className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-red-500/80 text-on-surface-variant hover:text-white transition-all"
-          title="Закрыть"
+          title="Close"
         >
           <X size={13} />
         </button>

@@ -13,6 +13,8 @@ export interface StreamTrackInput {
   album?: string;
   duration: number;
   source: TrackSource;
+  isrc?: string;
+  spotifyUri?: string;
 }
 
 export type ConnectPrefetchEvent =
@@ -46,8 +48,10 @@ export function connectTrackToStreamTrack(ct: ConnectTrack): StreamTrackInput {
     title: ct.title,
     artist: ct.artist,
     album: ct.album ?? undefined,
-    duration: Math.max(0, Math.round((ct.durationMs || 0) / 1000)),
+    duration: Math.max(0, (ct.durationMs || 0) / 1000),
     source: ct.source,
+    isrc: ct.isrc,
+    spotifyUri: ct.spotifyUri,
   };
 }
 

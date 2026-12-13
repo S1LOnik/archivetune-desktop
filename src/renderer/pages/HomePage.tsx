@@ -30,6 +30,7 @@ import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import type { HomeSectionId } from '../lib/homeSections';
 import { Track, useLibraryStore, useUIStore, usePlayerStore, useAccountsStore } from '../store';
+import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
 import { useConnectStore } from '../store/connectStore';
 import { ensureWasmLoaded } from '../lib/wasmVisualizer';
@@ -99,6 +100,7 @@ function DesktopWidgetGrid({ tracks, columns, rows, keyPrefix, onPlayTile }: Des
             type="button"
             key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
             onClick={() => onPlayTile(i)}
+            onContextMenu={(event) => openTrackContextMenu(event, track)}
             title={`${track.title} — ${track.artist}`}
             className="home-widget-tile group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
           >
@@ -202,10 +204,10 @@ export default function HomePage() {
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
-    if (hour < 6) return 'Доброй ночи';
-    if (hour < 12) return 'Доброе утро';
-    if (hour < 17) return 'Добрый день';
-    return 'Добрый вечер';
+    if (hour < 6) return 'Good night';
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
   }, []);
 
   const { data: spotifyLiked = [] } = useQuery<Track[]>({
@@ -290,8 +292,8 @@ export default function HomePage() {
   }, [rawQuickPicks, homeData?.recentYoutube, history, spotifyHomeTracks, spotifyConnected, blockedArtists, aiContentFilter]);
 
   const quickPickSources = [
-    quickPicks.some((track) => track.source !== 'spotify') ? 'Рекомендации YouTube Music' : null,
-    quickPicks.some((track) => track.source === 'spotify') ? 'Рекомендации Spotify' : null,
+    quickPicks.some((track) => track.source !== 'spotify') ? 'YouTube Music Picks' : null,
+    quickPicks.some((track) => track.source === 'spotify') ? 'Spotify Picks' : null,
   ].filter(Boolean).join(' · ');
 
   const mixPages: HomeMixPage[] = useMemo(() => homeData?.mixPages || [], [homeData]);
@@ -495,17 +497,17 @@ export default function HomePage() {
   const visibleSectionIds = homeLayout.order.filter((id) => !homeLayout.hidden.includes(id));
 
   const sectionNavMeta: Record<HomeSectionId, { id: string; label: string; hasContent: boolean }> = {
-    mixesForYou: { id: 'home-mixes-for-you', label: 'Миксы для вас', hasContent: true },
-    speedDial: { id: 'home-speed-dial', label: 'Быстрый набор', hasContent: true },
-    stations: { id: 'home-stations', label: 'Станции и сервисы', hasContent: true },
-    moodChips: { id: 'home-mood-chips', label: 'Настроения', hasContent: chips.length > 0 },
-    quickPicks: { id: 'home-quick-picks', label: 'Быстрый выбор', hasContent: quickPicks.length > 0 },
+    mixesForYou: { id: 'home-mixes-for-you', label: 'Mixes for you', hasContent: true },
+    speedDial: { id: 'home-speed-dial', label: 'Speed dial', hasContent: true },
+    stations: { id: 'home-stations', label: 'Stations & Services', hasContent: true },
+    moodChips: { id: 'home-mood-chips', label: 'Moods', hasContent: chips.length > 0 },
+    quickPicks: { id: 'home-quick-picks', label: 'Quick picks', hasContent: quickPicks.length > 0 },
     ytmShelves: { id: 'home-youtube', label: 'YouTube Music', hasContent: ytmShelves.length > 0 },
-    mixes: { id: 'home-mixes', label: 'Миксы', hasContent: mixPages.length > 0 },
-    spotifyPlaylists: { id: 'home-spotify', label: 'Spotify: плейлисты', hasContent: spotifyPlaylists.length > 0 },
-    spotifyTracks: { id: 'home-spotify-tracks', label: 'Spotify: треки', hasContent: spotifyTracks.length > 0 },
-    recent: { id: 'home-recent', label: 'Послушать ещё раз', hasContent: keepListening.length > 0 },
-    collection: { id: 'home-collection', label: 'Из коллекции', hasContent: forgottenFavorites.length > 0 },
+    mixes: { id: 'home-mixes', label: 'Mixes', hasContent: mixPages.length > 0 },
+    spotifyPlaylists: { id: 'home-spotify', label: 'Spotify: Playlists', hasContent: spotifyPlaylists.length > 0 },
+    spotifyTracks: { id: 'home-spotify-tracks', label: 'Spotify: Tracks', hasContent: spotifyTracks.length > 0 },
+    recent: { id: 'home-recent', label: 'Listen again', hasContent: keepListening.length > 0 },
+    collection: { id: 'home-collection', label: 'From your library', hasContent: forgottenFavorites.length > 0 },
   };
 
   const sections = visibleSectionIds
@@ -521,13 +523,13 @@ export default function HomePage() {
                 <Layers size={18} className="text-primary" />
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 id="home-mixes-for-you" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Миксы для вас</h2>
+                    <h2 id="home-mixes-for-you" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Mixes for you</h2>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
                       {MIXES_PAGE_LABELS[mixesPage]}
                     </span>
                   </div>
                   <p className="text-[11px] text-on-surface-variant">
-                    Mixes for you · {widgetGridCaption} · подборки из истории прослушиваний (30 / 60 / 90)
+                    {widgetGridCaption} · listening history mixes (30 / 60 / 90)
                   </p>
                 </div>
               </div>
@@ -555,7 +557,7 @@ export default function HomePage() {
                   title="Shuffle Mixes for you"
                 >
                   <Shuffle size={13} />
-                  <span>Обновить</span>
+                  <span>Refresh</span>
                 </button>
 
                 {activeMixPageTracks.length > 0 && (
@@ -567,7 +569,7 @@ export default function HomePage() {
                     className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-opacity"
                   >
                     <Play size={12} fill="currentColor" />
-                    Слушать
+                    Play
                   </button>
                 )}
               </div>
@@ -583,7 +585,7 @@ export default function HomePage() {
               />
             ) : (
               <p className="text-xs text-on-surface-variant py-6 text-center">
-                Послушайте несколько треков, чтобы заполнить миксы 30 / 60 / 90!
+                Listen to a few tracks to generate your 30 / 60 / 90 mixes!
               </p>
             )}
           </section>
@@ -595,9 +597,9 @@ export default function HomePage() {
               <div className="flex items-center gap-2.5">
                 <Zap size={18} className="text-primary" />
                 <div>
-                  <h2 id="home-speed-dial" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Быстрый набор</h2>
+                  <h2 id="home-speed-dial" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Speed dial</h2>
                   <p className="text-[11px] text-on-surface-variant">
-                    Speed dial · {widgetGridCaption} · рекомендации YouTube Music и Spotify
+                    {widgetGridCaption} · YouTube Music &amp; Spotify picks
                   </p>
                 </div>
               </div>
@@ -640,7 +642,7 @@ export default function HomePage() {
                   title="Re-roll Speed dial"
                 >
                   <Shuffle size={13} />
-                  <span>Перемешать</span>
+                  <span>Shuffle</span>
                 </button>
               </div>
             </div>
@@ -655,7 +657,7 @@ export default function HomePage() {
               />
             ) : (
               <p className="text-xs text-on-surface-variant py-6 text-center">
-                Загрузка рекомендаций YouTube Music и Spotify...
+                Loading YouTube Music and Spotify recommendations...
               </p>
             )}
           </section>
@@ -677,7 +679,7 @@ export default function HomePage() {
           >
             <div className="space-y-1">
               <p className="text-sm font-bold text-on-surface">
-                {likedSongs.length > 0 ? 'Любимые треки' : 'Радио по рекомендациям'}
+                {likedSongs.length > 0 ? 'Liked Songs' : 'Recommended Radio'}
               </p>
               {likedSongs.length > 0 && <p className="text-xs text-on-surface-variant">{trackCount(likedSongs.length)}</p>}
             </div>
@@ -691,13 +693,13 @@ export default function HomePage() {
             className="quick-tile glass-card p-4 rounded-2xl text-left flex items-center justify-between hover:bg-surface-container-high/80"
           >
             <div className="space-y-1">
-              <p className="text-sm font-bold text-on-surface">Медиатека</p>
+              <p className="text-sm font-bold text-on-surface">Library</p>
               <p className="text-xs text-on-surface-variant">
-                {trackCount(likedSongs.length)} в любимых · {formatCount(playlists.length, 'плейлист', 'плейлиста', 'плейлистов')}
+                {trackCount(likedSongs.length)} liked · {formatCount(playlists.length, 'playlist', 'playlists')}
               </p>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-surface-container-highest text-[11px] font-bold text-primary">
-              Открыть
+              Open
             </span>
           </button>
 
@@ -707,16 +709,16 @@ export default function HomePage() {
           >
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
-                <PlugZap size={15} className="text-primary" /> Подключения
+                <PlugZap size={15} className="text-primary" /> Connections
               </div>
               <p className="text-xs text-on-surface-variant">
                 {[spotifyConnected && 'Spotify', ytmConnected && 'YouTube Music', scConnected && 'SoundCloud']
                   .filter(Boolean)
-                  .join(' · ') || 'Подключите музыкальный сервис'}
+                  .join(' · ') || 'Connect a music service'}
               </p>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-surface-container-highest text-[11px] font-bold text-on-surface">
-              Настроить
+              Configure
             </span>
           </button>
         </section>
@@ -733,7 +735,7 @@ export default function HomePage() {
                 : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
             }`}
           >
-            Все рекомендации
+            All recommendations
           </button>
           {chips.map((chip) => {
             const active = selectedChip?.params === chip.params;
@@ -761,7 +763,7 @@ export default function HomePage() {
             <div className="flex items-center gap-2">
               <Sparkles size={18} className="text-primary" />
               <div>
-                <h2 id="home-quick-picks" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Быстрый выбор</h2>
+                <h2 id="home-quick-picks" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">Quick picks</h2>
                 <p className="text-[11px] text-on-surface-variant">
                   {quickPickSources}
                 </p>
@@ -771,7 +773,7 @@ export default function HomePage() {
               onClick={() => handlePlayQueue(quickPicks, 0)}
               className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
             >
-              <Play size={12} fill="currentColor" /> Слушать всё ({quickPicks.length})
+              <Play size={12} fill="currentColor" /> Play all ({quickPicks.length})
             </button>
           </div>
 
@@ -785,6 +787,7 @@ export default function HomePage() {
                   key={`qp-${track.id}-${i}`}
                   aria-busy={isLoading || undefined}
                   onClick={() => void startRadio(track)}
+                  onContextMenu={(event) => openTrackContextMenu(event, track)}
                   className="quick-tile glass-card group text-left flex items-center gap-3 p-2.5 rounded-2xl cursor-pointer"
                 >
                   <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-surface-container-highest shrink-0 shadow">
@@ -848,7 +851,7 @@ export default function HomePage() {
                   onClick={() => handlePlayQueue(shelfSongs, 0)}
                   className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
                 >
-                  <Play size={12} fill="currentColor" /> Слушать всё
+                  <Play size={12} fill="currentColor" /> Play all
                 </button>
               )}
             </div>
@@ -857,6 +860,11 @@ export default function HomePage() {
                 <div
                   key={`${item.id}-${i}`}
                   onClick={() => void handleShelfItemClick(item, shelfSongs)}
+                  onContextMenu={(event) => {
+                    if (item.type !== 'song') return;
+                    const track = shelfSongs.find(song => song.id === item.id);
+                    if (track) openTrackContextMenu(event, track);
+                  }}
                   className="group w-40 shrink-0 p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
                 >
                   <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
@@ -895,7 +903,7 @@ export default function HomePage() {
 
       {!isLoading && !homeData?.ytmShelves?.length && !quickPicks.length && (
         <div className="p-5 rounded-2xl bg-surface-container text-sm text-on-surface-variant">
-          {ytmConnected ? 'Не удалось получить рекомендации YouTube Music. Обновите страницу или переподключите аккаунт.' : 'Подключите YouTube Music в разделе «Интеграции», чтобы увидеть свои рекомендации.'}
+          {ytmConnected ? 'Failed to load YouTube Music recommendations. Refresh or reconnect your account.' : 'Connect YouTube Music in Integrations to see your recommendations.'}
         </div>
       )}
         </>
@@ -908,10 +916,10 @@ export default function HomePage() {
             <Disc3 size={18} className="text-primary" />
             <div>
               <h2 id="home-mixes" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
-                Персональные миксы для тебя
+                Personal mixes for you
               </h2>
               <p className="text-[11px] text-on-surface-variant">
-                По 9 треков в каждом миксе на основе твоих прослушиваний YouTube Music и Spotify
+                9 tracks per mix based on your YouTube Music and Spotify listening
               </p>
             </div>
           </div>
@@ -919,7 +927,7 @@ export default function HomePage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {mixPages.slice(0, 8).map((mix) => {
               const isSp = mix.source === 'spotify';
-              const covers = mix.tracks.map((t) => t.thumbnail).filter(Boolean).slice(0, 4);
+              const covers = mix.tracks.filter(track => track.thumbnail).slice(0, 4);
               return (
                 <div
                   key={mix.id}
@@ -930,11 +938,11 @@ export default function HomePage() {
                     {/* 2x2 Cover Collage */}
                     <div className="w-16 h-16 rounded-xl overflow-hidden bg-surface-container-highest grid grid-cols-2 grid-rows-2 shrink-0 shadow-md">
                       {covers.length >= 4 ? (
-                        covers.map((c, idx) => (
-                          <img loading="lazy" decoding="async" key={idx} src={c} alt="" className="w-full h-full object-cover" />
+                        covers.map((track, idx) => (
+                          <img loading="lazy" decoding="async" key={idx} src={track.thumbnail} alt="" onContextMenu={(event) => openTrackContextMenu(event, track)} className="w-full h-full object-cover" />
                         ))
                       ) : covers[0] ? (
-                        <img loading="lazy" decoding="async" src={covers[0]} alt="" className="w-full h-full object-cover col-span-2 row-span-2" />
+                        <img loading="lazy" decoding="async" src={covers[0].thumbnail} alt="" onContextMenu={(event) => openTrackContextMenu(event, covers[0])} className="w-full h-full object-cover col-span-2 row-span-2" />
                       ) : (
                         <div className="col-span-2 row-span-2 flex items-center justify-center text-xl">💿</div>
                       )}
@@ -972,10 +980,10 @@ export default function HomePage() {
 
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[10px] font-semibold text-on-surface-variant">
-                      {mix.tracks.length} треков
+                      {trackCount(mix.tracks.length)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-primary group-hover:translate-x-0.5 transition-transform">
-                      <Play size={12} fill="currentColor" /> Включить микс
+                      <Play size={12} fill="currentColor" /> Play mix
                     </span>
                   </div>
                 </div>
@@ -993,10 +1001,10 @@ export default function HomePage() {
               <ListMusic size={18} className="text-emerald-400" />
               <div>
                 <h2 id="home-spotify" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
-                  Spotify: Твои плейлисты и миксы
+                  Spotify: Your playlists &amp; mixes
                 </h2>
                 <p className="text-[11px] text-on-surface-variant">
-                  Синхронизировано из твоего аккаунта Spotify
+                  Synced from your Spotify account
                 </p>
               </div>
             </div>
@@ -1004,7 +1012,7 @@ export default function HomePage() {
               onClick={() => navigate('/library')}
               className="text-xs font-bold text-emerald-400 hover:underline"
             >
-              Все плейлисты ({spotifyPlaylists.length})
+              All playlists ({spotifyPlaylists.length})
             </button>
           </div>
 
@@ -1037,7 +1045,7 @@ export default function HomePage() {
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-on-surface truncate">{pl.name}</p>
                   <p className="text-[11px] text-on-surface-variant truncate">
-                    {pl.trackCount ? `${pl.trackCount} треков` : pl.description || 'Spotify'}
+                    {pl.trackCount ? trackCount(pl.trackCount) : pl.description || 'Spotify'}
                   </p>
                 </div>
               </div>
@@ -1053,14 +1061,14 @@ export default function HomePage() {
             <div className="flex items-center gap-2">
               <Flame size={18} className="text-emerald-400" />
               <h2 id="home-spotify-tracks" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
-                В твоём вкусе из Spotify
+                For your taste from Spotify
               </h2>
             </div>
             <button
               onClick={() => handlePlayQueue(spotifyTracks, 0)}
               className="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-1"
             >
-              <Play size={12} fill="currentColor" /> Играть подборку
+              <Play size={12} fill="currentColor" /> Play picks
             </button>
           </div>
 
@@ -1069,6 +1077,7 @@ export default function HomePage() {
               <div
                 key={`sp-top-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(spotifyTracks, i)}
+                  onContextMenu={(event) => openTrackContextMenu(event, track)}
                 className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
@@ -1108,10 +1117,10 @@ export default function HomePage() {
               <History size={18} className="text-primary" />
               <div>
                 <h2 id="home-recent" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
-                  Послушать ещё раз
+                  Listen again
                 </h2>
                 <p className="text-[11px] text-on-surface-variant">
-                  Недавно прослушанное в YouTube Music и ArchiveTune
+                  Recently played in YouTube Music &amp; ArchiveTune
                 </p>
               </div>
             </div>
@@ -1119,7 +1128,7 @@ export default function HomePage() {
               onClick={() => handlePlayQueue(keepListening, 0)}
               className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
             >
-              <Play size={12} fill="currentColor" /> Слушать всё
+              <Play size={12} fill="currentColor" /> Play all
             </button>
           </div>
           <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none cursor-grab active:cursor-grabbing select-none"
@@ -1133,6 +1142,7 @@ export default function HomePage() {
               <div
                 key={`keep-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(keepListening, i)}
+                  onContextMenu={(event) => openTrackContextMenu(event, track)}
                 className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
@@ -1167,13 +1177,13 @@ export default function HomePage() {
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <h2 id="home-collection" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
-              Из вашей коллекции ({forgottenFavorites.length})
+              From your library ({forgottenFavorites.length})
             </h2>
             <button
               onClick={() => handlePlayQueue(forgottenFavorites, 0)}
               className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
             >
-              <Play size={12} fill="currentColor" /> Воспроизвести все
+              <Play size={12} fill="currentColor" /> Play all
             </button>
           </div>
           <div className="space-y-1">
@@ -1204,13 +1214,13 @@ export default function HomePage() {
               onClick={() => navigate('/explore')}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
             >
-              <Compass size={14} className="text-primary" /> Обзор
+              <Compass size={14} className="text-primary" /> Explore
             </button>
             <button
               onClick={() => navigate('/together')}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
             >
-              <Users size={14} className="text-primary" /> Вместе
+              <Users size={14} className="text-primary" /> Together
             </button>
             <button
               onClick={handleRefresh}
@@ -1218,7 +1228,7 @@ export default function HomePage() {
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 text-xs font-bold text-primary transition-all active:scale-95 disabled:opacity-50"
             >
               <RefreshCw size={14} className={isRefreshing || isFetching ? 'animate-spin' : ''} />
-              <span>{isRefreshing ? 'Обновление…' : 'Обновить'}</span>
+              <span>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
             </button>
           </div>
         </header>
@@ -1231,7 +1241,7 @@ export default function HomePage() {
             className="btn-tonal inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors"
           >
             <SlidersHorizontal size={14} />
-            <span>Настроить главную</span>
+            <span>Customize home</span>
           </button>
 
           <button
@@ -1298,9 +1308,9 @@ export default function HomePage() {
         visibleSectionIds.map((id) => <Fragment key={id}>{renderSection[id]()}</Fragment>)
       ) : (
         <div className="p-8 rounded-2xl bg-surface-container border border-outline-variant/20 text-center space-y-3">
-          <p className="text-base font-bold text-on-surface">Все секции скрыты</p>
+          <p className="text-base font-bold text-on-surface">All sections hidden</p>
           <p className="text-xs text-on-surface-variant">
-            Включите нужные блоки, чтобы настроить главную страницу под себя.
+            Enable the sections you want to customize your Home screen.
           </p>
           <button
             type="button"
@@ -1308,7 +1318,7 @@ export default function HomePage() {
             className="btn-tonal inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold"
           >
             <SlidersHorizontal size={14} />
-            <span>Настроить главную</span>
+            <span>Customize home</span>
           </button>
         </div>
       )}
@@ -1344,7 +1354,7 @@ export default function HomePage() {
               key="home-customize-drawer"
               role="dialog"
               aria-modal="true"
-              aria-label="Настроить главную"
+              aria-label="Customize home"
               initial={reducedMotion ? false : { opacity: 0, x: 32 }}
               animate={{ opacity: 1, x: 0 }}
               exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
@@ -1355,12 +1365,12 @@ export default function HomePage() {
               <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-outline-variant/15 flex-shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <SlidersHorizontal size={17} className="text-primary flex-shrink-0" />
-                  <h2 className="text-sm font-bold text-on-surface truncate">Настроить главную</h2>
+                  <h2 className="text-sm font-bold text-on-surface truncate">Customize home</h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setCustomizeOpen(false)}
-                  aria-label="Закрыть"
+                  aria-label="Close"
                   className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
                 >
                   <X size={16} />
