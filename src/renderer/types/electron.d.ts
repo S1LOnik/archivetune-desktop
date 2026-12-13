@@ -379,6 +379,10 @@ declare global {
         startAudit: () => Promise<DownloadAuditStatus>;
         cancelAudit: () => Promise<DownloadAuditStatus>;
       };
+      sonic: {
+        list: () => Promise<Array<Pick<Track, 'id' | 'title' | 'artist'>>>;
+        plan: (start: string, end: string, minutes: number) => Promise<Track[]>;
+      };
       smartDjBackground: {
         preAnalyze: (ids: string[]) => Promise<SmartDjBackgroundStatus>;
         setPaused: (paused: boolean) => Promise<SmartDjBackgroundStatus>;

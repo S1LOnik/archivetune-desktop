@@ -155,7 +155,7 @@ function parseAnalysis(trackId: string, json: string): AutoMixAnalysis | undefin
     && Number.isFinite(disk.bpm) && Number.isFinite(disk.firstDownbeatMs) && 'camelotKey' in disk) return disk;
 }
 
-async function readBackgroundAnalysis(trackId: string): Promise<AutoMixAnalysis | undefined> {
+export async function readBackgroundAnalysis(trackId: string): Promise<AutoMixAnalysis | undefined> {
   try {
     return parseAnalysis(trackId, await fs.promises.readFile(automixCacheFile(trackId), 'utf8'));
   } catch { /* Missing or incomplete cache. */ }

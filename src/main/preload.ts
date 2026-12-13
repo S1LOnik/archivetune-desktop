@@ -98,6 +98,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     startAudit: () => ipcRenderer.invoke('offline:startAudit'),
     cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
   },
+  sonic: {
+    list: () => ipcRenderer.invoke('sonic:list'),
+    plan: (start: string, end: string, minutes: number) => ipcRenderer.invoke('sonic:plan', start, end, minutes),
+  },
   smartDjBackground: {
     preAnalyze: (ids: string[]) => ipcRenderer.invoke('smartDjBackground:preAnalyze', ids),
     setPaused: (paused: boolean) => ipcRenderer.invoke('smartDjBackground:setPaused', paused),
