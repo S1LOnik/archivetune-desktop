@@ -966,6 +966,7 @@ class DualDeckMpvPlayer {
             position: deck.position,
             duration: deck.duration,
             isPlaying: !deck.paused,
+            loaded: typeof pos === 'number' && !idle && !eof && !buffering,
             automixing: this.isAutomixing,
           });
         }

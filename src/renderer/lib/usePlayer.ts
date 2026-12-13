@@ -30,6 +30,7 @@ import type { Track, AudioSourceId } from '../types/electron';
 export interface PlayTrackOptions {
   startPositionSec?: number;
   autoPlay?: boolean;
+  transferId?: string;
   handoffSnapshot?: PlaybackState;
   forceRefresh?: boolean;
   retryCount?: number;
@@ -97,6 +98,7 @@ async function resolveTrackStreamUrl(
 let prebufferGeneration = 0;
 let prebufferTimer: ReturnType<typeof setTimeout> | null = null;
 let playbackGeneration = 0;
+let handoff: { id: string; generation: number; snapshot: PlaybackState; awaitingProgress: boolean } | undefined;
 let pendingPlaybackTrackId: string | null = null;
 let playPauseChain = Promise.resolve();
 let playbackCommandRevision = 0;
@@ -231,6 +233,9 @@ export function usePlayer() {
 
       ++playbackCommandRevision;
       const generation = ++playbackGeneration;
+      handoff = options?.transferId && options.handoffSnapshot
+        ? { id: options.transferId, generation, snapshot: options.handoffSnapshot, awaitingProgress: false }
+        : undefined;
       pendingPlaybackTrackId = track.id;
       cancelScheduledPrebuffer();
       clearSlowLoadingTimer();
@@ -320,6 +325,7 @@ export function usePlayer() {
         setLoadingStage('idle');
         setPlaybackError(null);
         store.addToHistory(track);
+        if (handoff?.generation === generation) handoff.awaitingProgress = true;
         setIsPlaying(autoPlay);
         setTrackStartTimeSec(Date.now() / 1000);
         if (track.duration) setDuration(track.duration);
@@ -352,6 +358,7 @@ export function usePlayer() {
       } catch (err: any) {
         if (generation !== playbackGeneration) return;
         clearSlowLoadingTimer();
+        if (options?.transferId) api.connect?.handoffProgress(options.transferId, track.id, null);
         const message = err?.message || 'Stream unavailable';
         console.error('Playback error:', err);
         useUIStore.getState().pushToast(`Playback error: ${message}`, 'error');
@@ -868,6 +875,12 @@ export function usePlayerEvents() {
       const store = usePlayerStore.getState();
       if (store.loading) return;
       if (info.trackId && info.trackId !== store.currentTrack?.id) return;
+      if (handoff?.generation === playbackGeneration && handoff.awaitingProgress && info.loaded && info.isPlaying &&
+          info.trackId === handoff.snapshot.currentTrack?.id &&
+          Math.abs(info.position - computeHandoffStartPositionSec(handoff.snapshot)) <= 1.5) {
+        api.connect?.handoffProgress(handoff.id, info.trackId, Math.round(info.position * 1000));
+        handoff.awaitingProgress = false;
+      }
       if (Date.now() - lastSystemPositionTick >= 1000) {
         api.desktop?.updatePosition(info.position, false, store.currentTrack?.id);
         lastSystemPositionTick = Date.now();
@@ -1182,7 +1195,12 @@ export function usePlayerEvents() {
           }
           break;
         }
+        case 'handoffFailure':
+          useUIStore.getState().pushToast(String(cmd.value), 'error');
+          break;
         case 'pauseForHandoff': {
+          const msg = cmd.value as { rollback?: boolean; transferId: string };
+          if (msg?.rollback && (handoff?.generation !== playbackGeneration || handoff.id !== msg.transferId)) break;
           finalizePlaySession();
           pause();
           break;
@@ -1209,6 +1227,7 @@ export function usePlayerEvents() {
           }
           playTrack(targetTrack, {
             startPositionSec: initialPosSec,
+            transferId: msg.transferId,
             handoffSnapshot: snap,
             autoPlay: msg.playImmediately,
           });

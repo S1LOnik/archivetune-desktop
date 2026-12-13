@@ -151,6 +151,7 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
   const server = new ConnectServer(tmpDir, stats, {
     onAssumePlayback: (msg) => {
       assumedPlayback = msg;
+      server.desktopHandoffProgress(msg.transferId, msg.snapshot.currentTrack.id, msg.snapshot.positionMs);
     },
   });
 
@@ -326,7 +327,8 @@ test('ConnectServer HTTP pairing, auth, WS hello/state/pause/handoff flow', asyn
 test('two phones see each other and transfer playback between phones and desktop', async (t) => {
   const tmpDir = makeTempDir();
   const port = await getFreePort();
-  const onAssumePlayback = t.mock.fn();
+  const onAssumePlayback = t.mock.fn(msg => server.desktopHandoffProgress(msg.transferId,
+    msg.snapshot.currentTrack.id, msg.snapshot.positionMs + Date.now() - msg.snapshot.updatedAtMs));
   const onPauseForHandoff = t.mock.fn();
   const server = new ConnectServer(tmpDir, new StatsStore(tmpDir, 'desktop-test'), {
     onAssumePlayback,
@@ -367,7 +369,7 @@ test('two phones see each other and transfer playback between phones and desktop
       ...phone,
       deviceId,
       publishPlayback() {
-        phone.sendJson({ type: 'state_update', state: { ...identity, ...playback, isActive: true } });
+        phone.sendJson({ type: 'state_update', state: { ...identity, ...playback, updatedAtMs: Date.now(), isActive: true } });
       },
       handoff(targetDeviceId, transferId) {
         phone.sendJson({ type: 'handoff_to_device', transferId, fromDeviceId: deviceId, targetDeviceId, playImmediately: true });
@@ -391,10 +393,10 @@ test('two phones see each other and transfer playback between phones and desktop
   a.publishPlayback();
   await a.nextMessage((message) => message.type === 'devices_update' && message.activeDeviceId === a.deviceId);
   a.handoff(b.deviceId, 'a-to-b');
-  const [pausedA, assumedB] = await Promise.all([
-    a.nextMessage((message) => message.type === 'pause_for_handoff' && message.transferId === 'a-to-b'),
-    b.nextMessage((message) => message.type === 'assume_playback' && message.transferId === 'a-to-b'),
-  ]);
+  const assumedB = await b.nextMessage(message => message.type === 'assume_playback' && message.transferId === 'a-to-b');
+  assert.equal(server.getStatus().activeDeviceId, a.deviceId);
+  b.publishPlayback();
+  const pausedA = await a.nextMessage(message => message.type === 'pause_for_handoff' && message.transferId === 'a-to-b');
   assert.equal(pausedA.newActiveDeviceId, b.deviceId);
   assert.equal(assumedB.sourceDeviceId, a.deviceId);
   assert.deepEqual(assumedB.snapshot.queue, [currentTrack]);
@@ -407,10 +409,12 @@ test('two phones see each other and transfer playback between phones and desktop
   assert.equal(onAssumePlayback.mock.calls[0].arguments[0].sourceDeviceId, b.deviceId);
   assert.equal(server.getStatus().activeDeviceId, desktopId);
 
-  server.updateDesktopState(playback);
+  server.updateDesktopState({...playback, updatedAtMs:Date.now()});
   assert.equal(server.transferFromDesktop(a.deviceId).ok, true);
   const assumedA = await a.nextMessage((message) => message.type === 'assume_playback');
   assert.equal(assumedA.sourceDeviceId, desktopId);
+  a.publishPlayback();
+  await a.nextMessage(m => m.type === 'devices_update' && m.activeDeviceId === a.deviceId);
   assert.equal(onPauseForHandoff.mock.calls.at(-1).arguments[0].newActiveDeviceId, a.deviceId);
 
   b.close();
@@ -656,7 +660,7 @@ test('getLocalAddresses prioritizes physical LAN RFC1918 over VPN/CGNAT and virt
   assert.equal(vpnOnly[0].isTailscale, true);
 });
 
-async function transaction(t, local = false) {
+async function transaction(t, local = false, controlled = false) {
   const dir = makeTempDir();
   const pause = t.mock.fn();
   const assume = t.mock.fn();
@@ -675,12 +679,19 @@ async function transaction(t, local = false) {
     socket:{destroyed:false,writable:true},sendJson:msg=>{ messages.push(msg); return true; },close(){} };
   server.handleWsConnection(phone);
   server.handleWsMessage(phone,{type:'hello',capabilities:{transactionalHandoff:true}});
-  const result = server.awaitDesktopTransfer('phone',true);
-  if (local) await server.desktopHash.pending;
+  const events = [];
+  const hub = { ...phone, id:'hub', auth:{deviceId:'hub',deviceName:'Pi',platform:'rpi'},
+    sendJson:msg=>{ events.push(msg); return true; } };
+  const req = {type:'transfer_request',transferId:'move',fromDeviceId:'hub',targetDeviceId:'phone',
+    atomicHandoff:true,expectedSourceDeviceId:server.getStatus().deviceId,expectedTrackId:'song',playImmediately:true};
+  if (controlled) server.handleWsConnection(hub);
+  const result = controlled ? server.handleTransferRequest(req,hub) : server.awaitDesktopTransfer('phone',true);
+  if (local) await new Promise(resolve => setImmediate(resolve));
   const prepare = messages.find(m=>m.type==='handoff' && m.phase==='prepare');
   const reply = (phase,extra={})=>server.handleWsMessage(phone,phase==='state_update'
-    ? { type:phase,...extra } : {...prepare,snapshot:null,phase,...extra});
-  return { server, messages, reply, pause, result, state, phone, assume, prepare };
+    ? { type:phase,...extra } : {...prepare,snapshot:null,phase,
+      ...(phase === 'started' ? {trackId:track.id,positionMs:state.positionMs + Date.now() - state.updatedAtMs} : {}), ...extra});
+  return { server, messages, reply, pause, result, state, phone, assume, prepare, events, hub, req };
 }
 
 test('transactional transfer only pauses after a matching, on-time started', async t => {
@@ -750,6 +761,8 @@ test('v2 desktop target enforces the lease and waits for matching playback', asy
   assert.equal(assume.mock.callCount(),1);
   assert.equal(server.getStatus().activeDeviceId,'phone');
   server.updateDesktopState(state);
+  assert.equal(server.getStatus().activeDeviceId,'phone');
+  server.desktopHandoffProgress('back','song',state.positionMs+Date.now()-state.updatedAtMs);
   assert.ok(messages.some(m => m.transferId==='back' && m.phase==='started'));
   assert.equal(server.getStatus().activeDeviceId,welcome.activeDeviceId);
 });
@@ -775,6 +788,7 @@ test('Android local transfer to Desktop resolves contentHash against the indexed
   t.mock.timers.tick(4000);
   assert.equal(assume.mock.calls[0].arguments[0].snapshot.currentTrack.id,'song');
   server.updateDesktopState(state);
+  server.desktopHandoffProgress('local-back','song',state.positionMs+Date.now()-state.updatedAtMs);
   assert.ok(messages.some(m=>m.phase==='started' && m.transferId==='local-back'));
 });
 
@@ -818,4 +832,125 @@ test('Connect keeps online namesakes, hides offline duplicates and prunes them o
   assert.deepEqual(phones(), ['first', 'second']);
   connect('second', 'c');
   assert.deepEqual(server.getStatus().pairedDevices.map(d => d.deviceId), ['second']);
+});
+
+test('Pi transaction commits once after token, track and position match', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server, req, hub, result, reply, state, events, messages, pause} = await transaction(t,false,true);
+  assert.equal(result.ok,true);
+  assert.equal(server.handleTransferRequest(req,hub).ok,true);
+  assert.equal(server.handleTransferRequest({...req,transferId:'second'},hub).ok,false);
+  assert.equal(messages.filter(m=>m.phase==='prepare').length,1);
+  reply('ready');
+  t.mock.timers.tick(1500);
+  reply('started',{transferId:'old'});
+  reply('started',{trackId:'wrong'});
+  reply('state_update',{state:{...state,updatedAtMs:Date.now(),positionMs:60000}});
+  assert.equal(pause.mock.callCount(),0);
+  reply('state_update',{state:{...state,updatedAtMs:Date.now(),positionMs:2500}});
+  reply('started');
+  assert.equal(server.handleTransferRequest(req,hub).ok,false);
+  assert.equal(pause.mock.callCount(),1);
+  const phases = events.filter(m=>m.type==='handoff_status');
+  assert.deepEqual(phases.map(m=>m.phase),['prepare','target_ack','commit_pause_source','committed']);
+  assert.ok(phases.every(m=>m.fromDeviceId===req.expectedSourceDeviceId && m.trackId==='song' &&
+    m.transferId==='move' && m.targetDeviceId==='phone'));
+});
+
+for (const reason of ['TIMEOUT','DISCONNECTED','LOCAL_TRACK_UNSUPPORTED','TARGET_REJECTED','SOURCE_CHANGED']) {
+  test('Pi rollback keeps source playing on ' + reason, async t => {
+    t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+    const {server,phone,req,reply,events,pause,state} = await transaction(t,false,true);
+    reply('ready');
+    t.mock.timers.tick(1500);
+    reply('started',{positionMs:80000});
+    assert.equal(pause.mock.callCount(),0);
+    if (reason==='DISCONNECTED') server.handleWsDisconnect(phone);
+    if (reason==='LOCAL_TRACK_UNSUPPORTED')
+      server.handleWsMessage(phone,{type:'error',refId:'move',code:reason,message:'Missing copy'});
+    if (reason==='TARGET_REJECTED') reply('rollback');
+    if (reason==='SOURCE_CHANGED') server.updateDesktopState({...state,currentTrack:{...state.currentTrack,id:'new'}});
+    t.mock.timers.tick(6500);
+    reply('started');
+    const source = req.expectedSourceDeviceId;
+    assert.equal(server.getStatus().activeDeviceId,source);
+    assert.equal(server.getStatus().states[source].isPlaying,true);
+    assert.equal(pause.mock.callCount(),0);
+    assert.deepEqual(events.filter(m=>m.phase==='rollback').map(m=>m.reason),[reason]);
+    assert.match(server.handleTransferRequest({...req,transferId:'offline',targetDeviceId:'absent'}).error,/DEVICE_OFFLINE/);
+    assert.match(server.handleTransferRequest({...req,transferId:'self',targetDeviceId:source}).error,/already active/);
+  });
+}
+
+test('failed Desktop load cancels speculative playback and leaves phone untouched', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server,prepare,result,reply,state,assume,messages} = await transaction(t);
+  reply('ready');
+  t.mock.timers.tick(1500);
+  reply('started');
+  assert.equal((await result).ok,true);
+  server.updateDesktopState({...state,isPlaying:false});
+  reply('state_update',{state:{...state,isActive:true}});
+  const back = server.awaitDesktopTransfer(prepare.fromDeviceId,true);
+  t.mock.timers.tick(1500);
+  const {transferId} = assume.mock.calls[0].arguments[0];
+  server.desktopHandoffProgress('old','song',4000);
+  server.desktopHandoffProgress(transferId,'song',null);
+  server.desktopHandoffProgress(transferId,'song',4000);
+  assert.match((await back).error,/LOAD_FAILED/);
+  assert.equal(server.getStatus().activeDeviceId,'phone');
+  assert.ok(!messages.some(m=>m.type==='pause_for_handoff'));
+});
+
+test('paused target invalidates earlier evidence before a metadata-free started', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server,reply,state,result,pause,phone} = await transaction(t);
+  reply('ready');
+  t.mock.timers.tick(1500);
+  const synced = {...state,updatedAtMs:Date.now(),positionMs:2500};
+  reply('state_update',{state:synced});
+  reply('state_update',{state:{...synced,isPlaying:false}});
+  reply('started',{trackId:undefined,positionMs:undefined});
+  t.mock.timers.tick(6500);
+  assert.match((await result).error,/TIMEOUT/);
+  assert.equal(pause.mock.callCount(),0);
+  server.handleWsMessage(phone,{type:'state_update',state:{...synced,isActive:false}});
+  assert.match(server.transferFromDesktop('phone').error,/already active or playing/);
+});
+
+test('a source seek invalidates the snapshot and stale controller retries fail', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server,state,hub,req,reply,pause,events} = await transaction(t,false,true);
+  reply('ready');
+  server.updateDesktopState({...state,positionMs:45000});
+  t.mock.timers.tick(1500);
+  reply('started');
+  assert.equal(events.find(m=>m.phase==='rollback').reason,'SOURCE_CHANGED');
+  assert.equal(pause.mock.callCount(),0);
+  assert.match(server.handleTransferRequest({...req,transferId:'retry',expectedTrackId:'old'},hub).error,/Source changed/);
+});
+
+test('failed pause delivery rolls back the prepared target without clearing the source', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server,reply,pause,result,messages,prepare} = await transaction(t);
+  pause.mock.mockImplementation(()=>false);
+  reply('ready');
+  t.mock.timers.tick(1500);
+  reply('started');
+  assert.match((await result).error,/SOURCE_OFFLINE/);
+  assert.equal(server.getStatus().states[prepare.fromDeviceId].isPlaying,true);
+  assert.equal(messages.filter(m=>m.phase==='rollback').length,1);
+});
+
+test('hung local verification fails before sending a prepare', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server,reply,state,events,req} = await transaction(t,false,true);
+  reply('rollback');
+  server.hooks.localCopy = () => new Promise(()=>{});
+  server.updateDesktopState({...state,currentTrack:{...state.currentTrack,source:'local'}});
+  const result = server.awaitDesktopTransfer('phone',true);
+  t.mock.timers.tick(1500);
+  assert.match((await result).error,/TIMEOUT/);
+  assert.equal(server.getStatus().activeDeviceId,req.expectedSourceDeviceId);
+  assert.equal(events.filter(m=>m.phase==='prepare').length,1);
 });
