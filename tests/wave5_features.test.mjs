@@ -640,3 +640,62 @@ test('stale metadata-matched local entry refreshes from legacy GitHub shards wit
   const reloaded = new LyricsArchive(filename);
   assert.equal(reloaded.lookupLocal(legacyTrack).syncedLyrics, '[00:01.00]Fresh shard lyrics');
 });
+
+test('forward-compatible hq_version upgrades overwrite stale local cache (0 -> 4 -> 5) without downgrading', async () => {
+  const filename = path.join(root, 'hq-forward.jsonl');
+  await writeFile(filename, JSON.stringify({
+    ...record,
+    syncedLyrics: '[00:01.00]Unverified Whisper line',
+  }) + '\n');
+
+  let clock = 3_000_000;
+  let remoteHq = 4;
+  let remoteLrc = '[00:01.00]HQ v4 synced line';
+  let etag = '"hq-v4"';
+
+  const archive = new LyricsArchive(filename, async (url, options = {}) => {
+    const payload = Buffer.from(JSON.stringify({
+      ...pipelineRecord,
+      hq_version: remoteHq,
+      lrc: remoteLrc,
+    }));
+    const file = trackPath(payload);
+    if (url.endsWith('/HEAD/index.json')) {
+      if (options.ifNoneMatch === etag) return new Response(null, { status: 304, headers: { etag } });
+      return new Response(JSON.stringify({ schema_version: 1, keys: { [`yt:${track.id}`]: file } }), {
+        status: 200,
+        headers: { etag },
+      });
+    }
+    if (url.endsWith(`/HEAD/${file}`)) return new Response(payload, { status: 200 });
+    return null;
+  }, () => clock);
+
+  const v4 = await archive.lookup(track, repo);
+  assert.equal(v4.hq_version, 4);
+  assert.equal(v4.syncedLyrics, '[00:01.00]HQ v4 synced line');
+
+  clock += 6 * 60_000;
+  remoteHq = 5;
+  remoteLrc = '[00:01.00]HQ v5 synced line';
+  etag = '"hq-v5"';
+  const v5 = await archive.lookup(track, repo);
+  assert.equal(v5.hq_version, 5);
+  assert.equal(v5.syncedLyrics, '[00:01.00]HQ v5 synced line');
+
+  // Restarted archive sees v5 on disk and refuses downgrade to v4.
+  clock += 6 * 60_000;
+  remoteHq = 4;
+  remoteLrc = '[00:01.00]Stale v4 line';
+  etag = '"hq-v4-downgrade"';
+  const reloaded = new LyricsArchive(filename, async (url) => {
+    const payload = Buffer.from(JSON.stringify({ ...pipelineRecord, hq_version: remoteHq, lrc: remoteLrc }));
+    const file = trackPath(payload);
+    if (url.endsWith('/HEAD/index.json')) return { schema_version: 1, keys: { [`yt:${track.id}`]: file } };
+    if (url.endsWith(`/HEAD/${file}`)) return payload;
+    return null;
+  }, () => clock);
+  const kept = await reloaded.lookup(track, repo);
+  assert.equal(kept.hq_version, 5);
+  assert.equal(kept.syncedLyrics, '[00:01.00]HQ v5 synced line');
+});

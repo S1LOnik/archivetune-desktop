@@ -547,8 +547,8 @@ export class LyricsArchive {
     const localMetadata = this.lookupLocal(track);
     if (canonical) {
       const exactMatch = lyricsArchiveKeys(track).some(key => !key.startsWith('meta:') && lyricsRecordKeys(canonical).includes(key));
-      if (exact && !exactMatch) return exact;
-      const local = exactMatch ? exact : localMetadata;
+      if (exact && !exactMatch && hqVersion(canonical) <= hqVersion(exact)) return exact;
+      const local = exactMatch || (exact && hqVersion(canonical) > hqVersion(exact)) ? exact : localMetadata;
       if (!local || shouldReplaceLocal(local, canonical, now)) {
         return this.remember(canonical, local);
       }
