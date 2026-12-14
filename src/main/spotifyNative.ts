@@ -15,7 +15,7 @@ let bridgeRevision = 0;
 type SpotifyCredentials = { token: string };
 type BridgeResponse = { protocol: number; ok: boolean; code?: string; url?: string; codec?: string; bitrate?: number };
 let nativeQueue: Promise<void> = Promise.resolve();
-const pending = new Map<number, { resolve: (value: BridgeResponse | null) => void; timer: ReturnType<typeof setTimeout> }>();
+const pending = new Map<number, { signal?: AbortSignal; resolve: (value: BridgeResponse | null) => void; timer: ReturnType<typeof setTimeout> }>();
 const executable = process.platform === 'win32' ? 'archivetune-spotify.exe' : 'archivetune-spotify';
 const candidates = () => [
   ...(process.resourcesPath ? [path.join(process.resourcesPath, 'spotify-native', executable)] : []),
@@ -72,6 +72,11 @@ function start(): ChildProcess | null {
       if (result.protocol !== 1 || typeof result.ok !== 'boolean' || !request) return;
       pending.delete(result.requestId);
       clearTimeout(request.timer);
+      // Drain the serialized request, but ignore status from superseded playback.
+      if (request.signal?.aborted) {
+        request.resolve(null);
+        return;
+      }
       if (result.ok) {
         lastError = '';
       } else {
@@ -134,7 +139,7 @@ function requestNative(
         cooldownUntil = Date.now() + 10000;
         shutdownNativeSpotify();
       }, 12000);
-      pending.set(number, { resolve, timer });
+      pending.set(number, { resolve, timer, signal: options.signal });
       proc.stdin!.write(JSON.stringify({ ...payload, requestId: number, token: credentials.token }) + '\n', (error) => {
         if (error && child === proc) shutdownNativeSpotify();
       });

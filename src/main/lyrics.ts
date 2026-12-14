@@ -11,6 +11,7 @@
  */
 
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { sharePending } from './asyncWork';
 import { chooseLyrics, type ProviderRequest } from '../shared/lyricsPriority';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -91,7 +92,9 @@ export interface LyricsAlignmentUpdatePayload {
 }
 
 const lyricsCache = new Map<string, { result: LyricsResult; trackId?: string; expiresAt: number }>();
-const lyricsInFlight = new Map<string, Promise<LyricsResult>>();
+const lookupLyrics = sharePending<LyricsResult>();
+const enrichArchive = sharePending<LyricsResult>();
+let archiveRevision = 0;
 
 let lyricsArchive: LyricsArchive | undefined;
 const getLyricsArchive = () => lyricsArchive ??= new LyricsArchive(path.join(app.getPath('userData'), 'lyrics-archive.jsonl'));
@@ -1311,12 +1314,14 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
       const settings = getDb().settings;
       const preferred = settings.lyricsPreferredProvider ?? 'Lyrics Archive';
       const karaoke = settings.lyricsPrioritizeWords ?? false;
-      const cacheKey = JSON.stringify([2, preferred, karaoke, settings.lyricsGithubEnabled, settings.lyricsGithubRepo,
+      const revision = archiveRevision;
+      const cacheKey = JSON.stringify([revision, preferred, karaoke, settings.lyricsGithubEnabled, settings.lyricsGithubRepo,
         spotifyId, trackId, isrc, title, artist, duration, settings.lyricsTranslate, settings.lyricsRomanize, settings.lyricsTranslateLang]);
       const archive = getLyricsArchive();
       const isSpotifyTrack = /^(spotify:|https:\/\/open\.spotify\.com\/)/.test(trackId || '');
       const track = { id: trackId, title, artist, duration, isrc, spotifyUri: spotifyId };
       const finalizeResult = (base: LyricsResult): LyricsResult => {
+        if (revision !== archiveRevision) return base;
         const aligned = buildAlignedLyricsResult(base, {
           trackId,
           title,
@@ -1346,7 +1351,7 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
         ? await archive.lookup(track, settings.lyricsGithubRepo).catch(() => local)
         : local;
       if (localRecord && preferred === 'Lyrics Archive' && (!karaoke || archiveLyrics(localRecord).hasWordSync)) {
-        return finalizeResult(await enrichLyricsWithRomanizationAndTranslation(archiveLyrics(localRecord)));
+        return finalizeResult(await enrichArchive(cacheKey, () => enrichLyricsWithRomanizationAndTranslation(archiveLyrics(localRecord))));
       }
 
       const cached = lyricsCache.get(cacheKey);
@@ -1360,16 +1365,13 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
         return record ? archiveLyrics(record) : null;
       };
       const preview = karaoke ? await readArchive() : null;
-      if (preview?.synced.length && previewId && !_e.sender.isDestroyed()) {
+      if (revision === archiveRevision && preview?.synced.length && previewId && !_e.sender.isDestroyed()) {
         _e.sender.send('lyrics:preview:' + previewId, buildAlignedLyricsResult(preview, { trackId, title, artist, trackDurationSec: duration }));
       }
       if (preview?.hasWordSync && preferred === 'Lyrics Archive') {
-        return finalizeResult(await enrichLyricsWithRomanizationAndTranslation(preview));
+        return finalizeResult(await enrichArchive(cacheKey, () => enrichLyricsWithRomanizationAndTranslation(preview)));
       }
-      const existingInFlight = lyricsInFlight.get(cacheKey);
-      if (existingInFlight) return finalizeResult(await existingInFlight);
-
-      const lookup = (async (): Promise<LyricsResult> => {
+      const baseResult = await lookupLyrics(cacheKey, async () => {
         const variant = detectTempoVariantMetadata(title, artist).isVariant;
         const requests: ProviderRequest<LyricsResult>[] = [
           ['Lyrics Archive', karaoke ? async () => preview : readArchive],
@@ -1393,12 +1395,9 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
         const match = await chooseLyrics(requests, preferred, karaoke, duration) ?? preview;
         if (!match) return { synced: [], plain: '', source: 'none', hasWordSync: false };
         const enriched = await enrichLyricsWithRomanizationAndTranslation(match);
-        cacheLyrics(cacheKey, enriched, spotifyId, trackId);
+        if (revision === archiveRevision) cacheLyrics(cacheKey, enriched, spotifyId, trackId);
         return enriched;
-      })().finally(() => lyricsInFlight.delete(cacheKey));
-
-      lyricsInFlight.set(cacheKey, lookup);
-      const baseResult = await lookup;
+      });
       return finalizeResult(baseResult);
     }
   );
@@ -1412,7 +1411,13 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
     try {
       const file = filePaths[0];
       const count = getLyricsArchive().importFile(file, path.extname(file).toLowerCase() === '.json' ? 'json' : 'jsonl');
-      lyricsCache.clear();
+      if (count) {
+        ++archiveRevision;
+        lyricsCache.clear();
+        cancelLevel2();
+        baseLyricsByTrackId.clear();
+        activeLyricsContext = null;
+      }
       return { count };
     } catch (error) {
       return { error: error instanceof SyntaxError ? 'The file contains invalid JSON' : (error as Error).message };

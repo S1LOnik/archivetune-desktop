@@ -7,7 +7,9 @@
  */
 
 import { app, ipcMain } from 'electron';
-import fs from 'fs';
+import fs from 'fs/promises';
+import { pathToFileURL } from 'url';
+import { concurrencyLimit, sharePending } from './asyncWork';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
@@ -52,20 +54,33 @@ function getArtworkCacheDir(): string {
   }
 }
 
-function scanDirectory(dirPath: string): string[] {
-  const results: string[] = [];
-  try {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dirPath, entry.name);
-      if (entry.isDirectory()) {
-        results.push(...scanDirectory(fullPath));
-      } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (AUDIO_EXTENSIONS.has(ext)) results.push(fullPath);
-      }
-    }
-  } catch { /* skip unreadable dirs */ }
+const scan = sharePending<TrackMeta[]>();
+const readTrack = sharePending<TrackMeta>();
+const writeCover = sharePending<void>();
+const parseSlot = concurrencyLimit(8);
+const directorySlot = concurrencyLimit(4);
+
+async function* audioFiles(dir: string): AsyncGenerator<string> {
+  const entries = await directorySlot(() => fs.readdir(dir, { withFileTypes: true })).catch(() => []);
+  for (const entry of entries) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* audioFiles(file);
+    else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) yield file;
+  }
+}
+
+function metadataFor(file: string) {
+  return readTrack(file, () => parseSlot(() => getMetadata(file)));
+}
+
+async function scanDirectory(dir: string): Promise<TrackMeta[]> {
+  const results: TrackMeta[] = [];
+  const batch: Promise<TrackMeta>[] = [];
+  for await (const file of audioFiles(dir)) {
+    batch.push(metadataFor(file));
+    if (batch.length === 16) results.push(...await Promise.all(batch.splice(0)));
+  }
+  results.push(...await Promise.all(batch));
   return results;
 }
 
@@ -84,14 +99,23 @@ async function getMetadata(filePath: string): Promise<TrackMeta> {
     const pic = common.picture?.[0];
     if (pic && pic.data && pic.data.length > 0) {
       const cacheDir = getArtworkCacheDir();
-      if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
       const picHash = crypto.createHash('md5').update(pic.data).digest('hex');
       const imgExt = pic.format?.includes('png') ? 'png' : 'jpg';
       const imgPath = path.join(cacheDir, `${picHash}.${imgExt}`);
-      if (!fs.existsSync(imgPath)) {
-        fs.writeFileSync(imgPath, pic.data);
-      }
-      thumbnail = `file://${imgPath}`;
+      try {
+        await writeCover(imgPath, async () => {
+          if ((await fs.stat(imgPath).catch(() => null))?.size === pic.data.length) return;
+          await fs.mkdir(cacheDir, { recursive: true });
+          const temp = imgPath + '.tmp';
+          try {
+            await fs.writeFile(temp, pic.data);
+            await fs.rename(temp, imgPath);
+          } finally {
+            await fs.rm(temp, { force: true });
+          }
+        });
+        thumbnail = pathToFileURL(imgPath).href;
+      } catch { /* A read-only cache must not discard the parsed audio tags. */ }
     }
 
     return {
@@ -134,19 +158,9 @@ async function getMetadata(filePath: string): Promise<TrackMeta> {
 
 export function setupLibraryIPC(): void {
   ipcMain.handle('library:scan', async (_e, dirPath: string) => {
-    if (!fs.existsSync(dirPath)) return [];
-    const files = scanDirectory(dirPath);
-    const BATCH = 16;
-    const results: TrackMeta[] = [];
-    for (let i = 0; i < files.length; i += BATCH) {
-      const batch = files.slice(i, i + BATCH);
-      const metas = await Promise.all(batch.map(getMetadata));
-      results.push(...metas);
-    }
-    return results;
+    if (!dirPath) return [];
+    return scan(dirPath, () => scanDirectory(dirPath));
   });
 
-  ipcMain.handle('library:getMetadata', async (_e, filePath: string) => {
-    return getMetadata(filePath);
-  });
+  ipcMain.handle('library:getMetadata', (_e, filePath: string) => metadataFor(filePath));
 }

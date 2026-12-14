@@ -239,12 +239,15 @@ app.whenReady().then(async () => {
         thumbnail: meta.thumbnail,
         duration: meta.duration || 0,
       };
-      mprisService?.updateTrack(track);
+      const status = playerInstance.getStatus();
+      mprisService?.updateTrack(track, status.isPlaying, status.position);
       updateWaybarTrack(track);
-      trayService?.updateTrack(track, true);
+      trayService?.updateTrack(track, status.isPlaying);
       notifyLyricsTrackReady(meta.id);
     },
     onTrackStop: () => {
+      mprisService?.updateTrack(null);
+      trayService?.updateTrack(null, false);
       updateWaybarTrack(null);
       notifyLyricsTrackReady();
     },

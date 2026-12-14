@@ -92,7 +92,7 @@ async function planTransition(start: string, end: string, minutes: number) {
 }
 
 async function auditLibrary(loaded: HealthTrack[]) {
-  const tracks = uniqueTracks([...loaded, ...getOfflineLibrary().list().map(({ track }) => track)]);
+  const tracks = uniqueTracks([...loaded, ...(await getOfflineLibrary().listAsync()).map(({ track }) => track)]);
   const sources = availableSources();
   const hasLyrics = cachedLyricsLookup();
   const audited: AuditedTrack[] = [];
