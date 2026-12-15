@@ -257,7 +257,7 @@ async function fetchShard(url: string, options?: ArchiveFetchOptions): Promise<A
   const response = await fetch(url, {
     cache: 'no-cache',
     headers,
-    signal: AbortSignal.timeout(url.endsWith('/index.json') ? 4000 : 1100),
+    signal: AbortSignal.timeout(url.endsWith('/index.json') ? 15_000 : 5_000),
   });
   const etag = response.headers.get('etag')?.trim() || undefined;
   if (response.status === 304) {
@@ -418,18 +418,32 @@ export class LyricsArchive {
         }
         entry.etag = parsed.etag;
         const value = json(parsed.raw);
-        if (url.endsWith('/index.json')) return decodeIndex(value);
+        if (url.endsWith('/index.json')) {
+          const decoded = decodeIndex(value);
+          if (decoded) return decoded;
+          if (cached?.lastValue != null) {
+            entry.etag = cached.etag;
+            return cached.lastValue;
+          }
+          return null;
+        }
         const expected = url.slice(-69, -5);
         if (Buffer.isBuffer(parsed.raw) && createHash('sha256').update(parsed.raw).digest('hex') !== expected) return null;
         const record = fromPipeline(parsePipelineLyrics(value));
-        if (!record) return null;
+        if (!record) return cached?.lastValue ?? null;
         const trackMatch = CANONICAL_TRACK_PATH_RE.exec(url);
         return {
           ...record,
           ...(trackMatch ? { version: trackMatch[1] } : {}),
           ...(parsed.etag ? { etag: parsed.etag } : {}),
         };
-      }).catch(() => null),
+      }).catch(() => {
+        if (cached?.lastValue != null) {
+          entry.etag = cached.etag;
+          return cached.lastValue;
+        }
+        return null;
+      }),
     };
     void entry.contents.then(value => {
       entry.lastValue = value;
@@ -458,11 +472,13 @@ export class LyricsArchive {
       }));
     });
     const matches = await Promise.all(candidates);
+    let winner: LyricsArchiveRecord | undefined;
     for (const index of keys.keys()) {
       const candidates = matches.map(records => records[index]).filter(record => record !== undefined);
       const best = bestMatch(candidates, keys[index], track);
-      if (best) return best;
+      if (best && (!winner || hqVersion(best) > hqVersion(winner))) winner = best;
     }
+    return winner;
   }
 
   private remember(record: LyricsArchiveRecord, replaced?: LyricsArchiveRecord): LyricsArchiveRecord {

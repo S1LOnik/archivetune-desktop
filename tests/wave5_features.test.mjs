@@ -31,6 +31,7 @@ const {
   applyLiveLyricsSync, fetchLRCLib, readLiveLyricsSync, setupLyricsIPC, shouldRunLevel2Alignment,
 } = require('../dist/main/lyrics.js');
 const { LyricsArchive, lyricsArchiveKeys, lyricsArchiveShard, parseLyricsArchive } = require('../dist/main/lyricsArchive.js');
+const { pipelineMetadataKeys } = require('../dist/main/pipelineLyrics.js');
 const { OfflineLibrary, setupOfflineIPC } = require('../dist/main/offline.js');
 const { setupLocalAudioAnalysisIPC, stopLocalAudioAnalysis } = require('../dist/main/localAudioAnalysis.js');
 const { analyzeAudioForAutomix, hasLocalAutomixAnalysis, localAudioIdentity } = require('../dist/main/automix.js');
@@ -698,4 +699,102 @@ test('forward-compatible hq_version upgrades overwrite stale local cache (0 -> 4
   const kept = await reloaded.lookup(track, repo);
   assert.equal(kept.hq_version, 5);
   assert.equal(kept.syncedLyrics, '[00:01.00]HQ v5 synced line');
+});
+
+test('HQ v4 canonical record with reference_source and unknown fields overwrites stale non-HQ cache and index.json stays resilient', async () => {
+  const filename = path.join(root, 'hq-v4-reference-source.jsonl');
+  const nightcoreTrack = { id: 'N-F_V0-hXOI', title: '[NIGHTCORE] 21 – Millionaires', artist: 'scary vamp', duration: 168, source: 'youtube' };
+  const oldWhisperV1 = {
+    schema_version: 1,
+    track: {
+      title: nightcoreTrack.title,
+      artist: nightcoreTrack.artist,
+      duration_ms: 168_000,
+      keys: ['yt:N-F_V0-hXOI'],
+    },
+    lrc: "[00:01.00]A potter like I'm 21\n[00:03.00]vodka spray\n",
+  };
+  await writeFile(filename, JSON.stringify({
+    yt: nightcoreTrack.id,
+    title: nightcoreTrack.title,
+    artist: nightcoreTrack.artist,
+    duration: 168,
+    syncedLyrics: oldWhisperV1.lrc,
+    pipeline: oldWhisperV1,
+    fetchedAt: 1_000_000,
+    version: 'tracks/1e/' + '1'.repeat(64) + '.json',
+  }) + '\n');
+
+  const hqV4Payload = Buffer.from(JSON.stringify({
+    schema_version: 1,
+    hq_version: 4,
+    alignment_mode: 'llm_critic',
+    reference_source: 'lrclib',
+    future_top_level: { nested: true },
+    track: {
+      title: nightcoreTrack.title,
+      artist: nightcoreTrack.artist,
+      duration_ms: 168_000,
+      keys: ['yt:N-F_V0-hXOI'],
+      extra_track_meta: 'preserved-compat',
+    },
+    lrc: "[00:01.00]I party like I'm twenty-one\n[00:03.00]vodka straight\n",
+    words: [
+      { start_ms: 1000, end_ms: 1400, text: 'I', confidence: 0.99 },
+      { start_ms: 1400, end_ms: 1900, text: 'party', confidence: 0.98 },
+    ],
+  }));
+  const hqFile = trackPath(hqV4Payload);
+
+  let clock = 2_000_000;
+  let failRefresh = false;
+  const archive = new LyricsArchive(filename, async url => {
+    if (failRefresh) throw new Error('Simulated timeout on revalidation');
+    if (url.endsWith('/HEAD/index.json')) {
+      return { schema_version: 1, keys: { 'yt:N-F_V0-hXOI': hqFile } };
+    }
+    if (url.endsWith(`/HEAD/${hqFile}`)) return hqV4Payload;
+    return null;
+  }, () => clock);
+
+  const upgraded = await archive.lookup(nightcoreTrack, repo);
+  assert.equal(upgraded.hq_version, 4);
+  assert.match(upgraded.syncedLyrics, /I party like I'm twenty-one/);
+  assert.match(upgraded.syncedLyrics, /vodka straight/);
+  assert.equal(upgraded.version, hqFile);
+
+  const diskReloaded = new LyricsArchive(filename);
+  assert.equal(diskReloaded.lookupLocal(nightcoreTrack).hq_version, 4);
+  assert.match(diskReloaded.lookupLocal(nightcoreTrack).syncedLyrics, /vodka straight/);
+
+  // Index precedence selects higher hq_version across keys (yt v0 vs norm v4),
+  // and keeps cached index.json alive if a revalidation attempt fails.
+  const normKey = pipelineMetadataKeys(nightcoreTrack.title, nightcoreTrack.artist, 168_000)[0];
+  const staleV0Payload = Buffer.from(JSON.stringify(oldWhisperV1));
+  const staleV0File = trackPath(staleV0Payload);
+  const precedenceArchive = new LyricsArchive(path.join(root, 'precedence.jsonl'), async url => {
+    if (failRefresh) throw new Error('Simulated index refresh timeout');
+    if (url.endsWith('/HEAD/index.json')) {
+      return {
+        schema_version: 1,
+        keys: {
+          'yt:N-F_V0-hXOI': staleV0File,
+          [normKey]: hqFile,
+        },
+      };
+    }
+    if (url.endsWith(`/HEAD/${staleV0File}`)) return staleV0Payload;
+    if (url.endsWith(`/HEAD/${hqFile}`)) return hqV4Payload;
+    return null;
+  }, () => clock);
+
+  const best = await precedenceArchive.lookup(nightcoreTrack, repo);
+  assert.equal(best.hq_version, 4);
+  assert.match(best.syncedLyrics, /I party like I'm twenty-one/);
+
+  clock += 6 * 60_000;
+  failRefresh = true;
+  const survivedTimeout = await precedenceArchive.lookup(nightcoreTrack, repo);
+  assert.equal(survivedTimeout.hq_version, 4);
+  assert.match(survivedTimeout.syncedLyrics, /vodka straight/);
 });
