@@ -14,7 +14,8 @@ import http from 'http';
 import crypto from 'crypto';
 import { AudioSourceId, getDb } from './db';
 import { TitleMatch } from './automix';
-import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetLastStreamError, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { getActiveYouTubeCookieHeader } from './youtubeAuth';
 import { getSoundCloudClientId, getStoredSoundCloudToken } from './soundcloudAuth';
 import { spotifySearchCandidates, getSpotifyAudioCredentials, getSpotifyTrackRecording } from './spotify';
 import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected, nativeSpotifyNeedsLogin } from './spotifyNative';
@@ -1112,6 +1113,17 @@ export async function resolveUniversalStream(
       releaseOwned();
     }
 
+    const cleanYtId = track.id.replace(/^youtube:/, '');
+    const ytTried = !forceSource || forceSource === 'youtube';
+    const ytError = ytTried && (track.source === 'youtube' || track.id.startsWith('youtube:')) && /^[\w-]{11}$/.test(cleanYtId)
+      ? ytmusicGetLastStreamError(cleanYtId)
+      : null;
+    const ytFailureMessage = ytError && (ytError.code === 'bot_check' || ytError.code === 'auth_required')
+      ? (getActiveYouTubeCookieHeader()
+          ? 'YouTube blocked stream (bot check). Re-sign in to YouTube Music or switch VPN.'
+          : 'YouTube requires sign-in (bot check). Sign in to YouTube Music in Settings.')
+      : null;
+
     return {
       streamUrl: null,
       actualSource: (track.source as AudioSourceId) || 'youtube',
@@ -1121,9 +1133,11 @@ export async function resolveUniversalStream(
       switched: false,
       error: externalSignal?.aborted
         ? 'Request cancelled'
-        : forceSource
-          ? `${forceSource.toUpperCase()} source could not open this track.`
-          : 'Could not play track from available sources.',
+        : ytFailureMessage
+          ? ytFailureMessage
+          : forceSource
+            ? `${forceSource.toUpperCase()} source could not open this track.`
+            : 'Could not play track from available sources.',
     };
   })();
 
