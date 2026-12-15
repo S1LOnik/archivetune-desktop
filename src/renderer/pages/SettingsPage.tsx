@@ -1,7 +1,11 @@
+import SmartAutoQualitySetting from '../components/SmartAutoQualitySetting';
+import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
 import DesktopUpdates from '../components/DesktopUpdates';
 import HomeSectionsEditor from '../components/HomeSectionsEditor';
+import LyricsArchiveSettings from '../components/LyricsArchiveSettings';
+import SmartDjBackgroundSetting from '../components/SmartDjBackgroundSetting';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -44,6 +48,7 @@ import { useConnectStore } from '../store/connectStore';
 import { usePlayer } from '../lib/usePlayer';
 import QrCodeSvg from '../components/QrCodeSvg';
 import {
+  PLAYBACK_PRESETS, detectPlaybackPreset, playbackPresetPatch, type PlaybackPreset,
   SETTINGS_PRESETS,
   SettingsPresetId,
   detectActiveSettingsPreset,
@@ -52,7 +57,7 @@ import {
 import {
   ADVANCED_GROUP_COUNT,
   ADVANCED_ITEM_COUNT,
-  searchSettings,
+  SETTINGS_SEARCH_REGISTRY, searchSettings,
 } from '../../shared/settingsSearch';
 
 const EQ_LABELS = ['31Hz', '62Hz', '125Hz', '250Hz', '500Hz', '1kHz', '2kHz', '4kHz', '8kHz', '16kHz'];
@@ -66,6 +71,8 @@ const EQ_PRESET_MAP: Record<string, number[]> = {
   Acoustic: [3, 3, 2, 1, 2, 2, 3, 3, 2, 2],
 };
 
+const settingsById = new Map(SETTINGS_SEARCH_REGISTRY.map(item => [item.id, item]));
+
 const SEED_COLORS = [
   { name: 'Lavender', hex: '#cbb9f5' },
   { name: 'Sakura Pink', hex: '#f0b8c6' },
@@ -78,31 +85,31 @@ const SEED_COLORS = [
 ];
 
 const PLAYER_STYLES: Array<{ id: PlayerStyleId; name: string; desc: string }> = [
-  { id: 'flamingo', name: 'Flamingo (Apple Music)', desc: 'Сплит-лейаут, динамическая обложка и свечение караоке' },
-  { id: 'v8_immersive', name: 'V8 Immersive Extended', desc: 'Полноэкранный Motion Canvas и матовый док' },
-  { id: 'v10_expressive', name: 'V10 Expressive', desc: 'Центрированный M3 Expressive дизайн' },
-  { id: 'bitchord', name: 'BitChord', desc: 'Контрастный минималистичный плеер' },
-  { id: 'simpmusic', name: 'SimpMusic', desc: 'Карточный интерфейс с синхронными текстами' },
-  { id: 'spatialflow', name: 'SpatialFlow', desc: '3D-объёмная обложка и амбиент-подсветка' },
-  { id: 'tiktok', name: 'TikTok Vertical', desc: 'Вертикальный полноэкранный поток' },
-  { id: 'classic', name: 'Classic ArchiveTune', desc: 'Классический стиль ArchiveTune' },
+  { id: 'flamingo', name: 'Flamingo (Apple Music)', desc: 'Split layout, dynamic cover art, and karaoke glow' },
+  { id: 'v8_immersive', name: 'V8 Immersive Extended', desc: 'Fullscreen Motion Canvas with frosted dock' },
+  { id: 'v10_expressive', name: 'V10 Expressive', desc: 'Centered Material 3 Expressive design' },
+  { id: 'bitchord', name: 'BitChord', desc: 'High-contrast minimalist player' },
+  { id: 'simpmusic', name: 'SimpMusic', desc: 'Card-based layout with synced lyrics' },
+  { id: 'spatialflow', name: 'SpatialFlow', desc: '3D album artwork and ambient lighting' },
+  { id: 'tiktok', name: 'TikTok Vertical', desc: 'Vertical fullscreen feed' },
+  { id: 'classic', name: 'Classic ArchiveTune', desc: 'Classic ArchiveTune style' },
 ];
 
 const AUTOMIX_MODES: Array<{ id: AutomixMode; label: string; desc: string }> = [
-  { id: 'auto', label: 'Smart Auto', desc: 'Анализ BPM/Intro-Outro (подбор перехода автоматически)' },
-  { id: 'dj_blend', label: 'DJ Equal-Power + Filter', desc: 'Плавный кроссфейд с низкочастотным фильтром' },
-  { id: 'filter_ride', label: 'Filter Ride', desc: 'Мягкий срез басов уходящего трека' },
-  { id: 'equal_power', label: 'Equal-Power Fade', desc: 'Равномерный S-curve кроссфейд' },
-  { id: 'gapless', label: 'Pure Gapless', desc: 'Без наложения, нулевой зазор' },
+  { id: 'auto', label: 'Smart Auto', desc: 'BPM/Intro-Outro analysis (automatic transition matching)' },
+  { id: 'dj_blend', label: 'DJ Equal-Power + Filter', desc: 'Smooth crossfade with low-pass filter' },
+  { id: 'filter_ride', label: 'Filter Ride', desc: 'Gentle bass cut on outgoing track' },
+  { id: 'equal_power', label: 'Equal-Power Fade', desc: 'Even S-curve crossfade' },
+  { id: 'gapless', label: 'Pure Gapless', desc: 'No overlap, zero gap' },
 ];
 
 const SPONSORBLOCK_CATEGORIES = [
-  { id: 'sponsor', label: 'Спонсоры' },
-  { id: 'intro', label: 'Интро / Заставки' },
-  { id: 'outro', label: 'Аутро / Титры' },
-  { id: 'music_offtopic', label: 'Немузыкальные вставки' },
-  { id: 'selfpromo', label: 'Самореклама' },
-  { id: 'interaction', label: 'Призывы подписаться' },
+  { id: 'sponsor', label: 'Sponsors' },
+  { id: 'intro', label: 'Intro / Intermission' },
+  { id: 'outro', label: 'Outro / Credits' },
+  { id: 'music_offtopic', label: 'Non-music segments' },
+  { id: 'selfpromo', label: 'Self-promotion' },
+  { id: 'interaction', label: 'Subscribe reminders' },
 ];
 
 export default function SettingsPage() {
@@ -175,6 +182,7 @@ export default function SettingsPage() {
     bassBoost,
     stereoWidener,
     silenceSkip,
+    audioQualityMode,
     audioDevice,
     speed,
     crossfade,
@@ -197,6 +205,7 @@ export default function SettingsPage() {
     lyricsRomanize,
     lyricsTranslate,
     lyricsTranslateLang,
+    lyricsAudioAlignEnabled,
     sponsorBlockEnabled,
     sponsorBlockCategories,
     aiContentFilter,
@@ -220,6 +229,7 @@ export default function SettingsPage() {
     bassBoost: state.bassBoost,
     stereoWidener: state.stereoWidener,
     silenceSkip: state.silenceSkip,
+    audioQualityMode: state.audioQualityMode,
     audioDevice: state.audioDevice,
     speed: state.speed,
     crossfade: state.crossfade,
@@ -242,6 +252,7 @@ export default function SettingsPage() {
     lyricsRomanize: state.lyricsRomanize,
     lyricsTranslate: state.lyricsTranslate,
     lyricsTranslateLang: state.lyricsTranslateLang,
+    lyricsAudioAlignEnabled: state.lyricsAudioAlignEnabled,
     sponsorBlockEnabled: state.sponsorBlockEnabled,
     sponsorBlockCategories: state.sponsorBlockCategories,
     aiContentFilter: state.aiContentFilter,
@@ -260,6 +271,7 @@ export default function SettingsPage() {
   })));
 
   const { syncingAll, syncAllPlatforms } = useAccountsStore();
+  const bitPerfect = usePlayerStore(state => state.bitPerfect);
   const { changeSpeed, toggleNormalization } = usePlayer();
 
   const [extSettings, setExtSettings] = useState({
@@ -321,7 +333,7 @@ export default function SettingsPage() {
   const handleAudioDeviceChange = async (dev: string) => {
     await window.electronAPI?.player?.setAudioDevice(dev);
     setDspOption({ audioDevice: dev });
-    pushToast('Аудио-выход обновлён', 'success');
+    pushToast('Audio output updated', 'success');
   };
 
   const connectStatus = useConnectStore((s) => s.status);
@@ -369,12 +381,12 @@ export default function SettingsPage() {
         listenBrainzToken: lbToken,
       });
       if (res?.ok) {
-        pushToast('Настройки Last.fm & ListenBrainz сохранены', 'success');
+        pushToast('Last.fm & ListenBrainz settings saved', 'success');
       } else {
-        pushToast('Параметры сохранены локально', 'info');
+        pushToast('Settings saved locally', 'info');
       }
     } catch {
-      pushToast('Ошибка сохранения Last.fm', 'error');
+      pushToast('Failed to save Last.fm settings', 'error');
     }
   };
 
@@ -388,14 +400,14 @@ export default function SettingsPage() {
 
   const handleExportBackup = async () => {
     const res = await window.electronAPI?.db?.exportBackup();
-    if (res?.ok) pushToast(`Бэкап сохранён: ${res.filePath}`, 'success');
-    else pushToast('Экспорт отменён', 'info');
+    if (res?.ok) pushToast(`Backup saved: ${res.filePath}`, 'success');
+    else pushToast('Export canceled', 'info');
   };
 
   const handleImportBackup = async () => {
     const res = await window.electronAPI?.db?.importBackup();
     if (res?.state) {
-      pushToast('Резервная копия восстановлена. Перезапустите приложение, чтобы применить изменения.', 'success');
+      pushToast('Backup restored. Restart the app to apply changes.', 'success');
     }
   };
 
@@ -472,17 +484,47 @@ export default function SettingsPage() {
       hidden: [...v.homeHidden],
       density: v.homeDensity,
     });
-    pushToast(`Применён профиль «${preset.label}»`, 'success');
+    pushToast(`Applied "${preset.label}" profile`, 'success');
+  };
+
+  const playbackPreset = detectPlaybackPreset({
+    audioQualityMode, autoUpgradeLossless, prebufferNextTrack, smartDjAutomix, automixMode, gaplessAlbum, crossfade,
+  });
+  const [applying, setApplying] = useState(false);
+  const applyPlaybackPreset = async (label: PlaybackPreset) => {
+    const patch = playbackPresetPatch(label);
+    setApplying(true);
+    try {
+      await window.electronAPI.db.updateSettings(patch);
+      usePlayerStore.setState(patch);
+      const { crossfade, smartDjAutomix, gaplessAlbum, automixMode } = patch;
+      await window.electronAPI.player.setAutomixConfig({ crossfade, smartDjAutomix, gaplessAlbum, automixMode });
+    } catch {
+      pushToast('Could not apply all playback settings', 'error');
+    } finally {
+      setApplying(false);
+    }
   };
 
   const searchResult = useMemo(() => searchSettings(searchQuery), [searchQuery]);
   const isSearching = searchResult.isSearching;
   const showGroup = (group: Parameters<typeof searchResult.matchedGroups.has>[0]) =>
     !isSearching || searchResult.matchedGroups.has(group);
+  const results = isSearching ? Array.from(searchResult.matchedIds, id => settingsById.get(id)!) : [];
+  const jumpTo = (id: string) => {
+    const target = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(id)}"]`);
+    if (!target) return;
+    if (target.tabIndex < 0) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
+    target.animate([{ outline: '3px solid currentColor', outlineOffset: '4px' },
+      { outline: '3px solid transparent', outlineOffset: '4px' }], reducedMotion ? 500 : 1600);
+  };
   const showAdvancedSection =
     advancedExpanded || (isSearching && searchResult.matchedAdvancedGroups.size > 0);
 
   const openHomeCustomization = () => {
+    setSearchQuery('');
     setAdvancedExpanded(true);
     setTimeout(() => {
       homeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -492,13 +534,13 @@ export default function SettingsPage() {
   return (
     <div className="screen screen-settings">
       <header className="screen-header">
-        <h1>Настройки</h1>
+        <h1>Settings</h1>
         <button
           onClick={() => void syncAllPlatforms(true)}
           disabled={syncingAll}
           className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold shadow-md hover:opacity-90 disabled:opacity-50"
         >
-          {syncingAll ? 'Синхронизация…' : 'Синхронизировать медиатеку'}
+          {syncingAll ? 'Syncing…' : 'Sync Library'}
         </button>
       </header>
 
@@ -511,9 +553,12 @@ export default function SettingsPage() {
         />
         <input
           type="search"
-          aria-label="Поиск по настройкам"
-          placeholder="Поиск настроек (эквалайзер, dsp, smart dj, кэш, тема, главная, трей…)"
+          aria-label="Search settings"
+          placeholder="Search settings (equalizer, dsp, smart dj, cache, theme, home, tray…)"
           value={searchQuery}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && isSearching && results.length) jumpTo(results[0].id);
+          }}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="w-full rounded-2xl bg-surface-container-high pl-10 pr-24 py-3 text-sm text-on-surface placeholder:text-on-surface-variant/75 border border-outline-variant/20 focus:outline-none focus:ring-2 focus:ring-primary/50"
         />
@@ -525,7 +570,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              aria-label="Очистить поиск"
+              aria-label="Clear search"
               className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface"
             >
               <X size={15} />
@@ -534,14 +579,39 @@ export default function SettingsPage() {
         )}
       </div>
 
-      {/* Top 3 One-Tap Profile Presets */}
-      {!isSearching && (
-        <section aria-label="Профили настроек" className="settings-section p-5 space-y-3.5">
+      {isSearching && results.length > 0 && (
+        <nav aria-label="Matching settings" className="flex flex-wrap gap-2">
+          {results.map(item => (
+            <button key={item.id} onClick={() => jumpTo(item.id)} title={item.description}
+              className="rounded-full bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20">
+              {item.title}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {showGroup('playback_presets') && (
+        <section data-setting="playback" aria-label="Playback presets"
+          className="settings-section flex flex-wrap items-center gap-2 p-3 text-xs">
+          <h2 className="mr-auto px-2 font-bold">Playback {playbackPreset === 'Custom' && <span className="text-primary">· Custom</span>}</h2>
+          {PLAYBACK_PRESETS.map(({ label, hint }) => (
+            <button key={label} disabled={applying} title={hint} aria-pressed={playbackPreset === label}
+              onClick={() => void applyPlaybackPreset(label)}
+              className={`rounded-full px-3 py-2 font-bold ${playbackPreset === label
+                ? 'bg-primary text-on-primary' : 'bg-surface-container-high hover:bg-surface-container-highest'}`}>
+              {label}
+            </button>
+          ))}
+        </section>
+      )}
+
+      {showGroup('profiles') && (
+        <section data-setting="profiles" aria-label="Settings profiles" className="settings-section p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-on-surface">Быстрые профили</h2>
+              <h2 className="text-base font-bold text-on-surface">Quick Profiles</h2>
               <p className="text-xs text-on-surface-variant">
-                Переключение стиля плеера, эффектов, Smart DJ, EQ и секций главной в один клик
+                Switch player style, effects, Smart DJ, EQ, and Home sections in one click
               </p>
             </div>
             {activePreset === 'custom' && (
@@ -549,7 +619,7 @@ export default function SettingsPage() {
                 data-testid="custom-preset-badge"
                 className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 text-xs font-bold text-primary border border-primary/30"
               >
-                Свой
+                Custom
               </span>
             )}
           </div>
@@ -578,7 +648,7 @@ export default function SettingsPage() {
                           : 'bg-surface-container text-on-surface-variant'
                       }`}
                     >
-                      {isActive ? 'Активен' : preset.badge}
+                      {isActive ? 'Active' : preset.badge}
                     </span>
                   </div>
                   <p className="text-xs text-on-surface-variant leading-snug">{preset.subtitle}</p>
@@ -591,16 +661,16 @@ export default function SettingsPage() {
 
       {isSearching && searchResult.totalMatches === 0 && (
         <section className="settings-section p-8 text-center space-y-3">
-          <p className="text-sm font-bold text-on-surface">Ничего не найдено по запросу «{searchQuery}»</p>
+          <p className="text-sm font-bold text-on-surface">No results for "{searchQuery}"</p>
           <p className="text-xs text-on-surface-variant">
-            Попробуйте: эквалайзер, dsp, smart dj, кэш, тема, главная, connect, трей, обновления
+            Try: equalizer, dsp, smart dj, cache, theme, home, connect, tray, updates
           </p>
           <button
             type="button"
             onClick={() => setSearchQuery('')}
             className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
           >
-            Сбросить поиск
+            Reset search
           </button>
         </section>
       )}
@@ -612,25 +682,25 @@ export default function SettingsPage() {
             <div className="flex items-center gap-3">
               <Palette className="text-primary" size={22} />
               <div>
-                <h2 className="text-base font-bold text-on-surface">Оформление</h2>
+                <h2 className="text-base font-bold text-on-surface">Appearance</h2>
                 <p className="text-xs text-on-surface-variant">
-                  Тема, масштаб, цвета и стиль плеера
+                  Theme, scale, colors, and player style
                 </p>
               </div>
             </div>
-            <button
+            <button data-setting="home_shortcut"
               type="button"
               onClick={openHomeCustomization}
               className="inline-flex items-center gap-1.5 rounded-xl bg-surface-container-high px-3.5 py-2 text-xs font-bold text-on-surface hover:bg-surface-container-highest"
             >
               <Home size={14} className="text-primary" />
-              Настроить главную
+              Customize Home
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div data-setting="theme" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Тема</label>
+              <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Theme</label>
               <div className="flex gap-2">
                 {(['dark', 'amoled', 'light'] as const).map((mode) => (
                   <button
@@ -643,20 +713,20 @@ export default function SettingsPage() {
                         : 'bg-surface-container-high text-on-surface hover:bg-surface-container-highest'
                     }`}
                   >
-                    {{ dark: 'Тёмная', amoled: 'AMOLED', light: 'Светлая' }[mode]}
+                    {{ dark: 'Dark', amoled: 'AMOLED', light: 'Light' }[mode]}
                   </button>
                 ))}
               </div>
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-semibold text-on-surface-variant">Масштаб интерфейса</label>
+              <div data-setting="scale" className="flex items-center justify-between mb-2">
+                <label className="text-xs font-semibold text-on-surface-variant">Interface scale</label>
                 <span className="text-xs font-bold text-primary tabular-nums">{Math.round(uiScale * 100)}%</span>
               </div>
               <input
                 type="range"
-                aria-label="Масштаб интерфейса"
+                aria-label="Interface scale"
                 min={0.85}
                 max={1.25}
                 step={0.05}
@@ -668,9 +738,9 @@ export default function SettingsPage() {
           </div>
 
           <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
-            <div>
-              <span className="text-sm font-semibold text-on-surface">Цвета из обложки</span>
-              <p className="text-xs text-on-surface-variant">Меняет акцент интерфейса при смене трека</p>
+            <div data-setting="dynamic">
+              <span className="text-sm font-semibold text-on-surface">Colors from artwork</span>
+              <p className="text-xs text-on-surface-variant">Updates UI accent color when tracks change</p>
             </div>
             <button
               aria-pressed={dynamicColorFromArt}
@@ -679,12 +749,12 @@ export default function SettingsPage() {
                 dynamicColorFromArt ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
               }`}
             >
-              {dynamicColorFromArt ? 'Автоматически' : 'Вручную'}
+              {dynamicColorFromArt ? 'Automatic' : 'Manual'}
             </button>
           </div>
 
-          <div>
-            <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Базовый цвет</label>
+          <div data-setting="seed">
+            <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Seed color</label>
             <div className="flex flex-wrap gap-3">
               {SEED_COLORS.map((c) => (
                 <button
@@ -699,8 +769,8 @@ export default function SettingsPage() {
               ))}
               <input
                 type="color"
-                aria-label="Свой базовый цвет"
-                title="Свой базовый цвет"
+                aria-label="Custom seed color"
+                title="Custom seed color"
                 value={seedColor}
                 onChange={(event) => setSeedColor(event.target.value)}
                 className="color-picker"
@@ -708,8 +778,8 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div>
-            <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Стиль полноэкранного плеера</label>
+          <div data-setting="player_style">
+            <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Fullscreen player style</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {PLAYER_STYLES.map((st) => {
                 const active = playerStyle === st.id;
@@ -733,16 +803,16 @@ export default function SettingsPage() {
         </section>
       )}
 
-      {/* DAILY SURFACE 2: Audio Quality & Sources */}
+      {/* DAILY SURFACE 2: Playback & Audio */}
       {showGroup('daily_audio_sources') && (
         <section className="settings-section p-5 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="flex items-center gap-3">
               <Volume2 className="text-primary" size={22} />
               <div>
-                <h2 className="text-base font-bold text-on-surface">Звук и источники</h2>
+                <h2 className="text-base font-bold text-on-surface">Playback &amp; Audio</h2>
                 <p className="text-xs text-on-surface-variant">
-                  Устройство вывода, приоритет качества, Crossfade и Smart DJ
+                  Output device, quality priority, Crossfade, and Smart DJ
                 </p>
               </div>
             </div>
@@ -750,20 +820,20 @@ export default function SettingsPage() {
               onClick={() => navigate('/integrations')}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
             >
-              <PlugZap size={14} /> Интеграции &amp; Зеркала
+              <PlugZap size={14} /> Integrations &amp; Mirrors
             </button>
           </div>
 
-          <div>
+          <div data-setting="audio_device">
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
-              Устройство вывода
+              Output device
             </label>
             <select
               value={audioDevice || 'auto'}
               onChange={(e) => void handleAudioDeviceChange(e.target.value)}
               className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 text-xs font-semibold text-on-surface outline-none"
             >
-              <option value="auto">Системное устройство по умолчанию</option>
+              <option value="auto">System default device</option>
               {audioDevices.map((dev) => (
                 <option key={dev.id} value={dev.id}>
                   {dev.description || dev.id}
@@ -772,14 +842,16 @@ export default function SettingsPage() {
             </select>
           </div>
 
-          <div>
+          <div data-setting="quality"><SmartAutoQualitySetting /></div>
+
+          <div data-setting="preferred_source">
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
-              Предпочитаемый источник звука
+              Preferred audio source
             </label>
             <div className="flex flex-wrap gap-2">
               {(
                 [
-                  { id: 'auto', label: 'Авто' },
+                  { id: 'auto', label: 'Auto' },
                   { id: 'spotify', label: 'Spotify' },
                   { id: 'tidal', label: 'Tidal FLAC' },
                   { id: 'qobuz', label: 'Qobuz Hi-Res' },
@@ -804,11 +876,11 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div data-setting="crossfade_smart_dj" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
               <div className="flex justify-between text-xs font-bold">
-                <span>Кроссфейд</span>
-                <span className="text-primary">{crossfade} сек</span>
+                <span>Crossfade</span>
+                <span className="text-primary">{crossfade}s</span>
               </div>
               <input
                 type="range"
@@ -827,31 +899,33 @@ export default function SettingsPage() {
             >
               <div>
                 <p className="text-xs font-bold text-on-surface">Smart DJ Automix</p>
-                <p className="text-[11px] text-on-surface-variant">Умный подбор переходов</p>
+                <p className="text-[11px] text-on-surface-variant">Smart transition matching</p>
               </div>
               <span
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                   smartDjAutomix ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                 }`}
               >
-                {smartDjAutomix ? 'Вкл' : 'Выкл'}
+                {smartDjAutomix ? 'On' : 'Off'}
               </span>
             </button>
 
-            <button
+            <div data-setting="smart_dj_background"><SmartDjBackgroundSetting /></div>
+
+            <button data-setting="upgrade"
               onClick={() => setAutoUpgradeLossless(!autoUpgradeLossless)}
               className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
             >
               <div>
                 <p className="text-xs font-bold text-on-surface">Smart Auto-Switch</p>
-                <p className="text-[11px] text-on-surface-variant">Переключение на FLAC/Hi-Res</p>
+                <p className="text-[11px] text-on-surface-variant">Switch to FLAC/Hi-Res</p>
               </div>
               <span
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                   autoUpgradeLossless ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                 }`}
               >
-                {autoUpgradeLossless ? 'Вкл' : 'Выкл'}
+                {autoUpgradeLossless ? 'On' : 'Off'}
               </span>
             </button>
           </div>
@@ -860,14 +934,14 @@ export default function SettingsPage() {
 
       {/* DAILY SURFACE 3: ArchiveTune Connect */}
       {showGroup('daily_connect') && (
-        <section className="settings-section p-5 space-y-5">
+        <section data-setting="connect_hub" className="settings-section p-5 space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <Wifi className="text-[#1DB954]" size={22} />
               <div>
                 <h2 className="text-base font-semibold text-on-surface">ArchiveTune Connect</h2>
                 <p className="text-xs text-on-surface-variant">
-                  Синхронизация устройств, 1-click handoff и единая статистика прослушивания
+                  Device sync, 1-click handoff, and unified listening stats
                 </p>
               </div>
             </div>
@@ -956,7 +1030,7 @@ export default function SettingsPage() {
                       className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                     >
                       <RefreshCw size={13} />
-                      Обновить PIN
+                      Refresh PIN
                     </button>
                     <button
                       onClick={handleCopyPairingUri}
@@ -981,7 +1055,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-on-surface">
-                    Автодоверие в локальной сети и Tailscale (без PIN)
+                    Auto-trust on local network & Tailscale (no PIN)
                   </p>
                   <p className="text-xs text-on-surface-variant">
                     Allow LAN (192.168.x.x / 10.x.x.x) and Tailscale (100.64.0.0/10) clients to pair without PIN
@@ -1020,10 +1094,10 @@ export default function SettingsPage() {
                           <DeviceIcon size={15} className="text-primary shrink-0" />
                           <div className="min-w-0">
                             <p className="text-sm text-on-surface font-medium break-words">
-                              {isLocal ? `Этот ПК (${dev.deviceName})` : dev.deviceName}
+                              {isLocal ? `This PC (${dev.deviceName})` : dev.deviceName}
                             </p>
                             <p className="text-[11px] text-on-surface-variant">
-                              {dev.isActive ? 'Активно' : dev.isOnline ? 'Онлайн' : 'Офлайн'}
+                              {dev.isActive ? 'Active' : dev.isOnline ? 'Online' : 'Offline'}
                             </p>
                           </div>
                         </div>
@@ -1033,7 +1107,7 @@ export default function SettingsPage() {
                             className="flex shrink-0 items-center gap-1 text-xs text-error hover:underline"
                           >
                             <Trash2 size={12} />
-                            Отвязать
+                            Unlink
                           </button>
                         )}
                       </div>
@@ -1044,14 +1118,14 @@ export default function SettingsPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-outline-variant/20">
                 <div className="text-xs text-on-surface-variant">
-                  Синхронизировано событий:{' '}
+                  Synced events:{' '}
                   <span className="font-semibold text-on-surface">
                     {statsSummary?.totalEvents ?? 0}
                   </span>
                   {statsSummary?.lastSyncAtMs && (
                     <>
-                      {' • '}Последняя синхронизация:{' '}
-                      {new Date(statsSummary.lastSyncAtMs).toLocaleTimeString([], {
+                      {' • '}Last sync:{' '}
+                      {new Date(statsSummary.lastSyncAtMs).toLocaleTimeString(INTERFACE_LOCALE, {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
@@ -1066,7 +1140,7 @@ export default function SettingsPage() {
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                 >
                   <RefreshCw size={12} />
-                  Синхронизировать сейчас
+                  Sync now
                 </button>
               </div>
             </>
@@ -1075,9 +1149,9 @@ export default function SettingsPage() {
       )}
 
       {/* DAILY SURFACE 4: Updates */}
-      {showGroup('daily_updates') && <DesktopUpdates />}
+      {showGroup('daily_updates') && <div data-setting="desktop_updates"><DesktopUpdates /></div>}
 
-      {/* COLLAPSIBLE «Расширенные» (Advanced) SECTION */}
+      {/* Collapsible Advanced section */}
       {(!isSearching || searchResult.matchedAdvancedGroups.size > 0) && (
         <div className="space-y-4">
           <button
@@ -1091,15 +1165,15 @@ export default function SettingsPage() {
               <Layers className="text-primary shrink-0" size={22} />
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-base font-bold text-on-surface">Расширенные</span>
+                  <span className="text-base font-bold text-on-surface">Advanced</span>
                   <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-[11px] font-bold text-primary">
                     {isSearching
-                      ? `${searchResult.matchedAdvancedGroups.size} найдено`
-                      : `${ADVANCED_GROUP_COUNT} групп · ${ADVANCED_ITEM_COUNT} разделов`}
+                      ? `${searchResult.matchedAdvancedGroups.size} found`
+                      : `${ADVANCED_GROUP_COUNT} groups · ${ADVANCED_ITEM_COUNT} sections`}
                   </span>
                 </div>
                 <p className="text-xs text-on-surface-variant mt-0.5">
-                  Эквалайзер, тонкий DSP, анимации, секции главной, кэш, тексты, SponsorBlock, системный трей и бэкапы
+                  Equalizer, fine DSP, animations, Home sections, cache, lyrics, SponsorBlock, system tray & backups
                 </p>
               </div>
             </div>
@@ -1114,22 +1188,22 @@ export default function SettingsPage() {
             <div className="space-y-5" data-testid="advanced-settings-body">
               {/* ADV 1: Fine Appearance, Glass, Visualizer & Animations */}
               {showGroup('adv_appearance') && (
-                <section className="settings-section p-5 space-y-5">
+                <section data-setting="adv_glass_visualizer" className="settings-section p-5 space-y-5">
                   <div className="flex items-center gap-3">
                     <Palette className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Тонкое оформление и анимации</h2>
+                      <h2 className="text-base font-bold text-on-surface">Visual Effects & Animations</h2>
                       <p className="text-xs text-on-surface-variant">
-                        Матовое стекло, визуализатор, пружины и плотность списков
+                        Frosted glass, visualizer, spring physics & list density
                       </p>
                     </div>
                   </div>
 
                   <div role="group" aria-labelledby="glass-effect-label" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-container-high p-3">
-                    <span id="glass-effect-label" className="text-sm font-semibold">Матовое стекло</span>
+                    <span id="glass-effect-label" className="text-sm font-semibold">Frosted glass</span>
                     <div className="flex flex-wrap gap-2">
                       {([
-                        ['off', 'Без размытия'], ['soft', 'Мягкое'], ['full', 'Выраженное'],
+                        ['off', 'No blur'], ['soft', 'Soft'], ['full', 'Strong'],
                       ] as const).map(([value, label]) => (
                         <button
                           key={value}
@@ -1145,12 +1219,12 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between flex-wrap gap-3 p-3 rounded-xl bg-surface-container-high">
+                  <div data-setting="visualizer" className="flex items-center justify-between flex-wrap gap-3 p-3 rounded-xl bg-surface-container-high">
                     <div className="flex items-center gap-2.5">
                       <Activity size={18} className="text-primary" />
                       <div>
-                        <span className="text-sm font-semibold text-on-surface">Визуализатор</span>
-                        <p className="text-xs text-on-surface-variant">Отображение спектра в полноэкранном плеере</p>
+                        <span className="text-sm font-semibold text-on-surface">Visualizer</span>
+                        <p className="text-xs text-on-surface-variant">Spectrum display in fullscreen player</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1165,7 +1239,7 @@ export default function SettingsPage() {
                               : 'bg-surface-container text-on-surface-variant'
                           }`}
                         >
-                          {{ bars: 'Столбцы', wave: 'Волна', circular: 'Круг' }[st]}
+                          {{ bars: 'Bars', wave: 'Wave', circular: 'Circular' }[st]}
                         </button>
                       ))}
                       <button
@@ -1175,21 +1249,21 @@ export default function SettingsPage() {
                           visualizerEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'
                         }`}
                       >
-                        {visualizerEnabled ? 'Включён' : 'Выключен'}
+                        {visualizerEnabled ? 'Enabled' : 'Disabled'}
                       </button>
                     </div>
                   </div>
 
-                  <section aria-labelledby="motion-preset-heading" className="rounded-2xl bg-surface-container-high/70 p-4 space-y-3">
+                  <section data-setting="adv_motion_presets" aria-labelledby="motion-preset-heading" className="rounded-2xl bg-surface-container-high/70 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h3 id="motion-preset-heading" className="text-sm font-bold">Анимации интерфейса</h3>
+                      <h3 id="motion-preset-heading" className="text-sm font-bold">Interface animations</h3>
                       <button
                         type="button"
                         onClick={() => setPreviewAtEnd((value) => !value)}
                         disabled={reducedMotion}
                         className="rounded-xl bg-primary/15 px-3 py-2 text-xs font-bold text-primary hover:bg-primary/25 disabled:opacity-50"
                       >
-                        Проверить анимацию
+                        Test animation
                       </button>
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1219,7 +1293,7 @@ export default function SettingsPage() {
                       })}
                     </div>
                     {reducedMotion ? (
-                      <p className="text-xs text-on-surface-variant">Сокращение движения включено. Пресет сохранится для обычного режима.</p>
+                      <p className="text-xs text-on-surface-variant">Reduced motion is enabled. Preset is saved for normal mode.</p>
                     ) : (
                       <div aria-hidden="true" className="relative mx-2 flex h-7 items-center">
                         <span className="absolute inset-x-0 h-px bg-primary/25" />
@@ -1234,41 +1308,41 @@ export default function SettingsPage() {
                   </section>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-                    <button
+                    <button data-setting="blur"
                       onClick={() => setAppearance({ ambientBackgroundBlur: !ambientBackgroundBlur })}
                       className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                     >
                       <div>
-                        <p className="text-xs font-bold text-on-surface">Размытая обложка на фоне</p>
-                        <p className="text-[11px] text-on-surface-variant">Динамическая подсветка из обложки на фоне</p>
+                        <p className="text-xs font-bold text-on-surface">Blurred background cover</p>
+                        <p className="text-[11px] text-on-surface-variant">Dynamic glow from track artwork in the background</p>
                       </div>
                       <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${ambientBackgroundBlur ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'}`}>
-                        {ambientBackgroundBlur ? 'Вкл' : 'Выкл'}
+                        {ambientBackgroundBlur ? 'On' : 'Off'}
                       </span>
                     </button>
-                    <button
+                    <button data-setting="reduce"
                       aria-pressed={reduceInterfaceMotion}
                       onClick={() => setAppearance({ reduceInterfaceMotion: !reduceInterfaceMotion })}
                       className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-container-high text-left"
                     >
                       <div>
-                        <p className="text-xs font-bold text-on-surface">Меньше анимации</p>
-                        <p className="text-[11px] text-on-surface-variant">Без пружинных переходов, инерции карусели и движения визуализатора</p>
+                        <p className="text-xs font-bold text-on-surface">Reduce animation</p>
+                        <p className="text-[11px] text-on-surface-variant">Disables spring transitions, carousel inertia, and visualizer motion</p>
                       </div>
                       <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                         reduceInterfaceMotion ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
-                      }`}>{reduceInterfaceMotion ? 'Вкл' : 'Выкл'}</span>
+                      }`}>{reduceInterfaceMotion ? 'On' : 'Off'}</span>
                     </button>
-                    <button
+                    <button data-setting="compact"
                       onClick={() => setAppearance({ compactTrackRows: !compactTrackRows })}
                       className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                     >
                       <div>
-                        <p className="text-xs font-bold text-on-surface">Компактные списки треков</p>
-                        <p className="text-[11px] text-on-surface-variant">Уменьшенные отступы для больших медиатек</p>
+                        <p className="text-xs font-bold text-on-surface">Compact track rows</p>
+                        <p className="text-[11px] text-on-surface-variant">Tighter spacing for large libraries</p>
                       </div>
                       <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${compactTrackRows ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'}`}>
-                        {compactTrackRows ? 'Вкл' : 'Выкл'}
+                        {compactTrackRows ? 'On' : 'Off'}
                       </span>
                     </button>
                   </div>
@@ -1277,13 +1351,13 @@ export default function SettingsPage() {
 
               {/* ADV 2: Home Sections & Order */}
               {showGroup('adv_home') && (
-                <section ref={homeSectionRef} id="settings-adv-home" className="settings-section p-5 space-y-4">
+                <section data-setting="adv_home_sections" ref={homeSectionRef} id="settings-adv-home" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <SlidersHorizontal className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Главная: секции и порядок</h2>
+                      <h2 className="text-base font-bold text-on-surface">Home: Sections & Order</h2>
                       <p className="text-xs text-on-surface-variant">
-                        Порядок, видимость и плотность блоков на главной странице
+                        Order, visibility, and density of Home blocks
                       </p>
                     </div>
                   </div>
@@ -1293,7 +1367,7 @@ export default function SettingsPage() {
 
               {/* ADV 3: Recommendations & Source Blend */}
               {showGroup('adv_recommendations') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_source_blend" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <SlidersHorizontal className="text-primary" size={22} />
                     <div>
@@ -1320,7 +1394,7 @@ export default function SettingsPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
                       <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container">
                         <div className="min-w-0 pr-2">
-                          <p className="text-xs font-semibold text-on-surface">Миксы для вас (Mixes for you)</p>
+                          <p className="text-xs font-semibold text-on-surface">Mixes for you</p>
                           <p className="text-[11px] text-on-surface-variant">Desktop history mixes strip (30 / 60 / 90)</p>
                         </div>
                         <button
@@ -1336,7 +1410,7 @@ export default function SettingsPage() {
                       </div>
                       <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container">
                         <div className="min-w-0 pr-2">
-                          <p className="text-xs font-semibold text-on-surface">Быстрый набор (Speed dial)</p>
+                          <p className="text-xs font-semibold text-on-surface">Speed dial</p>
                           <p className="text-[11px] text-on-surface-variant">YTM + Spotify semi-random discovery strip</p>
                         </div>
                         <button
@@ -1357,19 +1431,19 @@ export default function SettingsPage() {
 
               {/* ADV 4: Fine Smart DJ & DSP Parameters */}
               {showGroup('adv_dsp') && (
-                <section className="settings-section p-5 space-y-5">
+                <section data-setting="adv_dsp_automix" className="settings-section p-5 space-y-5">
                   <div className="flex items-center gap-3">
                     <Volume2 className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Детальные параметры Smart DJ и DSP</h2>
+                      <h2 className="text-base font-bold text-on-surface">Detailed Smart DJ & DSP Settings</h2>
                       <p className="text-xs text-on-surface-variant">
-                        Режим AutoMix, скорость, сдвиг тона, усиление баса, нормализация и предзагрузка
+                        AutoMix mode, speed, pitch shift, bass boost, normalization & prebuffering
                       </p>
                     </div>
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Режим перехода AutoMix</label>
+                    <label className="text-xs font-semibold text-on-surface-variant mb-2 block">AutoMix transition mode</label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                       {AUTOMIX_MODES.map((m) => (
                         <button
@@ -1389,9 +1463,9 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="speed" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
-                        <span>Скорость (Tempo / Speed)</span>
+                        <span>Playback speed</span>
                         <span className="text-primary">{speed.toFixed(2)}x</span>
                       </div>
                       <input
@@ -1405,9 +1479,9 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="pitch" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
-                        <span>Сдвиг тона (Pitch Shift)</span>
+                        <span>Pitch shift</span>
                         <span className="text-primary">{pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st</span>
                       </div>
                       <input
@@ -1421,7 +1495,7 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="bass" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Bass Boost (+60Hz)</span>
                         <span className="text-primary">+{bassBoost} dB</span>
@@ -1437,9 +1511,9 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="stereo" className="p-3 rounded-xl bg-surface-container-high space-y-2">
                       <div className="flex justify-between text-xs font-bold">
-                        <span>Stereo Widener (Пространственная сцена)</span>
+                        <span>Stereo Widener (Soundstage)</span>
                         <span className="text-primary">{Math.round(stereoWidener * 100)}%</span>
                       </div>
                       <input
@@ -1456,16 +1530,17 @@ export default function SettingsPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
-                      { label: 'Gapless внутри альбома', desc: 'Бесшовное переключение', val: gaplessAlbum, fn: () => setGaplessAlbum(!gaplessAlbum) },
-                      { label: 'Нормализация (dynaudnorm)', desc: 'Выравнивание громкости', val: normalization, fn: () => void toggleNormalization(!normalization) },
-                      { label: 'Аудио-компрессор', desc: 'Мягкий лимитер пиков', val: audioCompressor, fn: () => setDspOption({ audioCompressor: !audioCompressor }) },
-                      { label: 'Плавная регулировка громкости', desc: 'Более точная настройка на малой громкости', val: exponentialVolume, fn: () => setDspOption({ exponentialVolume: !exponentialVolume }) },
-                      { label: 'Пропуск тишины (Skip Silence)', desc: 'Обрезка тихих пауз в начале и конце', val: silenceSkip, fn: () => setDspOption({ silenceSkip: !silenceSkip }) },
-                      { label: 'Авто-радио после конца очереди', desc: 'Бесконечный автоплей похожих треков', val: autoRadioOnQueueEnd, fn: () => setDspOption({ autoRadioOnQueueEnd: !autoRadioOnQueueEnd }) },
-                      { label: 'Предзагрузка трека (Deck B Prebuffer)', desc: 'Мгновенный старт следующего трека в памяти', val: prebufferNextTrack, fn: () => setDspOption({ prebufferNextTrack: !prebufferNextTrack }) },
+                      { label: 'Gapless album playback', desc: 'Seamless transitions', val: gaplessAlbum, fn: () => setGaplessAlbum(!gaplessAlbum) },
+                      { label: 'Bit-perfect bypass', desc: 'Bypass DSP, speed changes and crossfades', val: bitPerfect, fn: () => usePlayerStore.getState().setDspOption({ bitPerfect: !bitPerfect }) },
+                      { label: 'Normalization', desc: 'Album R128 or ReplayGain when available', val: normalization, fn: () => void toggleNormalization(!normalization) },
+                      { label: 'Audio compressor', desc: 'Soft peak limiter', val: audioCompressor, fn: () => setDspOption({ audioCompressor: !audioCompressor }) },
+                      { label: 'Smooth volume curve', desc: 'Finer control at low volume', val: exponentialVolume, fn: () => setDspOption({ exponentialVolume: !exponentialVolume }) },
+                      { label: 'Skip silence', desc: 'Trim quiet pauses at start and end', val: silenceSkip, fn: () => setDspOption({ silenceSkip: !silenceSkip }) },
+                      { label: 'Auto-radio after queue ends', desc: 'Infinite autoplay of similar tracks', val: autoRadioOnQueueEnd, fn: () => setDspOption({ autoRadioOnQueueEnd: !autoRadioOnQueueEnd }) },
+                      { label: 'Prebuffer next track (Deck B)', desc: 'Instant start from memory', val: prebufferNextTrack, fn: () => setDspOption({ prebufferNextTrack: !prebufferNextTrack }) },
                     ].map((item) => (
                       <button
-                        key={item.label}
+                        key={item.label} data-setting={item.label}
                         onClick={item.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                       >
@@ -1478,7 +1553,7 @@ export default function SettingsPage() {
                             item.val ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                           }`}
                         >
-                          {item.val ? 'Вкл' : 'Выкл'}
+                          {item.val ? 'On' : 'Off'}
                         </span>
                       </button>
                     ))}
@@ -1488,18 +1563,18 @@ export default function SettingsPage() {
 
               {/* ADV 5: 10-Band Parametric Equalizer */}
               {showGroup('adv_eq') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_eq" className="settings-section p-5 space-y-4">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-3">
                       <Sliders size={18} className="text-primary" />
-                      <span className="text-sm font-bold text-on-surface">10-полосный параметрический эквалайзер</span>
+                      <span className="text-sm font-bold text-on-surface">10-Band Parametric Equalizer</span>
                       <button
                         onClick={() => setEqualizerState(!eqEnabled, eqBands, eqPreset)}
                         className={`px-3 py-1 rounded-lg text-xs font-bold ${
                           eqEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                         }`}
                       >
-                        {eqEnabled ? 'ВКЛ' : 'ВЫКЛ (BYPASS)'}
+                        {eqEnabled ? 'ON' : 'OFF (BYPASS)'}
                       </button>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -1550,28 +1625,28 @@ export default function SettingsPage() {
 
               {/* ADV 6: Source Routing & Unified Library Sync */}
               {showGroup('adv_sources') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_source_routing" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <Radio className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Маршрутизация источников и медиатека</h2>
-                      <p className="text-xs text-on-surface-variant">Порог совпадения, резервный поиск, провайдеры и синхронизация</p>
+                      <h2 className="text-base font-bold text-on-surface">Source Routing & Library</h2>
+                      <p className="text-xs text-on-surface-variant">Match threshold, fallback search, providers & sync</p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
-                      { label: 'Приоритет Lossless над 100% совпадением', desc: 'Выбирать FLAC даже если lossy-источник ближе на 1-2%', val: extSettings.preferLosslessOverExact, fn: () => updateExtSetting({ preferLosslessOverExact: !extSettings.preferLosslessOverExact }) },
-                      { label: 'Universal Fallback (Резервный поиск)', desc: 'Авто-переход на рабочее зеркало при ошибке потока', val: universalFallback, fn: () => setUniversalFallback(!universalFallback) },
+                      { label: 'Prefer Lossless over 100% match', desc: 'Pick FLAC even if lossy source matches 1–2% closer', val: extSettings.preferLosslessOverExact, fn: () => updateExtSetting({ preferLosslessOverExact: !extSettings.preferLosslessOverExact }) },
+                      { label: 'Universal Fallback', desc: 'Auto-switch to a working mirror on stream error', val: universalFallback, fn: () => setUniversalFallback(!universalFallback) },
                       {
-                        label: 'Smart Switch уведомления (Тосты)',
-                        desc: 'Показывать всплывающий бейдж при смене источника',
+                        label: 'Smart Switch notifications (Toasts)',
+                        desc: 'Show popup badge when switching sources',
                         val: showSmartSwitchToasts,
                         fn: () => setDesktopSetting({ showSmartSwitchToasts: !showSmartSwitchToasts }),
                       },
                     ].map((b) => (
                       <button
-                        key={b.label}
+                        key={b.label} data-setting={b.label}
                         onClick={b.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
                       >
@@ -1580,16 +1655,16 @@ export default function SettingsPage() {
                           <p className="text-[11px] text-on-surface-variant">{b.desc}</p>
                         </div>
                         <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${b.val ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'}`}>
-                          {b.val ? 'Вкл' : 'Выкл'}
+                          {b.val ? 'On' : 'Off'}
                         </span>
                       </button>
                     ))}
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-surface-container-high space-y-2">
+                  <div data-setting="threshold" className="p-3.5 rounded-xl bg-surface-container-high space-y-2">
                     <div className="flex justify-between text-xs font-bold">
-                      <span>Порог схожести трека для авто-переключения (Smart Match Threshold)</span>
-                      <span className="text-primary">{extSettings.autoSwitchThreshold}% совпадение</span>
+                      <span>Auto-switch match threshold (Smart Match)</span>
+                      <span className="text-primary">{extSettings.autoSwitchThreshold}% match</span>
                     </div>
                     <input
                       type="range"
@@ -1601,13 +1676,13 @@ export default function SettingsPage() {
                       className="w-full accent-primary cursor-pointer"
                     />
                     <p className="text-[11px] text-on-surface-variant">
-                      Если найденный на Tidal / Qobuz / Deezer трек совпадает по названию, артисту и длительности минимум на {extSettings.autoSwitchThreshold}%, плеер сам переключится на него.
+                      If a track found on Tidal / Qobuz / Deezer matches by title, artist, and duration at least {extSettings.autoSwitchThreshold}%, the player switches to it automatically.
                     </p>
                   </div>
 
-                  <div className="space-y-2">
+                  <div data-setting="providers" className="space-y-2">
                     <label className="text-xs font-bold text-on-surface-variant block">
-                      Включённые аудио-провайдеры (можно отключить любой источник):
+                      Enabled audio providers (toggle any source):
                     </label>
                     <div className="flex flex-wrap gap-2">
                       {(['tidal', 'qobuz', 'deezer', 'youtube', 'soundcloud', 'jiosaavn', 'apple', 'spotify'] as AudioSourceId[]).map((src) => {
@@ -1622,22 +1697,22 @@ export default function SettingsPage() {
                                 : 'bg-surface-container-high text-on-surface-variant opacity-60'
                             }`}
                           >
-                            {src.toUpperCase()}: {active ? 'ВКЛ' : 'ВЫКЛ'}
+                            {src.toUpperCase()}: {active ? 'ON' : 'OFF'}
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  <div className="pt-2 space-y-2.5">
+                  <div data-setting="sync" className="pt-2 space-y-2.5">
                     <p className="text-xs font-bold text-on-surface">
-                      Общая медиатека (авто-объединение Любимых треков и Плейлистов со всех платформ):
+                      Unified library (auto-merge Liked Songs and Playlists across platforms):
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {[
-                        { label: 'Синхр. Spotify', val: extSettings.autoSyncSpotify, fn: () => updateExtSetting({ autoSyncSpotify: !extSettings.autoSyncSpotify }) },
-                        { label: 'Синхр. YouTube Music', val: extSettings.autoSyncYtm, fn: () => updateExtSetting({ autoSyncYtm: !extSettings.autoSyncYtm }) },
-                        { label: 'Синхр. SoundCloud', val: extSettings.autoSyncSc, fn: () => updateExtSetting({ autoSyncSc: !extSettings.autoSyncSc }) },
+                        { label: 'Sync Spotify', val: extSettings.autoSyncSpotify, fn: () => updateExtSetting({ autoSyncSpotify: !extSettings.autoSyncSpotify }) },
+                        { label: 'Sync YouTube Music', val: extSettings.autoSyncYtm, fn: () => updateExtSetting({ autoSyncYtm: !extSettings.autoSyncYtm }) },
+                        { label: 'Sync SoundCloud', val: extSettings.autoSyncSc, fn: () => updateExtSetting({ autoSyncSc: !extSettings.autoSyncSc }) },
                       ].map((s) => (
                         <button
                           key={s.label}
@@ -1646,7 +1721,7 @@ export default function SettingsPage() {
                         >
                           <span className="text-on-surface">{s.label}</span>
                           <span className={s.val ? 'text-emerald-400' : 'text-on-surface-variant'}>
-                            {s.val ? 'Вкл' : 'Выкл'}
+                            {s.val ? 'On' : 'Off'}
                           </span>
                         </button>
                       ))}
@@ -1657,39 +1732,40 @@ export default function SettingsPage() {
 
               {/* ADV 7: Lyrics, Canvas & AI Content Filter */}
               {showGroup('adv_lyrics') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_lyrics_canvas" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <Sparkles className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Тексты песен и Canvas</h2>
-                      <p className="text-xs text-on-surface-variant">Караоке по словам, транслитерация, сдвиг тайминга и фильтр AI-контента</p>
+                      <h2 className="text-base font-bold text-on-surface">Lyrics & Canvas</h2>
+                      <p className="text-xs text-on-surface-variant">Word-by-word karaoke, Rust vocal alignment for sped-up/slowed tracks, transliteration & AI filter</p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
-                      { label: 'Word-by-Word караоке', val: lyricsWordByWord, fn: () => setLyricsSettings({ lyricsWordByWord: !lyricsWordByWord }) },
-                      { label: 'Транслитерация (Ромадзи/Romaja)', val: lyricsRomanize, fn: () => setLyricsSettings({ lyricsRomanize: !lyricsRomanize }) },
-                      { label: 'Авто-перевод текста', val: lyricsTranslate, fn: () => setLyricsSettings({ lyricsTranslate: !lyricsTranslate }) },
-                      { label: 'Motion Canvas / Видеофоны', val: canvasEnabled, fn: () => setCanvasEnabled(!canvasEnabled) },
-                      { label: 'Скрывать AI-генерацию', val: aiContentFilter, fn: () => setDspOption({ aiContentFilter: !aiContentFilter }) },
+                      { label: 'Word-by-Word karaoke', val: lyricsWordByWord, fn: () => setLyricsSettings({ lyricsWordByWord: !lyricsWordByWord }) },
+                      { label: 'Audio-guided lyrics alignment (Rust)', val: lyricsAudioAlignEnabled, fn: () => setLyricsSettings({ lyricsAudioAlignEnabled: !lyricsAudioAlignEnabled }) },
+                      { label: 'Transliteration (Romaji/Romaja)', val: lyricsRomanize, fn: () => setLyricsSettings({ lyricsRomanize: !lyricsRomanize }) },
+                      { label: 'Auto-translate lyrics', val: lyricsTranslate, fn: () => setLyricsSettings({ lyricsTranslate: !lyricsTranslate }) },
+                      { label: 'Motion Canvas / Video backgrounds', val: canvasEnabled, fn: () => setCanvasEnabled(!canvasEnabled) },
+                      { label: 'Hide AI-generated content', val: aiContentFilter, fn: () => setDspOption({ aiContentFilter: !aiContentFilter }) },
                     ].map((it) => (
                       <button
-                        key={it.label}
+                        key={it.label} data-setting={it.label}
                         onClick={it.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-xs font-bold"
                       >
                         <span className="text-on-surface">{it.label}</span>
                         <span className={`px-2.5 py-1 rounded-lg ${it.val ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'}`}>
-                          {it.val ? 'Вкл' : 'Выкл'}
+                          {it.val ? 'On' : 'Off'}
                         </span>
                       </button>
                     ))}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-1">
-                      <label className="text-[11px] font-bold text-on-surface-variant">Размер шрифта текста</label>
+                    <div data-setting="font" className="p-3 rounded-xl bg-surface-container-high space-y-1">
+                      <label className="text-[11px] font-bold text-on-surface-variant">Lyrics font size</label>
                       <div className="flex gap-1.5 pt-1">
                         {(['small', 'medium', 'large'] as const).map((sz) => (
                           <button
@@ -1705,8 +1781,8 @@ export default function SettingsPage() {
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-1">
-                      <label className="text-[11px] font-bold text-on-surface-variant">Язык перевода</label>
+                    <div data-setting="language" className="p-3 rounded-xl bg-surface-container-high space-y-1">
+                      <label className="text-[11px] font-bold text-on-surface-variant">Translation language</label>
                       <input
                         type="text"
                         value={lyricsTranslateLang}
@@ -1715,9 +1791,9 @@ export default function SettingsPage() {
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-surface-container-high space-y-1">
+                    <div data-setting="timing" className="p-3 rounded-xl bg-surface-container-high space-y-1">
                       <div className="flex justify-between text-[11px] font-bold">
-                        <span className="text-on-surface-variant">Синхронизация</span>
+                        <span className="text-on-surface-variant">Timing offset</span>
                         <span className="text-primary">{lyricsOffset} ms</span>
                       </div>
                       <input
@@ -1731,18 +1807,19 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
+                  <div data-setting="archive"><LyricsArchiveSettings /></div>
                 </section>
               )}
 
               {/* ADV 8: SponsorBlock */}
               {showGroup('adv_sponsorblock') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_sponsorblock" className="settings-section p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <Shield className="text-primary" size={22} />
                       <div>
                         <h2 className="text-base font-bold text-on-surface">SponsorBlock (YouTube Music)</h2>
-                        <p className="text-xs text-on-surface-variant">Автоматический пропуск интро, рекламы и немузыкальных вставок</p>
+                        <p className="text-xs text-on-surface-variant">Automatically skip intros, ads, and non-music segments</p>
                       </div>
                     </div>
                     <button
@@ -1751,7 +1828,7 @@ export default function SettingsPage() {
                         sponsorBlockEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant'
                       }`}
                     >
-                      {sponsorBlockEnabled ? 'Включено' : 'Отключено'}
+                      {sponsorBlockEnabled ? 'Enabled' : 'Disabled'}
                     </button>
                   </div>
 
@@ -1776,42 +1853,42 @@ export default function SettingsPage() {
               )}
 
               {/* ADV 9: Cache Internals */}
-              {showGroup('adv_cache') && <CacheSettings />}
+              {showGroup('adv_cache') && <div data-setting="adv_cache"><CacheSettings /></div>}
 
               {/* ADV 10: System Integration, Scrobbling & Waybar */}
               {showGroup('adv_system') && (
-                <section className="settings-section p-5 space-y-5">
+                <section data-setting="adv_system_scrobble" className="settings-section p-5 space-y-5">
                   <div className="flex items-center gap-3">
                     <Monitor className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Системная интеграция</h2>
-                      <p className="text-xs text-on-surface-variant">Системный трей, MPRIS2, Discord RPC, локальный сервер :26538, GPU, Last.fm, ListenBrainz и Waybar</p>
+                      <h2 className="text-base font-bold text-on-surface">System Integration</h2>
+                      <p className="text-xs text-on-surface-variant">System tray, MPRIS2, Discord RPC, local server :26538, GPU, Last.fm, ListenBrainz & Waybar</p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {[
-                      { label: 'Сворачивать в трей при закрытии', val: closeToTray, fn: () => setDesktopSetting({ closeToTray: !closeToTray }) },
-                      { label: 'Linux MPRIS2 медиа-контролы', val: mprisEnabled, fn: () => setDesktopSetting({ mprisEnabled: !mprisEnabled }) },
+                      { label: 'Minimize to tray on close', val: closeToTray, fn: () => setDesktopSetting({ closeToTray: !closeToTray }) },
+                      { label: 'Linux MPRIS2 media controls', val: mprisEnabled, fn: () => setDesktopSetting({ mprisEnabled: !mprisEnabled }) },
                       { label: 'Discord Rich Presence', val: discordRpc, fn: () => setDesktopSetting({ discordRpc: !discordRpc }) },
                       { label: 'Local HTTP API (127.0.0.1:26538)', val: localApiEnabled, fn: () => setDesktopSetting({ localApiEnabled: !localApiEnabled }) },
-                      { label: 'Аппаратное ускорение GPU (перезапуск)', val: hardwareAcceleration, fn: () => setDesktopSetting({ hardwareAcceleration: !hardwareAcceleration }) },
+                      { label: 'GPU hardware acceleration (restart required)', val: hardwareAcceleration, fn: () => setDesktopSetting({ hardwareAcceleration: !hardwareAcceleration }) },
                       { label: 'ListenBrainz Scrobbling', val: listenBrainzEnabled, fn: () => setDesktopSetting({ listenBrainzEnabled: !listenBrainzEnabled }) },
                     ].map((it) => (
                       <button
-                        key={it.label}
+                        key={it.label} data-setting={it.label}
                         onClick={it.fn}
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-xs font-bold"
                       >
                         <span className="text-on-surface">{it.label}</span>
                         <span className={it.val ? 'text-primary' : 'text-on-surface-variant'}>
-                          {it.val ? 'Вкл' : 'Выкл'}
+                          {it.val ? 'On' : 'Off'}
                         </span>
                       </button>
                     ))}
                   </div>
 
-                  <form onSubmit={handleSaveScrobble} className="space-y-3 pt-2">
+                  <form data-setting="scrobble" onSubmit={handleSaveScrobble} className="space-y-3 pt-2">
                     <p className="text-xs font-bold text-on-surface-variant">Last.fm &amp; ListenBrainz API</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
@@ -1847,15 +1924,18 @@ export default function SettingsPage() {
                       type="submit"
                       className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
                     >
-                      Сохранить ключи скробблинга
+                      Save scrobbling keys
                     </button>
                   </form>
 
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
+                  <div data-setting="waybar" className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
                     <div className="min-w-0 pr-3">
                       <span className="text-sm font-medium text-on-surface">Waybar / Hyprland Live JSON &amp; Lyrics</span>
                       <p className="text-xs text-on-surface-variant truncate">
                         Exports to <span className="font-mono text-primary">{waybarPath}</span>
+                      </p>
+                      <p className="text-xs text-on-surface-variant">
+                        For live lyrics, poll <code>/api/v1/waybar</code> with the Local Control API enabled.
                       </p>
                     </div>
                     <button
@@ -1876,19 +1956,19 @@ export default function SettingsPage() {
 
               {/* ADV 11: Downloads, Backup & Shortcuts */}
               {showGroup('adv_downloads') && (
-                <section className="settings-section p-5 space-y-4">
+                <section data-setting="adv_downloads_backup" className="settings-section p-5 space-y-4">
                   <div className="flex items-center gap-3">
                     <Download className="text-primary" size={22} />
                     <div>
-                      <h2 className="text-base font-bold text-on-surface">Загрузки и резервные копии</h2>
-                      <p className="text-xs text-on-surface-variant">Формат оффлайн-сохранения и полный бэкап библиотеки</p>
+                      <h2 className="text-base font-bold text-on-surface">Downloads & Backups</h2>
+                      <p className="text-xs text-on-surface-variant">Offline save format & full library backup</p>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between flex-wrap gap-3">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-on-surface-variant">Формат загрузки:</span>
-                      {(['flac', 'mp3', 'opus'] as const).map((fmt) => (
+                      <span className="text-xs font-semibold text-on-surface-variant">Download format:</span>
+                      {(['original', 'flac', 'mp3', 'opus'] as const).map((fmt) => (
                         <button
                           key={fmt}
                           onClick={() => setDesktopSetting({ downloadFormat: fmt })}
@@ -1905,34 +1985,34 @@ export default function SettingsPage() {
                       onClick={() => setDesktopSetting({ embedMetadataAndLyrics: !embedMetadataAndLyrics })}
                       className="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-bold text-on-surface"
                     >
-                      Вшивать теги и обложку: {embedMetadataAndLyrics ? 'Да' : 'Нет'}
+                      Embed tags & cover art: {embedMetadataAndLyrics ? 'Yes' : 'No'}
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-3 pt-2">
+                  <div data-setting="backup" className="flex items-center gap-3 pt-2">
                     <button
                       onClick={handleExportBackup}
                       className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary text-xs font-bold hover:bg-primary/25"
                     >
-                      <HardDriveDownload size={14} /> Экспорт бэкапа (.json)
+                      <HardDriveDownload size={14} /> Export backup (.json)
                     </button>
                     <button
                       onClick={handleImportBackup}
                       className="flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-bold hover:bg-surface-container-highest"
                     >
-                      Восстановить из бэкапа
+                      Restore from backup
                     </button>
                   </div>
 
-                  <div className="pt-3 space-y-2">
-                    <p className="text-xs font-bold text-on-surface">Горячие клавиши плеера:</p>
+                  <div data-setting="shortcuts" className="pt-3 space-y-2">
+                    <p className="text-xs font-bold text-on-surface">Player shortcuts:</p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-on-surface-variant">
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Space</strong> — Пауза / Старт</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Esc</strong> — Свернуть плеер / окно</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">← / →</strong> — Перемотка ±5 сек</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">J / L</strong> — Перемотка ±10 сек</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">M</strong> — Mute / Звук</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Ctrl+Q</strong> — Очередь</div>
+                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Space</strong> — Play / Pause</div>
+                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Esc</strong> — Minimize player / window</div>
+                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">← / →</strong> — Seek ±5s</div>
+                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">J / L</strong> — Seek ±10s</div>
+                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">M</strong> — Mute / Unmute</div>
+                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Ctrl+Q</strong> — Queue</div>
                     </div>
                   </div>
                 </section>

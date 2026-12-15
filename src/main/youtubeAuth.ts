@@ -13,7 +13,11 @@
 
 import { BrowserWindow, ipcMain, session } from 'electron';
 import crypto from 'crypto';
+import fs from 'fs';
 import https from 'https';
+import os from 'os';
+import path from 'path';
+import { parseAddedAt } from '../shared/libraryHelpers';
 import {
   getDb,
   saveDbImmediate,
@@ -81,6 +85,53 @@ export function getActiveYouTubeAccount(): SavedYouTubeAccount | null {
   return db.youtubeAuth.savedAccounts.find((a) => a.id === activeId) ?? null;
 }
 
+/**
+ * Returns the active YouTube Cookie header when valid auth cookies are present.
+ */
+export function getActiveYouTubeCookieHeader(): string | null {
+  try {
+    const db = getDb();
+    const activeId = db?.youtubeAuth?.activeAccountId;
+    const acc = activeId
+      ? db?.youtubeAuth?.savedAccounts?.find((a) => a.id === activeId) ?? null
+      : null;
+    const cookie = acc?.cookie || db?.settings?.youtubeCookie || '';
+    return cookie && hasValidYouTubeCookies(cookie) ? cookie : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes a temporary mode-0600 Netscape cookie jar file for yt-dlp and returns its path.
+ * Callers must delete the returned file as soon as extraction finishes or aborts.
+ */
+export function writeTempYouTubeCookieFile(cookieHeader: string, baseDir?: string): string | null {
+  if (!cookieHeader || !hasValidYouTubeCookies(cookieHeader)) return null;
+  const expiry = Math.floor(Date.now() / 1000) + 86400 * 30;
+  const lines = ['# Netscape HTTP Cookie File'];
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim().replace(/[\r\n\t]/g, '');
+    const value = part.slice(eq + 1).trim().replace(/[\r\n\t]/g, '');
+    if (!name || !value) continue;
+    lines.push(`.youtube.com\tTRUE\t/\tTRUE\t${expiry}\t${name}\t${value}`);
+  }
+  if (lines.length <= 1) return null;
+
+  const dir = baseDir || path.join(os.tmpdir(), 'archivetune-yt-cookies');
+  const filePath = path.join(dir, `yt-cookies-${process.pid}-${crypto.randomUUID()}.txt`);
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(filePath, `${lines.join('\n')}\n`, { mode: 0o600 });
+    return filePath;
+  } catch {
+    try { fs.rmSync(filePath, { force: true }); } catch { /* ignore cleanup error */ }
+    return null;
+  }
+}
+
 export function buildAuthenticatedInnerTubeHeaders(
   account?: SavedYouTubeAccount | null
 ): Record<string, string> {
@@ -129,7 +180,7 @@ export async function innerTubePost<T = any>(
     client: {
       clientName: 'WEB_REMIX',
       clientVersion: YTM_CLIENT_VERSION,
-      hl: 'ru',
+      hl: 'en',
       gl: 'US',
       ...(acc?.visitorData ? { visitorData: acc.visitorData } : {}),
     },
@@ -369,6 +420,10 @@ export async function fetchYouTubeLikedSongs(): Promise<PersistedTrack[]> {
     for (const r of renderers) {
       const t = parseMusicResponsiveItem(r);
       if (t && !seen.has(t.id)) {
+        // VLLM usually supplies only newest-first order. Leave missing dates
+        // unset so the database can reuse first-seen times or estimate by rank.
+        const ts = parseAddedAt(r.addedAt?.isoString ?? r.addedAt ?? r.added_at);
+        if (ts) t.addedAt = t.likedAt = ts;
         seen.add(t.id);
         tracks.push(t);
       }
@@ -612,7 +667,7 @@ export function setupYouTubeAuthIPC(): void {
       const authWin = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в YouTube Music — ArchiveTune Desktop',
+        title: 'Sign in to YouTube Music — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -752,7 +807,7 @@ export function setupYouTubeAuthIPC(): void {
         }
         if (!finished) {
           finished = true;
-          resolve({ ok: false, error: 'Окно входа YouTube Music было закрыто.' });
+          resolve({ ok: false, error: 'YouTube Music sign-in window was closed.' });
         }
       });
 

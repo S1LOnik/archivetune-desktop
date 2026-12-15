@@ -425,6 +425,117 @@ test('two phones see each other and transfer playback between phones and desktop
   a.close();
 });
 
+test('Connect live sync coalesces queue, lyrics and volume and interops with legacy peers', async (t) => {
+  const tmpDir = makeTempDir();
+  const port = await getFreePort();
+  const onLiveSync = t.mock.fn();
+  const server = new ConnectServer(tmpDir, new StatsStore(tmpDir, 'desktop-test'), { onLiveSync });
+  const sockets = [];
+  t.after(() => {
+    for (const socket of sockets) socket.close();
+    server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+  await server.updateSettings({ enabled: true, port });
+  const { deviceId: desktopId, pairingPin } = server.getStatus();
+  const base = `http://127.0.0.1:${port}`;
+  const websocketUrl = `ws://127.0.0.1:${port}/ws/connect`;
+  const first = { id: 'song-a', title: 'First', artist: 'Artist', source: 'youtube', durationMs: 120_000 };
+  const second = { ...first, id: 'song-b', title: 'Second' };
+  const playback = {
+    currentTrack: first, positionMs: 13_000, updatedAtMs: Date.now(), isPlaying: true, queue: [first],
+    currentIndex: 0, volume: 0.6, repeatMode: 'off', shuffle: false,
+  };
+  server.updateDesktopState(playback);
+
+  async function connect(deviceId, platform, liveSync, playbackState) {
+    const identity = { deviceId, deviceName: deviceId, platform };
+    const response = await fetch(`${base}/api/connect/pair`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...identity, pin: pairingPin }),
+    });
+    assert.equal(response.status, 200);
+    const { authToken } = await response.json();
+    const peer = await connectWs(`${websocketUrl}?token=${authToken}`);
+    sockets.push(peer);
+    peer.sendJson({
+      type: 'hello', protocolVersion: 1, ...identity, capabilities: liveSync ? { liveSync } : undefined,
+      state: playbackState && { ...playbackState, ...identity },
+    });
+    const welcome = await peer.nextMessage(message => message.type === 'welcome');
+    return { ...peer, identity, welcome, authToken };
+  }
+
+  const liveUpdate = message => message.type === 'live_sync_update';
+  const phone = await connect('phone-live', 'android', true);
+  const pi = await connect('pi-live', 'desktop', true);
+  const legacyPi = await connect('pi-legacy', 'desktop', false);
+  const legacy = await connect('phone-legacy', 'android', false);
+  assert.ok(phone.welcome.liveSync);
+  assert.equal(legacy.welcome.liveSync, undefined);
+  const queue = { tracks: [first, second], currentIndex: 0 };
+  const lyrics = { trackId: first.id, offsetMs: -120, tempoRatio: 1.08, tempoMode: 'manual' };
+  const publish = (peer, sequence, patch) => peer.sendJson({
+    type: 'live_sync', sequence, patch, originPeerId: 'spoofed',
+  });
+  publish(phone, 1, { queue, volume: 0.2 });
+  publish(phone, 2, { lyrics, volume: 0.45 });
+  publish(phone, 1, { volume: 0.1 });
+  const update = await pi.nextMessage(message => liveUpdate(message) && message.originPeerId === phone.identity.deviceId);
+  assert.equal(update.patch.volume, 0.45);
+  assert.deepEqual(update.patch.lyrics, lyrics);
+  assert.deepEqual(update.patch.queue.tracks.map(track => track.id), [first.id, second.id]);
+  assert.deepEqual(onLiveSync.mock.calls.at(-1).arguments, [update]);
+  const oldState = await legacy.nextMessage(message => message.type === 'state_update' && message.state.volume === 0.45);
+  assert.equal(oldState.state.deviceId, desktopId);
+  assert.deepEqual(oldState.state.queue.map(track => track.id), [first.id, second.id]);
+  assert.equal(oldState.state.positionMs, playback.positionMs);
+
+  publish(pi, 1, update.patch);
+  await assert.rejects(phone.nextMessage(message => liveUpdate(message) && message.revision >= update.revision, 220), /Timed out/);
+  assert.equal(onLiveSync.mock.calls.length, 1);
+  const late = await connect('late-pi', 'desktop', true);
+  assert.deepEqual(late.welcome.liveSync, { revision: update.revision, patch: update.patch });
+
+  legacy.sendJson({ type: 'state_update', state: { ...playback, ...legacy.identity, isActive: true, volume: 0.3 } });
+  const legacyEdit = await pi.nextMessage(message => liveUpdate(message) && message.originPeerId === legacy.identity.deviceId);
+  assert.equal(legacyEdit.patch.volume, 0.3);
+  assert.ok(legacyEdit.revision > update.revision);
+  assert.equal(server.getStatus().activeDeviceId, legacy.identity.deviceId);
+  server.updateDesktopLiveSync({ volume: 0.8 });
+  const volumeCommand = await legacy.nextMessage(message => message.type === 'command' && message.action === 'set_volume');
+  assert.equal(volumeCommand.value, 0.8);
+  const fromDesktop = await pi.nextMessage(message => liveUpdate(message) && message.originPeerId === desktopId && message.patch.volume === 0.8);
+  assert.ok(fromDesktop.revision > legacyEdit.revision);
+  legacy.sendJson({ type: 'state_update', state: { ...playback, ...legacy.identity, isActive: true, volume: 0.8 } });
+  await assert.rejects(pi.nextMessage(message => liveUpdate(message) && message.revision > fromDesktop.revision, 220), /Timed out/);
+  await assert.rejects(legacy.nextMessage(liveUpdate, 100), /Timed out/);
+  assert.equal(legacyPi.welcome.liveSync, undefined);
+  const stateResponse = await fetch(`${base}/api/connect/state`, { headers: { Authorization: `Bearer ${legacyPi.authToken}` } });
+  assert.equal(stateResponse.status, 200);
+  const state = await stateResponse.json();
+  assert.equal(state.states[legacy.identity.deviceId].volume, 0.8);
+
+  const takeover = await connect('legacy-takeover', 'android', false, {
+    ...playback, currentTrack: second, queue: [second], isActive: true, volume: 0.55,
+  });
+  const initialState = await pi.nextMessage(message => liveUpdate(message) &&
+    message.originPeerId === takeover.identity.deviceId);
+  assert.equal(takeover.welcome.activeDeviceId, takeover.identity.deviceId);
+  assert.equal(initialState.patch.volume, 0.55);
+  assert.deepEqual(initialState.patch.queue.tracks.map(track => track.id), [second.id]);
+
+  takeover.sendJson({
+    type: 'transfer_request', transferId: 'legacy-fresh-snapshot', fromDeviceId: takeover.identity.deviceId,
+    targetDeviceId: pi.identity.deviceId, playImmediately: true,
+    snapshot: { ...playback, ...takeover.identity, queue: [first, second], isActive: true, volume: 0.7 },
+  });
+  const handoff = await pi.nextMessage(message => message.type === 'assume_playback' &&
+    message.transferId === 'legacy-fresh-snapshot');
+  assert.equal(handoff.snapshot.volume, 0.7);
+  assert.deepEqual(handoff.snapshot.queue.map(track => track.id), [first.id, second.id]);
+});
+
 test('ConnectServer cleans up stale sockets on rapid reconnect without duplicate device entries', (t) => {
   const tmpDir = makeTempDir();
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
@@ -543,4 +654,168 @@ test('getLocalAddresses prioritizes physical LAN RFC1918 over VPN/CGNAT and virt
   assert.equal(vpnOnly.length, 1);
   assert.equal(vpnOnly[0].address, '100.126.154.26');
   assert.equal(vpnOnly[0].isTailscale, true);
+});
+
+async function transaction(t, local = false) {
+  const dir = makeTempDir();
+  const pause = t.mock.fn();
+  const assume = t.mock.fn();
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'), {
+    onPauseForHandoff: pause, onAssumePlayback: assume,
+    localCopy: async () => ({ id: 'song', hash: 'a'.repeat(64) }),
+  });
+  t.after(() => { server.stop(); fs.rmSync(dir, { recursive:true, force:true }); });
+  const track = { id:'song', title:'Song', artist:'Artist', durationMs:90000,
+    source: local ? 'local' : 'youtube' };
+  const state = { currentTrack:track, positionMs:1000, updatedAtMs:Date.now(), isPlaying:true,
+    queue:[track], currentIndex:0, volume:1, repeatMode:'off', shuffle:false };
+  server.updateDesktopState(state);
+  const messages = [];
+  const phone = { id:'socket', auth:{deviceId:'phone',deviceName:'Phone',platform:'android'},
+    socket:{destroyed:false,writable:true},sendJson:msg=>{ messages.push(msg); return true; },close(){} };
+  server.handleWsConnection(phone);
+  server.handleWsMessage(phone,{type:'hello',capabilities:{transactionalHandoff:true}});
+  const result = server.awaitDesktopTransfer('phone',true);
+  if (local) await server.desktopHash.pending;
+  const prepare = messages.find(m=>m.type==='handoff' && m.phase==='prepare');
+  const reply = (phase,extra={})=>server.handleWsMessage(phone,phase==='state_update'
+    ? { type:phase,...extra } : {...prepare,snapshot:null,phase,...extra});
+  return { server, messages, reply, pause, result, state, phone, assume, prepare };
+}
+
+test('transactional transfer only pauses after a matching, on-time started', async t => {
+  let now = Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const { server, messages, reply, pause, result, state } = await transaction(t);
+  reply('started');
+  reply('ready');
+  reply('ready');
+  reply('state_update',{state:{...state,isActive:true}});
+  assert.equal(messages.filter(m=>m.phase==='commit').length,1);
+  now = messages.find(m=>m.phase==='commit').startAtMs;
+  reply('started',{transferId:'wrong'});
+  assert.equal(pause.mock.callCount(),0);
+  reply('started');
+  reply('started');
+  assert.equal((await result).ok,true);
+  assert.equal(server.getStatus().activeDeviceId,'phone');
+  assert.equal(pause.mock.callCount(),1);
+});
+
+for (const reason of ['failed','timeout','disconnect','hash','pause']) {
+  test('transaction rolls back without pausing or restarting source on '+reason, async t => {
+    t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+    const { server, messages, reply, pause, result, state, phone } = await transaction(t,reason==='hash');
+    if (reason==='failed') reply('rollback');
+    else if (reason==='pause') server.updateDesktopState({...state,isPlaying:false});
+    else if (reason==='disconnect') server.handleWsDisconnect(phone);
+    else reply('ready',reason==='hash'?{contentHash:'b'.repeat(64)}:{});
+    if (reason==='timeout') t.mock.timers.tick(10001);
+    reply('started');
+    assert.equal((await result).ok,false);
+    assert.ok(messages.some(m=>m.phase==='rollback'));
+    assert.equal(pause.mock.callCount(),0);
+    const status = server.getStatus();
+    assert.equal(status.activeDeviceId,status.deviceId);
+    assert.equal(status.states[status.deviceId].isPlaying,reason!=='pause');
+  });
+}
+
+test('v2 desktop target enforces the lease and waits for matching playback', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const { server, messages, phone, state, assume, prepare, reply, result } = await transaction(t);
+  const welcome = messages.find(m => m.type === 'welcome');
+  assert.equal(welcome.protocolVersion, 2);
+  assert.equal(welcome.capabilities.transactionalHandoff, true);
+  assert.ok(prepare.expiresAtMs - Date.now() <= 10000);
+  reply('ready');
+  t.mock.timers.tick(prepare.startAtMs - Date.now());
+  reply('started');
+  assert.equal((await result).ok, true);
+  server.updateDesktopState({...state,isPlaying:false});
+  const send = msg => server.handleWsMessage(phone,msg);
+  send({type:'state_update',state:{...state,isActive:true}});
+  send({type:'offline_plan',version:1,readyMs:125000,decisions:[]});
+  assert.equal(server.getStatus().states.phone.offlineReadyMinutes,2);
+  const frame = {...prepare, transferId:'back', fromDeviceId:'phone', targetDeviceId:welcome.activeDeviceId,
+    startAtMs:Date.now()+500, expiresAtMs:Date.now()+5000, snapshot:state};
+  send({...frame,expiresAtMs:Date.now()+10001});
+  assert.ok(messages.some(m => m.transferId==='back' && m.phase==='rollback'));
+  send(frame);
+  assert.ok(messages.some(m => m.transferId==='back' && m.phase==='ready'));
+  send({...frame,phase:'commit',snapshot:null});
+  t.mock.timers.tick(499);
+  assert.equal(assume.mock.callCount(),0);
+  t.mock.timers.tick(1);
+  assert.equal(assume.mock.callCount(),1);
+  assert.equal(server.getStatus().activeDeviceId,'phone');
+  server.updateDesktopState(state);
+  assert.ok(messages.some(m => m.transferId==='back' && m.phase==='started'));
+  assert.equal(server.getStatus().activeDeviceId,welcome.activeDeviceId);
+});
+
+test('Android local transfer to Desktop resolves contentHash against the indexed copy', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  const {server, prepare, reply, result, state, phone, assume, messages} = await transaction(t,true);
+  assert.equal(prepare.contentHash,'a'.repeat(64));
+  assert.equal('sha256' in prepare.snapshot.currentTrack,false);
+  reply('ready',{startAtMs:prepare.startAtMs+1});
+  assert.equal(messages.some(m=>m.phase==='commit'),false);
+  reply('ready');
+  t.mock.timers.tick(prepare.startAtMs-Date.now());
+  reply('started');
+  assert.equal((await result).ok,true);
+  server.updateDesktopState({...state,isPlaying:false});
+  const remoteTrack = {...state.currentTrack,id:'android-library-id'};
+  const snapshot = {...state,currentTrack:remoteTrack,queue:[remoteTrack]};
+  server.handleWsMessage(phone,{type:'transfer_request',transferId:'local-back',
+    fromDeviceId:'phone',targetDeviceId:prepare.fromDeviceId,snapshot,playImmediately:true,
+    contentHash:prepare.contentHash});
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(4000);
+  assert.equal(assume.mock.calls[0].arguments[0].snapshot.currentTrack.id,'song');
+  server.updateDesktopState(state);
+  assert.ok(messages.some(m=>m.phase==='started' && m.transferId==='local-back'));
+});
+
+test('pairing replaces offline namesakes only on the same platform and persists the change', (t) => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'));
+  server.registerPairedDevice('old', 'Phone', 'android');
+  server.registerPairedDevice('other', 'Tablet', 'android');
+  server.registerPairedDevice('desktop', 'Phone', 'desktop');
+  server.registerPairedDevice('new', 'Phone', 'android');
+
+  const restored = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'));
+  assert.deepEqual(restored.getStatus().pairedDevices.map(d => d.deviceId), ['other', 'desktop', 'new']);
+});
+
+test('Connect keeps online namesakes, hides offline duplicates and prunes them on reconnect', (t) => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'));
+  const connect = (deviceId, id) => {
+    const client = {
+      id, auth: { deviceId, deviceName: 'Phone', platform: 'android' },
+      socket: { destroyed: false, writable: true },
+      sendJson: () => true, close: t.mock.fn(),
+    };
+    server.handleWsConnection(client);
+    return client;
+  };
+  const phones = () => server.getStatus().devices.filter(d => d.platform === 'android').map(d => d.deviceId);
+  server.registerPairedDevice('first', 'Phone', 'android');
+  const first = connect('first', 'a');
+  server.registerPairedDevice('second', 'Phone', 'android');
+  const second = connect('second', 'b');
+  assert.deepEqual(phones(), ['first', 'second']);
+  assert.equal(server.getStatus().pairedDevices.length, 2);
+
+  server.handleWsDisconnect(first);
+  assert.deepEqual(phones(), ['second']);
+  server.handleWsDisconnect(second);
+  assert.deepEqual(phones(), ['first', 'second']);
+  connect('second', 'c');
+  assert.deepEqual(server.getStatus().pairedDevices.map(d => d.deviceId), ['second']);
 });

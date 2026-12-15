@@ -1,3 +1,4 @@
+import { resolveVisualizerColor } from '../lib/visualizerColor';
 import React, { useEffect, useRef } from 'react';
 import { usePlayerStore, useUIStore } from '../store';
 import {
@@ -64,10 +65,11 @@ export default function VisualizerCanvas({
           );
 
           if (frame) {
-            const primary =
+            const primary = resolveVisualizerColor(ctx,
               getComputedStyle(document.documentElement)
                 .getPropertyValue('--md-primary')
-                .trim() || seedColor || '#cbb9f5';
+                .trim() || seedColor
+            );
 
             if (variant === 'mini' || visualizerMode === 'bars') {
               drawBars(ctx, w, h, frame.bands, frame.peaks, primary, variant === 'mini');
@@ -97,8 +99,8 @@ export default function VisualizerCanvas({
   return (
     <canvas
       ref={canvasRef}
-      className={className}
-      aria-label="Rust WASM Audio Visualizer"
+      className={`pointer-events-none ${className}`}
+      aria-hidden="true"
     />
   );
 }
@@ -118,8 +120,8 @@ function drawBars(
   const radius = Math.min(3, barW / 2);
 
   const grad = ctx.createLinearGradient(0, h, 0, 0);
-  grad.addColorStop(0, `${color}55`);
-  grad.addColorStop(0.6, `${color}cc`);
+  grad.addColorStop(0, `color-mix(in srgb, ${color} 33%, transparent)`);
+  grad.addColorStop(0.6, `color-mix(in srgb, ${color} 80%, transparent)`);
   grad.addColorStop(1, color);
 
   for (let i = 0; i < n; i++) {
@@ -135,7 +137,7 @@ function drawBars(
 
     if (!compact) {
       const peakY = Math.max(1, h - peaks[i] * (h - 6) - 2);
-      ctx.fillStyle = `${color}ee`;
+      ctx.fillStyle = color;
       ctx.fillRect(x, peakY, barW, 2);
     }
   }

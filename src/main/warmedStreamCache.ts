@@ -4,12 +4,14 @@ export interface TrackKeyInput {
 }
 
 export interface WarmedStreamResult {
+  qualityTier?: import('../shared/smartAutoQuality').QualityStatus['tier'];
   streamUrl: string | null;
   spotifyId?: string;
   headers?: Record<string, string>;
   actualSource: string;
   originalSource: string;
   qualityLabel: string;
+  codec?: string;
   lossless: boolean;
   switched: boolean;
   switchedReason?: string;

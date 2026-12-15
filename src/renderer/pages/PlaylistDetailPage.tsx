@@ -37,7 +37,7 @@ export default function PlaylistDetailPage() {
       .finally(() => setLoading(false));
   }, [decodedId, Boolean(localPlaylist)]);
 
-  const title = localPlaylist?.name || remoteData?.title || 'Плейлист';
+  const title = localPlaylist?.name || remoteData?.title || 'Playlist';
   const subtitle = localPlaylist?.description || remoteData?.author || '';
   const thumbnail = localPlaylist?.thumbnail || remoteData?.thumbnail;
   const tracks = localPlaylist?.tracks || remoteData?.tracks || [];
@@ -45,7 +45,7 @@ export default function PlaylistDetailPage() {
   const handleExport = async (fmt: 'm3u8' | 'json') => {
     if (!localPlaylist) return;
     const res = await window.electronAPI?.playlists?.export(localPlaylist.id, fmt);
-    if (res?.ok) pushToast(`Экспортировано: ${res.filePath}`, 'info');
+    if (res?.ok) pushToast(`Exported: ${res.filePath}`, 'info');
   };
 
   const handleAddTag = () => {
@@ -57,7 +57,7 @@ export default function PlaylistDetailPage() {
   };
 
   if (loading) {
-    return <div className="p-8 text-sm text-on-surface-variant">Загрузка плейлиста...</div>;
+    return <div className="p-8 text-sm text-on-surface-variant">Loading playlist...</div>;
   }
 
   return (
@@ -66,7 +66,7 @@ export default function PlaylistDetailPage() {
         onClick={() => navigate(-1)}
         className="text-xs font-semibold text-on-surface-variant hover:text-on-surface flex items-center gap-1.5"
       >
-        <ArrowLeft size={15} /> Назад
+        <ArrowLeft size={15} /> Back
       </button>
 
       <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container rounded-3xl p-6  ">
@@ -79,12 +79,12 @@ export default function PlaylistDetailPage() {
         </div>
         <div className="space-y-2 flex-1 min-w-0">
           <span className="text-[11px] font-bold uppercase tracking-widest text-primary">
-            Плейлист
+            Playlist
           </span>
           <h1 className="text-2xl sm:text-3xl font-black text-on-surface">{title}</h1>
           <p className="text-xs text-on-surface-variant">
             {subtitle ? `${subtitle} • ` : ''}
-            {tracks.length} треков
+            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
           </p>
 
           {localPlaylist && (
@@ -101,7 +101,7 @@ export default function PlaylistDetailPage() {
                 value={newTag}
                 onChange={(e) => setNewTag(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
-                placeholder="+ тег"
+                placeholder="+ tag"
                 className="px-2 py-0.5 text-[11px] rounded-full bg-surface-container-high text-on-surface w-20 outline-none"
               />
             </div>
@@ -113,7 +113,7 @@ export default function PlaylistDetailPage() {
                 onClick={() => void playFromQueue(tracks, 0)}
                 className="px-5 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 shadow-lg"
               >
-                <Play size={15} /> Воспроизвести
+                <Play size={15} /> Play
               </button>
             )}
             {!localPlaylist && remoteData && (
@@ -130,11 +130,11 @@ export default function PlaylistDetailPage() {
                     tracks,
                     updatedAt: Date.now(),
                   });
-                  pushToast(`Плейлист "${title}" сохранён в библиотеку`, 'info');
+                  pushToast(`Playlist "${title}" saved to library`, 'info');
                 }}
                 className="px-4 py-2.5 rounded-2xl bg-surface-container-high text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <Plus size={14} /> Сохранить
+                <Plus size={14} /> Save
               </button>
             )}
             {localPlaylist && (
@@ -157,11 +157,67 @@ export default function PlaylistDetailPage() {
         </div>
       </div>
 
+      {tracks.length > 0 && <TripPreview key={decodedId} id={decodedId} tracks={tracks} />}
       <div className="space-y-1">
         {tracks.map((t, i) => (
           <TrackRow key={`${t.id}_${i}`} track={t} index={i} showIndex queue={tracks} />
         ))}
       </div>
     </div>
+  );
+}
+
+function TripPreview({ id, tracks }: { id: string; tracks: Track[] }) {
+  const cache = window.electronAPI?.playbackCache;
+  const [minutes, setMinutes] = useState(45);
+  const [budget, setBudget] = useState(500);
+  const [pinned, setPinned] = useState<boolean>();
+  const [plan, setPlan] = useState<ReturnType<typeof import('../../main/tripPack').previewTripPack>>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    void cache?.isPinned(id).then(setPinned).catch(() => setError('Could not read mix pins.'));
+  }, [cache, id]);
+  if (!cache) return null;
+  const titles = new Map(tracks.map(track => [track.id, track.title]));
+  const pin = async () => {
+    try {
+      await cache.pinMix(id, pinned ? [] : tracks.map(track => track.id));
+      setPinned(!pinned);
+      setError('');
+    } catch { setError('Could not change mix pins.'); }
+  };
+  return (
+    <details className="mb-4 rounded-xl bg-surface-container-high p-4 text-xs">
+      <summary className="cursor-pointer font-semibold">Offline Trip Pack{pinned ? ' · Pinned mix' : ''}</summary>
+      <p className="my-3">Pin this mix to keep cached tracks through cleanup. Preview estimates missing copies at the listed bitrate or 256 kbps. Manual downloads use no temporary space.</p>
+      <form className="flex flex-wrap gap-4 items-center" onSubmit={async event => {
+        event.preventDefault();
+        try {
+          setPlan(await cache.previewTrip({
+            targetMinutes: minutes, byteCap: budget * 1024 ** 2,
+            tracks: tracks.map((track, i) => ({
+              id: track.id, duration: track.duration, priority: -i,
+              bytes: Math.ceil(track.duration * (track.bitrate || 256) * 125),
+            })),
+          }));
+          setError('');
+        } catch { setError('Could not preview this budget.'); }
+      }}>
+        <label>Minutes <input className="w-20 rounded bg-surface p-2" type="number" required min={1} value={minutes}
+          onChange={event => { setMinutes(Number(event.target.value)); setPlan(undefined); }} /></label>
+        <label>MiB <input className="w-20 rounded bg-surface p-2" type="number" required min={0} value={budget}
+          onChange={event => { setBudget(Number(event.target.value)); setPlan(undefined); }} /></label>
+        <button className="font-bold text-primary">Preview</button>
+        <button type="button" className="font-bold text-primary" disabled={pinned === undefined} onClick={pin}>
+          {pinned ? 'Unpin mix' : 'Pin mix'}
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {plan && <>
+        <p className="my-3 font-semibold">{plan.readyMinutes.toFixed(1)} min ready · {plan.minutes.toFixed(1)} min planned · {(plan.bytes / 1024 ** 2).toFixed(1)} MiB temporary · {plan.downloads.length} downloads needed</p>
+        <ul className="max-h-52 overflow-auto">{plan.rows.map((row, i) =>
+          <li className="py-1" key={i}>{titles.get(row.id)} · {row.included ? 'Include' : 'Skip'} · {row.reason.replaceAll('-', ' ')}</li>)}</ul>
+      </>}
+    </details>
   );
 }

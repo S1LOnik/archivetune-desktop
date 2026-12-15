@@ -19,14 +19,14 @@ import {
 import { useAccountsStore, usePlayerStore, useUIStore } from '../store';
 
 const NAV_ITEMS = [
-  { icon: Home, label: 'Главная', path: '/home' },
-  { icon: Compass, label: 'Обзор', path: '/explore' },
-  { icon: Search, label: 'Поиск', path: '/search' },
-  { icon: Library, label: 'Медиатека', path: '/library' },
-  { icon: PlugZap, label: 'Интеграции', path: '/integrations' },
-  { icon: Users, label: 'Вместе', path: '/together' },
-  { icon: BarChart3, label: 'Статистика', path: '/stats' },
-  { icon: Settings, label: 'Настройки', path: '/settings' },
+  { icon: Home, label: 'Home', path: '/home' },
+  { icon: Compass, label: 'Explore', path: '/explore' },
+  { icon: Search, label: 'Search', path: '/search' },
+  { icon: Library, label: 'Library', path: '/library' },
+  { icon: PlugZap, label: 'Integrations', path: '/integrations' },
+  { icon: Users, label: 'Together', path: '/together' },
+  { icon: BarChart3, label: 'Stats', path: '/stats' },
+  { icon: Settings, label: 'Settings', path: '/settings' },
 ];
 
 export default function Sidebar() {
@@ -59,7 +59,7 @@ export default function Sidebar() {
         type="button"
         onClick={() => navigate('/integrations')}
         className="mx-3 mb-3 px-3 py-2 rounded-2xl bg-surface-container-high/60 hover:bg-surface-container-highest/80 flex items-center justify-between cursor-pointer transition-all shadow-sm"
-        aria-label="Подключения к музыкальным сервисам"
+        aria-label="Music service connections"
       >
         <div className="flex items-center gap-1.5 text-[10px] font-bold">
           <span
@@ -90,12 +90,12 @@ export default function Sidebar() {
               spotifyConnected || ytmConnected || scConnected ? 'bg-emerald-400' : 'bg-neutral-500'
             }`}
           />
-          {spotifyConnected || ytmConnected || scConnected ? 'Подключены' : 'Нет подключений'}
+          {spotifyConnected || ytmConnected || scConnected ? 'Connected' : 'Not connected'}
         </span>
       </button>
 
       {/* Navigation */}
-      <nav aria-label="Основная навигация" className="flex-1 overflow-y-auto px-2 space-y-1">
+      <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-2 space-y-1">
         {NAV_ITEMS.map(({ icon: Icon, label, path }) => {
           const active =
             pathname === path ||
@@ -118,7 +118,7 @@ export default function Sidebar() {
               </span>
               {path === '/settings' && update?.available && (
                 <span className="rounded-full bg-primary/20 p-1.5 text-primary"
-                  title={`Доступно обновление ${update.release?.version}`} aria-label="Доступно обновление">
+                  title={`Update ${update.release?.version} available`} aria-label="Update available">
                   <Download size={13} aria-hidden="true" />
                 </span>
               )}
@@ -141,7 +141,7 @@ export default function Sidebar() {
           }`}
         >
           <span className="flex items-center gap-2">
-            <ListMusic size={15} /> Очередь
+            <ListMusic size={15} /> Queue
           </span>
           <span className="px-1.5 py-0.5 rounded-full bg-surface-container-highest text-[10px] font-bold">{queueLen}</span>
         </motion.button>
