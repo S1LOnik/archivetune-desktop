@@ -132,8 +132,13 @@ function AppContent() {
     void hydrateStoresFromDatabase();
   }, []);
 
-  const { dynamicColorFromArt, seedColor, setActiveArtColor } = useUIStore(useShallow(
-    ({ dynamicColorFromArt, seedColor, setActiveArtColor }) => ({ dynamicColorFromArt, seedColor, setActiveArtColor }),
+  const { themeColorSource, seedColor, setActiveArtColor, setWallpaperPalette } = useUIStore(useShallow(
+    ({ themeColorSource, seedColor, setActiveArtColor, setWallpaperPalette }) => ({
+      themeColorSource,
+      seedColor,
+      setActiveArtColor,
+      setWallpaperPalette,
+    }),
   ));
   const thumbnail = currentTrack?.thumbnail;
 
@@ -171,7 +176,26 @@ function AppContent() {
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsPolicy, waybarLyricsActive]);
 
   useEffect(() => {
-    if (!dynamicColorFromArt) return;
+    const desktopApi = window.electronAPI?.desktop;
+    if (!desktopApi?.onWallpaperThemeChanged) return;
+    return desktopApi.onWallpaperThemeChanged((palette) => {
+      setWallpaperPalette(palette);
+    });
+  }, [setWallpaperPalette]);
+
+  useEffect(() => {
+    if (themeColorSource !== 'wallpaper') return;
+    const desktopApi = window.electronAPI?.desktop;
+    if (!desktopApi?.getWallpaperTheme) return;
+    let cancelled = false;
+    void desktopApi.getWallpaperTheme().then((palette) => {
+      if (!cancelled) setWallpaperPalette(palette);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [themeColorSource, setWallpaperPalette]);
+
+  useEffect(() => {
+    if (themeColorSource !== 'song') return;
     if (!thumbnail) {
       setActiveArtColor(null);
       return;
@@ -183,7 +207,7 @@ function AppContent() {
       if (!cancelled) setActiveArtColor(null);
     });
     return () => { cancelled = true; };
-  }, [thumbnail, seedColor, dynamicColorFromArt, setActiveArtColor]);
+  }, [thumbnail, seedColor, themeColorSource, setActiveArtColor]);
 
   return (
     <div className="app-shell relative isolate flex flex-col h-full bg-surface text-on-surface overflow-hidden select-none">

@@ -1,6 +1,7 @@
 import type { LyricsFetchResult } from '../types/electron';
 import { LYRICS_ARCHIVE_SOURCE } from '../../shared/lyricsArchiveConfig';
 import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
+import { resolveEffectiveThemeColor } from '../../shared/themeColorSource';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   X,
@@ -166,9 +167,11 @@ export default function NowPlayingOverlay() {
     setSourceSwitcherTrack,
     setAuditTarget,
     seedColor,
-    dynamicColorFromArt,
+    themeColorSource,
     activeArtColor,
     activeArtGradientColors,
+    wallpaperColor,
+    wallpaperGradientColors,
     theme,
   } = useUIStore();
 
@@ -441,9 +444,16 @@ export default function NowPlayingOverlay() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const activeColor = (dynamicColorFromArt && activeArtColor) || seedColor || '#cbb9f5';
+    const { color: activeColor, gradients: activeGradients } = resolveEffectiveThemeColor({
+      themeColorSource,
+      seedColor,
+      activeArtColor,
+      activeArtGradientColors,
+      wallpaperColor,
+      wallpaperGradientColors,
+    });
     const activeRgb = hexToRgb(activeColor);
-    const backdrop = generateMaterialYouScheme(activeColor, theme, activeArtGradientColors);
+    const backdrop = generateMaterialYouScheme(activeColor, theme, activeGradients);
     const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
     grad.addColorStop(0, backdrop.backdropTop);
     grad.addColorStop(0.5, backdrop.backdropMid);

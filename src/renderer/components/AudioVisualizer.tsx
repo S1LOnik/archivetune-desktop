@@ -1,3 +1,4 @@
+import { resolveEffectiveThemeColor } from '../../shared/themeColorSource';
 import { resolveVisualizerColor } from '../lib/visualizerColor';
 import React, { memo, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -18,13 +19,36 @@ export default memo(function AudioVisualizer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const animate = !useInterfaceMotionReduced() && isPlaying;
-  const { visualizerEnabled, visualizerStyle, seedColor, activeArtColor, dynamicColorFromArt } =
-    useUIStore(useShallow(({ visualizerEnabled, visualizerStyle, seedColor, activeArtColor, dynamicColorFromArt }) => ({
-      visualizerEnabled, visualizerStyle, seedColor, activeArtColor, dynamicColorFromArt,
-    })));
+  const {
+    visualizerEnabled,
+    visualizerStyle,
+    seedColor,
+    activeArtColor,
+    wallpaperColor,
+    themeColorSource,
+  } = useUIStore(useShallow(({
+    visualizerEnabled,
+    visualizerStyle,
+    seedColor,
+    activeArtColor,
+    wallpaperColor,
+    themeColorSource,
+  }) => ({
+    visualizerEnabled,
+    visualizerStyle,
+    seedColor,
+    activeArtColor,
+    wallpaperColor,
+    themeColorSource,
+  })));
 
   const activeStyle = styleOverride ?? visualizerStyle;
-  const themeColor = (dynamicColorFromArt && activeArtColor) || seedColor;
+  const { color: themeColor } = resolveEffectiveThemeColor({
+    themeColorSource,
+    seedColor,
+    activeArtColor,
+    wallpaperColor,
+  });
 
   useEffect(() => {
     if (!visualizerEnabled) return;

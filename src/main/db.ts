@@ -1,5 +1,10 @@
 import type { LyricsProvider } from '../shared/lyricsPriority';
 import type { DownloadFormat } from '../shared/downloadAudio';
+import {
+  DEFAULT_THEME_COLOR_SOURCE,
+  resolveThemeColorSource,
+  type ThemeColorSource,
+} from '../shared/themeColorSource';
 /**
  * db.ts — Persistent Database & State Engine for ArchiveTune Desktop V2
  *
@@ -134,6 +139,7 @@ export interface RecognitionHistoryItem {
 export interface AppSettings {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  themeColorSource: ThemeColorSource;
   dynamicColorFromArt: boolean;
   uiScale: number;
   playerStyle: PlayerStyleId;
@@ -304,6 +310,7 @@ export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   seedColor: '#cbb9f5',
+  themeColorSource: DEFAULT_THEME_COLOR_SOURCE,
   dynamicColorFromArt: true,
   uiScale: 1.0,
   playerStyle: 'flamingo',
@@ -528,12 +535,15 @@ export function getDb(): DatabaseSchema {
     }
     if (fs.existsSync(jsonPath)) {
       const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+      const resolvedThemeColorSource = resolveThemeColorSource(raw.settings);
       dbCache = {
         ...DEFAULT_DB,
         ...raw,
         settings: {
           ...DEFAULT_SETTINGS,
           ...(raw.settings || {}),
+          themeColorSource: resolvedThemeColorSource,
+          dynamicColorFromArt: resolvedThemeColorSource === 'song',
           enabledSources: {
             ...DEFAULT_SETTINGS.enabledSources,
             ...(raw.settings?.enabledSources || {}),
@@ -674,9 +684,18 @@ export function pinMix(id: string, tracks: string[]): void {
 
 export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   const db = getDb();
+  const nextThemeColorSource =
+    partial.themeColorSource !== undefined || partial.dynamicColorFromArt !== undefined
+      ? resolveThemeColorSource({
+          themeColorSource: partial.themeColorSource,
+          dynamicColorFromArt: partial.dynamicColorFromArt,
+        })
+      : db.settings.themeColorSource;
   db.settings = {
     ...db.settings,
     ...partial,
+    themeColorSource: nextThemeColorSource,
+    dynamicColorFromArt: nextThemeColorSource === 'song',
     enabledSources: partial.enabledSources
       ? { ...db.settings.enabledSources, ...partial.enabledSources }
       : db.settings.enabledSources,

@@ -4,6 +4,7 @@ import type { DownloadFormat, DownloadedAudio } from '../../shared/downloadAudio
 import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 import type { UpdateState } from '../../shared/desktopUpdater';
+import type { ThemeColorSource, WallpaperPalette } from '../../shared/themeColorSource';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
@@ -198,6 +199,7 @@ export interface LyricsFetchResult {
 export interface AppSettings {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  themeColorSource: ThemeColorSource;
   dynamicColorFromArt: boolean;
   uiScale: number;
   playerStyle: PlayerStyleId;
@@ -328,6 +330,8 @@ declare global {
         listenBrainzScrobble: (trackInfo: object) => Promise<{ ok: boolean }>;
         toggleLocalApi: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
         readArtworkThumbnail: (imageUrl: string) => Promise<string | null>;
+        getWallpaperTheme: () => Promise<WallpaperPalette>;
+        onWallpaperThemeChanged: (cb: (palette: WallpaperPalette) => void) => () => void;
         setCloseToTray: (enabled: boolean) => Promise<{ ok: boolean }>;
         setWaybarExport: (enabled: boolean) => Promise<{ ok: boolean }>;
         getLyricsDemand: () => Promise<boolean>;
