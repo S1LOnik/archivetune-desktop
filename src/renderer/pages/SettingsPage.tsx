@@ -123,8 +123,9 @@ export default function SettingsPage() {
     setTheme,
     seedColor,
     setSeedColor,
-    dynamicColorFromArt,
-    setDynamicColorFromArt,
+    themeColorSource,
+    setThemeColorSource,
+    wallpaperPaletteSource,
     uiScale,
     setUiScale,
     playerStyle,
@@ -737,31 +738,75 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high">
-            <div data-setting="dynamic">
-              <span className="text-sm font-semibold text-on-surface">Colors from artwork</span>
-              <p className="text-xs text-on-surface-variant">Updates UI accent color when tracks change</p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-3 rounded-xl bg-surface-container-high">
+            <div data-setting="dynamic" className="min-w-0">
+              <span className="text-sm font-semibold text-on-surface">Theme color source</span>
+              <p className="text-xs text-on-surface-variant">
+                {themeColorSource === 'wallpaper'
+                  ? wallpaperPaletteSource === 'caelestia'
+                    ? 'Syncs with your desktop wallpaper palette (Caelestia scheme)'
+                    : wallpaperPaletteSource === 'pywal'
+                      ? 'Syncs with your desktop wallpaper palette (pywal colors)'
+                      : 'Syncs with your desktop wallpaper palette (default fallback accent)'
+                  : themeColorSource === 'song'
+                    ? 'Updates UI accent color from the currently playing track artwork'
+                    : 'Uses the manual accent seed color selected below'}
+              </p>
             </div>
-            <button
-              aria-pressed={dynamicColorFromArt}
-              onClick={() => setDynamicColorFromArt(!dynamicColorFromArt)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
-                dynamicColorFromArt ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
-              }`}
+            <div
+              role="group"
+              aria-label="Theme color source"
+              className="inline-flex shrink-0 items-center rounded-xl bg-surface-container-highest p-1 gap-1"
             >
-              {dynamicColorFromArt ? 'Automatic' : 'Manual'}
-            </button>
+              {([
+                { id: 'wallpaper', label: 'Wallpaper' },
+                { id: 'song', label: 'Song' },
+                { id: 'manual', label: 'Manual' },
+              ] as const).map((option) => {
+                const active = themeColorSource === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setThemeColorSource(option.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      active
+                        ? 'bg-primary text-on-primary shadow-sm'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div data-setting="seed">
-            <label className="text-xs font-semibold text-on-surface-variant mb-2 block">Seed color</label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-xs font-semibold text-on-surface-variant">Seed color</label>
+              {themeColorSource !== 'manual' && (
+                <span className="text-[11px] text-on-surface-variant/80">
+                  Selecting a color switches to Manual
+                </span>
+              )}
+            </div>
             <div className="flex flex-wrap gap-3">
               {SEED_COLORS.map((c) => (
                 <button
                   key={c.hex}
-                  onClick={() => setSeedColor(c.hex)}
+                  type="button"
+                  onClick={() => {
+                    setSeedColor(c.hex);
+                    if (themeColorSource !== 'manual') {
+                      setThemeColorSource('manual');
+                    }
+                  }}
                   className={`w-8 h-8 rounded-full transition-transform ${
-                    seedColor === c.hex ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-surface' : 'hover:scale-105'
+                    seedColor === c.hex && themeColorSource === 'manual'
+                      ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-surface'
+                      : 'hover:scale-105'
                   }`}
                   style={{ backgroundColor: c.hex }}
                   title={c.name}
@@ -772,7 +817,12 @@ export default function SettingsPage() {
                 aria-label="Custom seed color"
                 title="Custom seed color"
                 value={seedColor}
-                onChange={(event) => setSeedColor(event.target.value)}
+                onChange={(event) => {
+                  setSeedColor(event.target.value);
+                  if (themeColorSource !== 'manual') {
+                    setThemeColorSource('manual');
+                  }
+                }}
                 className="color-picker"
               />
             </div>

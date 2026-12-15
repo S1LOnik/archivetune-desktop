@@ -16,6 +16,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { getDb, updateSettings } from './db';
 import { getWaybarStateSnapshot, markWaybarLyricsRequested, updateWaybarLyricsSnapshot } from './waybar';
+import { readWallpaperPalette, WallpaperThemeWatcher } from './wallpaperTheme';
 
 const DISCORD_CLIENT_ID = '1219655712830816306';
 
@@ -193,13 +194,27 @@ export class DesktopIntegration {
   private lastPresence: TrackPresenceInfo | null = null;
   private lyricsTrackId = '';
   private lyricsLrc = '';
+  private wallpaperWatcher: WallpaperThemeWatcher | null = null;
 
   public init(win: BrowserWindow): void {
     this.mainWindow = win;
     this.setupGlobalShortcuts();
     this.setupMpris();
+    this.setupWallpaperWatcher();
     if (getDb().settings.discordRpc) this.discord.connect();
     if (getDb().settings.localApiEnabled) this.startLocalApiServer();
+  }
+
+  private setupWallpaperWatcher(): void {
+    this.wallpaperWatcher?.destroy();
+    this.wallpaperWatcher = new WallpaperThemeWatcher({
+      onChange: (palette) => {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.webContents.send('desktop:wallpaperThemeChanged', palette);
+        }
+      },
+    });
+    this.wallpaperWatcher.start();
   }
 
   private setupMpris(): void {
@@ -382,6 +397,9 @@ export class DesktopIntegration {
     ipcMain.handle('desktop:readArtworkThumbnail', async (_e, imageUrl: string) => {
       return readArtworkThumbnail(imageUrl);
     });
+    ipcMain.handle('desktop:getWallpaperTheme', () => {
+      return this.wallpaperWatcher ? this.wallpaperWatcher.getCurrentPalette() : readWallpaperPalette();
+    });
     ipcMain.handle('desktop:toggleLocalApi', (_e, enabled: boolean) => {
       updateSettings({ localApiEnabled: enabled });
       if (enabled) this.startLocalApiServer();
@@ -394,6 +412,8 @@ export class DesktopIntegration {
     globalShortcut.unregisterAll();
     this.discord.disconnect();
     this.stopLocalApiServer();
+    this.wallpaperWatcher?.destroy();
+    this.wallpaperWatcher = null;
   }
 }
 

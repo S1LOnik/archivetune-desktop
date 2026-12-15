@@ -40,6 +40,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('desktop:listenBrainzScrobble', trackInfo),
     toggleLocalApi: (enabled: boolean) => ipcRenderer.invoke('desktop:toggleLocalApi', enabled),
     readArtworkThumbnail: (imageUrl: string) => ipcRenderer.invoke('desktop:readArtworkThumbnail', imageUrl),
+    getWallpaperTheme: () => ipcRenderer.invoke('desktop:getWallpaperTheme'),
+    onWallpaperThemeChanged: (cb: (palette: unknown) => void) =>
+      subscribe('desktop:wallpaperThemeChanged', cb),
     setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('desktop:setCloseToTray', enabled),
     setWaybarExport: (enabled: boolean) => ipcRenderer.invoke('desktop:setWaybarExport', enabled),
     getLyricsDemand: (): Promise<boolean> => ipcRenderer.invoke('desktop:getLyricsDemand'),

@@ -32,7 +32,7 @@ export interface SettingsSearchItem {
 
 const options: [SettingsGroupId, string, string, string][] = [
   ['daily_appearance', 'seed', 'Seed Color', 'custom lavender sakura pink ocean cyan mint green amber gold ruby red violet dark sky blue'],
-  ['daily_appearance', 'dynamic', 'Colors from artwork', 'automatic manual accent dynamic cover art'],
+  ['daily_appearance', 'dynamic', 'Theme Color Source', 'wallpaper song manual caelestia pywal accent dynamic cover art'],
   ['daily_appearance', 'scale', 'Interface Scale', 'ui zoom'],
   ['daily_audio_sources', 'quality', 'Streaming Quality', 'smart auto quality bitrate adaptive bandwidth manual max data saver kbps stalls connection'],
   ['playback_presets', 'playback', 'Playback Presets', 'audio smart auto audiophile data saver dj mix custom'],

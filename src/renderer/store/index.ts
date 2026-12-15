@@ -1,5 +1,12 @@
 import type { LyricsProvider } from '../../shared/lyricsPriority';
 import type { DownloadFormat } from '../../shared/downloadAudio';
+import {
+  DEFAULT_THEME_COLOR_SOURCE,
+  resolveEffectiveThemeColor,
+  resolveThemeColorSource,
+  type ThemeColorSource,
+  type WallpaperPalette,
+} from '../../shared/themeColorSource';
 import { create } from 'zustand';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
 import type {
@@ -1006,9 +1013,13 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
 interface UIState {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  themeColorSource: ThemeColorSource;
   dynamicColorFromArt: boolean;
   activeArtColor: string | null;
   activeArtGradientColors: string[];
+  wallpaperColor: string | null;
+  wallpaperGradientColors: string[];
+  wallpaperPaletteSource: WallpaperPalette['source'] | null;
   uiScale: number;
   playerStyle: PlayerStyleId;
   ambientBackgroundBlur: boolean;
@@ -1051,8 +1062,10 @@ interface UIState {
 
   setTheme: (t: 'dark' | 'light' | 'amoled', persist?: boolean) => void;
   setSeedColor: (c: string, persist?: boolean) => void;
+  setThemeColorSource: (source: ThemeColorSource, persist?: boolean) => void;
   setDynamicColorFromArt: (enabled: boolean) => void;
   setActiveArtColor: (c: string | null, gradientColors?: string[]) => void;
+  setWallpaperPalette: (palette: WallpaperPalette | null) => void;
   setUiScale: (scale: number, persist?: boolean) => void;
   setPlayerStyle: (style: PlayerStyleId, persist?: boolean) => void;
   setAppearance: (settings: Partial<Pick<AppSettings, 'ambientBackgroundBlur' | 'compactTrackRows' | 'glassEffect' | 'reduceInterfaceMotion' | 'interfaceMotionPreset'>>, persist?: boolean) => void;
@@ -1145,6 +1158,30 @@ export function applyThemeCssVars(
 }
 
 export const useUIStore = create<UIState>((set, get) => {
+  const applyResolvedTheme = (
+    state: Pick<
+      UIState,
+      | 'theme'
+      | 'themeColorSource'
+      | 'seedColor'
+      | 'activeArtColor'
+      | 'activeArtGradientColors'
+      | 'wallpaperColor'
+      | 'wallpaperGradientColors'
+    >,
+    animate?: boolean,
+  ) => {
+    const resolved = resolveEffectiveThemeColor({
+      themeColorSource: state.themeColorSource,
+      seedColor: state.seedColor,
+      activeArtColor: state.activeArtColor,
+      activeArtGradientColors: state.activeArtGradientColors,
+      wallpaperColor: state.wallpaperColor,
+      wallpaperGradientColors: state.wallpaperGradientColors,
+    });
+    applyThemeCssVars(state.theme, resolved.color, resolved.gradients, animate ?? resolved.animate);
+  };
+
   const initialHomeLayout = loadHomeLayout();
   const applyHomeLayout = (next: HomeLayout) => {
     const saved = saveHomeLayout(next);
@@ -1158,9 +1195,13 @@ export const useUIStore = create<UIState>((set, get) => {
   return {
   theme: 'dark',
   seedColor: '#cbb9f5',
+  themeColorSource: DEFAULT_THEME_COLOR_SOURCE,
   dynamicColorFromArt: true,
   activeArtColor: null,
   activeArtGradientColors: [],
+  wallpaperColor: null,
+  wallpaperGradientColors: [],
+  wallpaperPaletteSource: null,
   uiScale: 1.0,
   playerStyle: 'flamingo',
   ambientBackgroundBlur: true,
@@ -1203,30 +1244,42 @@ export const useUIStore = create<UIState>((set, get) => {
 
   setTheme: (theme, persist = true) => {
     set({ theme });
-    const { dynamicColorFromArt, activeArtColor, activeArtGradientColors, seedColor } = get();
-    applyThemeCssVars(theme, (dynamicColorFromArt && activeArtColor) || seedColor,
-      dynamicColorFromArt ? activeArtGradientColors : []);
+    applyResolvedTheme({ ...get(), theme }, false);
     if (persist) window.electronAPI?.db?.updateSettings({ theme });
   },
 
   setSeedColor: (seedColor, persist = true) => {
     set({ seedColor });
-    const { theme, dynamicColorFromArt, activeArtColor, activeArtGradientColors } = get();
-    applyThemeCssVars(theme, (dynamicColorFromArt && activeArtColor) || seedColor,
-      dynamicColorFromArt ? activeArtGradientColors : []);
+    applyResolvedTheme({ ...get(), seedColor }, false);
     if (persist) window.electronAPI?.db?.updateSettings({ seedColor });
   },
 
-  setDynamicColorFromArt: (dynamicColorFromArt) => {
-    set({ dynamicColorFromArt, activeArtColor: null, activeArtGradientColors: [] });
-    applyThemeCssVars(get().theme, get().seedColor);
-    window.electronAPI?.db?.updateSettings({ dynamicColorFromArt });
+  setThemeColorSource: (themeColorSource, persist = true) => {
+    const dynamicColorFromArt = themeColorSource === 'song';
+    set({ themeColorSource, dynamicColorFromArt });
+    applyResolvedTheme({ ...get(), themeColorSource });
+    if (persist) {
+      window.electronAPI?.db?.updateSettings({ themeColorSource, dynamicColorFromArt });
+    }
+  },
+
+  setDynamicColorFromArt: (enabled) => {
+    get().setThemeColorSource(enabled ? 'song' : 'manual', true);
   },
 
   setActiveArtColor: (activeArtColor, activeArtGradientColors = []) => {
-    if (!get().dynamicColorFromArt) return;
     set({ activeArtColor, activeArtGradientColors });
-    applyThemeCssVars(get().theme, activeArtColor || get().seedColor, activeArtGradientColors, true);
+    if (get().themeColorSource !== 'song') return;
+    applyResolvedTheme({ ...get(), activeArtColor, activeArtGradientColors }, true);
+  },
+
+  setWallpaperPalette: (palette) => {
+    const wallpaperColor = palette?.seedColor ?? null;
+    const wallpaperGradientColors = palette?.gradientColors ?? [];
+    const wallpaperPaletteSource = palette?.source ?? null;
+    set({ wallpaperColor, wallpaperGradientColors, wallpaperPaletteSource });
+    if (get().themeColorSource !== 'wallpaper') return;
+    applyResolvedTheme({ ...get(), wallpaperColor, wallpaperGradientColors }, true);
   },
 
   setUiScale: (uiScale, persist = true) => {
@@ -1362,8 +1415,10 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
 
     const s: Partial<AppSettings> = db.settings || {};
     const ui = useUIStore.getState();
+    const themeColorSource = resolveThemeColorSource(s);
     ui.setTheme(s.theme || 'dark', false);
     ui.setSeedColor(s.seedColor || '#cbb9f5', false);
+    ui.setThemeColorSource(themeColorSource, false);
     ui.setUiScale(s.uiScale || 1.0, false);
     ui.setPlayerStyle(s.playerStyle || 'flamingo', false);
     ui.setAppearance({
@@ -1374,7 +1429,8 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       glassEffect: s.glassEffect ?? 'soft',
     }, false);
     useUIStore.setState({
-      dynamicColorFromArt: s.dynamicColorFromArt ?? true,
+      themeColorSource,
+      dynamicColorFromArt: themeColorSource === 'song',
       visualizerEnabled: s.visualizerEnabled ?? true,
       visualizerStyle: s.visualizerStyle ?? 'bars',
       closeToTray: s.closeToTray ?? false,
