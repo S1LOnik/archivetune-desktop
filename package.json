@@ -1,6 +1,6 @@
 {
   "name": "archivetune-desktop",
-  "version": "16.7.1",
+  "version": "16.7.6",
   "description": "ArchiveTune Desktop — Dual-Deck Smart DJ Automix, Universal Lossless Matrix, Word-by-Word Lyrics & Motion Canvas",
   "private": true,
   "author": {
@@ -115,7 +115,11 @@
       {
         "from": "node_modules/call-bind-apply-helpers",
         "to": "node_modules/call-bind-apply-helpers",
-        "filter": ["*.js", "package.json", "LICENSE"]
+        "filter": [
+          "*.js",
+          "package.json",
+          "LICENSE"
+        ]
       }
     ],
     "extraFiles": [
