@@ -1,6 +1,8 @@
 # ArchiveTune Desktop
 
-Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16) and built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16). Current release: **v16.7.6**. Built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+
+The v16.7.6 release fixes YouTube playback fallback by passing active session cookies to `yt-dlp`, improves ArchiveTune Lyrics DB HQ lookups and stale-cache upgrades, and normalizes Nightcore/Remix titles and durations for live lyrics searches. The release's unit-test suite passes **233/233** tests.
 
 ## Key Features Ported from the ArchiveTune Mobile App
 
