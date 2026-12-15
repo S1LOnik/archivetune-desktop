@@ -46,6 +46,12 @@ if (isMac) {
 const initialSettings = getDb().settings;
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 if (process.platform === 'linux') {
+  if (
+    !app.commandLine.hasSwitch('password-store') &&
+    !/\bkde\b/i.test(process.env.XDG_CURRENT_DESKTOP || '')
+  ) {
+    app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
+  }
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations,VaapiVideoDecodeLinuxGL');
   if (!initialSettings.hardwareAcceleration) {

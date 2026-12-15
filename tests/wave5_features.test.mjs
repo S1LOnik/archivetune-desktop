@@ -31,6 +31,7 @@ const {
   applyLiveLyricsSync, fetchLRCLib, readLiveLyricsSync, setupLyricsIPC, shouldRunLevel2Alignment,
 } = require('../dist/main/lyrics.js');
 const { LyricsArchive, lyricsArchiveKeys, lyricsArchiveShard, parseLyricsArchive } = require('../dist/main/lyricsArchive.js');
+const { pipelineMetadataKeys } = require('../dist/main/pipelineLyrics.js');
 const { OfflineLibrary, setupOfflineIPC } = require('../dist/main/offline.js');
 const { setupLocalAudioAnalysisIPC, stopLocalAudioAnalysis } = require('../dist/main/localAudioAnalysis.js');
 const { analyzeAudioForAutomix, hasLocalAutomixAnalysis, localAudioIdentity } = require('../dist/main/automix.js');
@@ -513,4 +514,287 @@ test('legacy folding cannot merge distinct Cyrillic spellings or short clips at 
   assert.equal(await archive.lookup({ ...query, title: 'Мои мир (Nightcore)' }, repo), undefined);
   assert.equal(await archive.lookup({ ...query, duration: 10 }, repo), undefined);
   assert.equal((await archive.lookup(query, repo)).title, source.title);
+});
+
+test('exact local lyrics upgrade to the newest HQ version and survive restart without downgrading', async () => {
+  for (const version of [undefined, null, 2]) {
+    const filename = path.join(root, 'hq-' + version + '.jsonl');
+    await writeFile(filename, JSON.stringify({ ...record, pipeline: { ...pipelineRecord, hq_version: version } }));
+    const remote = hq_version => Buffer.from(JSON.stringify({
+      ...pipelineRecord, hq_version, alignment_mode: 'forced', whisper_model: 'large', ref_similarity: 0.96,
+    }));
+    const lookup = latest => new LyricsArchive(filename, async url => {
+      const bytes = remote(url.includes('/HEAD/') ? latest : 2);
+      const file = trackPath(bytes);
+      if (url.endsWith('/index.json')) return { schema_version: 1, keys: { ['yt:' + track.id]: file } };
+      return url.endsWith(file) ? bytes : null;
+    });
+    const upgraded = await lookup(3).lookup(track, repo);
+    assert.equal(upgraded.pipeline.hq_version, 3);
+    assert.equal(upgraded.syncedLyrics, pipelineRecord.lrc);
+    assert.equal(new LyricsArchive(filename).lookupLocal(track).pipeline.hq_version, 3);
+    assert.equal((await lookup(2).lookup(track, repo)).pipeline.hq_version, 3);
+  }
+});
+
+test('stale local lyrics-archive.jsonl entries refresh on equal or missing hq_version with TTL and ETag revalidation', async () => {
+  const filename = path.join(root, 'stale-refresh.jsonl');
+  const stalePipeline = { ...pipelineRecord, hq_version: 3, lrc: '[00:05.00]Stale cached line\n' };
+  await writeFile(filename, JSON.stringify({
+    ...record,
+    syncedLyrics: stalePipeline.lrc,
+    pipeline: stalePipeline,
+  }) + '\n');
+
+  let clock = 1_000_000;
+  let remoteEtag = '"idx-v1"';
+  let activePipeline = { ...pipelineRecord, hq_version: 3, lrc: '[00:05.00]Fresh remote line\n' };
+  const requests = [];
+
+  const archive = new LyricsArchive(filename, async (url, options = {}) => {
+    requests.push({ url, ifNoneMatch: options.ifNoneMatch });
+    const bytes = Buffer.from(JSON.stringify(activePipeline));
+    const file = trackPath(bytes);
+    if (url.endsWith('/HEAD/index.json')) {
+      if (options.ifNoneMatch && options.ifNoneMatch === remoteEtag) {
+        return new Response(null, { status: 304, headers: { etag: remoteEtag } });
+      }
+      return new Response(JSON.stringify({ schema_version: 1, keys: { [`yt:${track.id}`]: file } }), {
+        status: 200,
+        headers: { etag: remoteEtag },
+      });
+    }
+    if (url.endsWith(`/HEAD/${file}`)) {
+      return new Response(bytes, { status: 200, headers: { etag: '"track-v1"' } });
+    }
+    return null;
+  }, () => clock);
+
+  const first = await archive.lookup(track, repo);
+  assert.equal(first.syncedLyrics, '[00:05.00]Fresh remote line\n');
+  assert.equal(first.pipeline.hq_version, 3);
+  assert.equal(first.fetchedAt, clock);
+  assert.ok(first.version);
+  assert.equal(first.etag, '"track-v1"');
+
+  const persisted = await readFile(filename, 'utf8');
+  assert.ok(!persisted.includes('Stale cached line'));
+  assert.ok(persisted.includes('Fresh remote line'));
+
+  const countBeforeFresh = requests.length;
+  clock += 30_000;
+  const cachedFresh = await archive.lookup(track, repo);
+  assert.equal(cachedFresh.syncedLyrics, '[00:05.00]Fresh remote line\n');
+  assert.equal(requests.length, countBeforeFresh);
+
+  clock += 5 * 60_000;
+  const revalidated304 = await archive.lookup(track, repo);
+  assert.equal(revalidated304.syncedLyrics, '[00:05.00]Fresh remote line\n');
+  assert.ok(requests.some(req => req.url.endsWith('/HEAD/index.json') && req.ifNoneMatch === '"idx-v1"'));
+
+  remoteEtag = '"idx-v2"';
+  activePipeline = { ...pipelineRecord, hq_version: 3, lrc: '[00:05.00]Updated remote line\n' };
+  clock += 6 * 60_000;
+  const refreshed = await archive.lookup(track, repo);
+  assert.equal(refreshed.syncedLyrics, '[00:05.00]Updated remote line\n');
+  assert.equal(refreshed.fetchedAt, clock);
+
+  remoteEtag = '"idx-v3"';
+  activePipeline = { ...pipelineRecord, hq_version: 2, lrc: '[00:05.00]Older HQ downgrade attempt\n' };
+  clock += 6 * 60_000;
+  const preserved = await archive.lookup(track, repo);
+  assert.equal(preserved.pipeline.hq_version, 3);
+  assert.equal(preserved.syncedLyrics, '[00:05.00]Updated remote line\n');
+});
+
+test('stale metadata-matched local entry refreshes from legacy GitHub shards without requiring hq_version bump', async () => {
+  const filename = path.join(root, 'stale-legacy.jsonl');
+  const legacyTrack = { title: 'Song Title', artist: 'Artist Name', duration: 200 };
+  const [key] = lyricsArchiveKeys(legacyTrack);
+  const shard = lyricsArchiveShard(key);
+  await writeFile(filename, JSON.stringify({
+    title: legacyTrack.title,
+    artist: legacyTrack.artist,
+    duration: legacyTrack.duration,
+    syncedLyrics: '[00:01.00]Old shard lyrics',
+    hq_version: 3,
+  }) + '\n');
+
+  const archive = new LyricsArchive(filename, async url => {
+    if (url.endsWith(`/HEAD/index/${shard}.json`)) {
+      return {
+        [key]: {
+          title: legacyTrack.title,
+          artist: legacyTrack.artist,
+          duration: legacyTrack.duration,
+          syncedLyrics: '[00:01.00]Fresh shard lyrics',
+          hq_version: 3,
+        },
+      };
+    }
+    return null;
+  }, () => 2_000_000);
+
+  const refreshed = await archive.lookup(legacyTrack, repo);
+  assert.equal(refreshed.syncedLyrics, '[00:01.00]Fresh shard lyrics');
+  assert.equal(refreshed.fetchedAt, 2_000_000);
+  const reloaded = new LyricsArchive(filename);
+  assert.equal(reloaded.lookupLocal(legacyTrack).syncedLyrics, '[00:01.00]Fresh shard lyrics');
+});
+
+test('forward-compatible hq_version upgrades overwrite stale local cache (0 -> 4 -> 5) without downgrading', async () => {
+  const filename = path.join(root, 'hq-forward.jsonl');
+  await writeFile(filename, JSON.stringify({
+    ...record,
+    syncedLyrics: '[00:01.00]Unverified Whisper line',
+  }) + '\n');
+
+  let clock = 3_000_000;
+  let remoteHq = 4;
+  let remoteLrc = '[00:01.00]HQ v4 synced line';
+  let etag = '"hq-v4"';
+
+  const archive = new LyricsArchive(filename, async (url, options = {}) => {
+    const payload = Buffer.from(JSON.stringify({
+      ...pipelineRecord,
+      hq_version: remoteHq,
+      lrc: remoteLrc,
+    }));
+    const file = trackPath(payload);
+    if (url.endsWith('/HEAD/index.json')) {
+      if (options.ifNoneMatch === etag) return new Response(null, { status: 304, headers: { etag } });
+      return new Response(JSON.stringify({ schema_version: 1, keys: { [`yt:${track.id}`]: file } }), {
+        status: 200,
+        headers: { etag },
+      });
+    }
+    if (url.endsWith(`/HEAD/${file}`)) return new Response(payload, { status: 200 });
+    return null;
+  }, () => clock);
+
+  const v4 = await archive.lookup(track, repo);
+  assert.equal(v4.hq_version, 4);
+  assert.equal(v4.syncedLyrics, '[00:01.00]HQ v4 synced line');
+
+  clock += 6 * 60_000;
+  remoteHq = 5;
+  remoteLrc = '[00:01.00]HQ v5 synced line';
+  etag = '"hq-v5"';
+  const v5 = await archive.lookup(track, repo);
+  assert.equal(v5.hq_version, 5);
+  assert.equal(v5.syncedLyrics, '[00:01.00]HQ v5 synced line');
+
+  // Restarted archive sees v5 on disk and refuses downgrade to v4.
+  clock += 6 * 60_000;
+  remoteHq = 4;
+  remoteLrc = '[00:01.00]Stale v4 line';
+  etag = '"hq-v4-downgrade"';
+  const reloaded = new LyricsArchive(filename, async (url) => {
+    const payload = Buffer.from(JSON.stringify({ ...pipelineRecord, hq_version: remoteHq, lrc: remoteLrc }));
+    const file = trackPath(payload);
+    if (url.endsWith('/HEAD/index.json')) return { schema_version: 1, keys: { [`yt:${track.id}`]: file } };
+    if (url.endsWith(`/HEAD/${file}`)) return payload;
+    return null;
+  }, () => clock);
+  const kept = await reloaded.lookup(track, repo);
+  assert.equal(kept.hq_version, 5);
+  assert.equal(kept.syncedLyrics, '[00:01.00]HQ v5 synced line');
+});
+
+test('HQ v4 canonical record with reference_source and unknown fields overwrites stale non-HQ cache and index.json stays resilient', async () => {
+  const filename = path.join(root, 'hq-v4-reference-source.jsonl');
+  const nightcoreTrack = { id: 'N-F_V0-hXOI', title: '[NIGHTCORE] 21 – Millionaires', artist: 'scary vamp', duration: 168, source: 'youtube' };
+  const oldWhisperV1 = {
+    schema_version: 1,
+    track: {
+      title: nightcoreTrack.title,
+      artist: nightcoreTrack.artist,
+      duration_ms: 168_000,
+      keys: ['yt:N-F_V0-hXOI'],
+    },
+    lrc: "[00:01.00]A potter like I'm 21\n[00:03.00]vodka spray\n",
+  };
+  await writeFile(filename, JSON.stringify({
+    yt: nightcoreTrack.id,
+    title: nightcoreTrack.title,
+    artist: nightcoreTrack.artist,
+    duration: 168,
+    syncedLyrics: oldWhisperV1.lrc,
+    pipeline: oldWhisperV1,
+    fetchedAt: 1_000_000,
+    version: 'tracks/1e/' + '1'.repeat(64) + '.json',
+  }) + '\n');
+
+  const hqV4Payload = Buffer.from(JSON.stringify({
+    schema_version: 1,
+    hq_version: 4,
+    alignment_mode: 'llm_critic',
+    reference_source: 'lrclib',
+    future_top_level: { nested: true },
+    track: {
+      title: nightcoreTrack.title,
+      artist: nightcoreTrack.artist,
+      duration_ms: 168_000,
+      keys: ['yt:N-F_V0-hXOI'],
+      extra_track_meta: 'preserved-compat',
+    },
+    lrc: "[00:01.00]I party like I'm twenty-one\n[00:03.00]vodka straight\n",
+    words: [
+      { start_ms: 1000, end_ms: 1400, text: 'I', confidence: 0.99 },
+      { start_ms: 1400, end_ms: 1900, text: 'party', confidence: 0.98 },
+    ],
+  }));
+  const hqFile = trackPath(hqV4Payload);
+
+  let clock = 2_000_000;
+  let failRefresh = false;
+  const archive = new LyricsArchive(filename, async url => {
+    if (failRefresh) throw new Error('Simulated timeout on revalidation');
+    if (url.endsWith('/HEAD/index.json')) {
+      return { schema_version: 1, keys: { 'yt:N-F_V0-hXOI': hqFile } };
+    }
+    if (url.endsWith(`/HEAD/${hqFile}`)) return hqV4Payload;
+    return null;
+  }, () => clock);
+
+  const upgraded = await archive.lookup(nightcoreTrack, repo);
+  assert.equal(upgraded.hq_version, 4);
+  assert.match(upgraded.syncedLyrics, /I party like I'm twenty-one/);
+  assert.match(upgraded.syncedLyrics, /vodka straight/);
+  assert.equal(upgraded.version, hqFile);
+
+  const diskReloaded = new LyricsArchive(filename);
+  assert.equal(diskReloaded.lookupLocal(nightcoreTrack).hq_version, 4);
+  assert.match(diskReloaded.lookupLocal(nightcoreTrack).syncedLyrics, /vodka straight/);
+
+  // Index precedence selects higher hq_version across keys (yt v0 vs norm v4),
+  // and keeps cached index.json alive if a revalidation attempt fails.
+  const normKey = pipelineMetadataKeys(nightcoreTrack.title, nightcoreTrack.artist, 168_000)[0];
+  const staleV0Payload = Buffer.from(JSON.stringify(oldWhisperV1));
+  const staleV0File = trackPath(staleV0Payload);
+  const precedenceArchive = new LyricsArchive(path.join(root, 'precedence.jsonl'), async url => {
+    if (failRefresh) throw new Error('Simulated index refresh timeout');
+    if (url.endsWith('/HEAD/index.json')) {
+      return {
+        schema_version: 1,
+        keys: {
+          'yt:N-F_V0-hXOI': staleV0File,
+          [normKey]: hqFile,
+        },
+      };
+    }
+    if (url.endsWith(`/HEAD/${staleV0File}`)) return staleV0Payload;
+    if (url.endsWith(`/HEAD/${hqFile}`)) return hqV4Payload;
+    return null;
+  }, () => clock);
+
+  const best = await precedenceArchive.lookup(nightcoreTrack, repo);
+  assert.equal(best.hq_version, 4);
+  assert.match(best.syncedLyrics, /I party like I'm twenty-one/);
+
+  clock += 6 * 60_000;
+  failRefresh = true;
+  const survivedTimeout = await precedenceArchive.lookup(nightcoreTrack, repo);
+  assert.equal(survivedTimeout.hq_version, 4);
+  assert.match(survivedTimeout.syncedLyrics, /vodka straight/);
 });

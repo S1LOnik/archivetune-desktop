@@ -27,6 +27,14 @@ function syncMirror(file: string, db: DatabaseSchema) {
   const next = new Map<string, Rows>();
   const statements: string[] = [];
   if (!previous.size) {
+    // CREATE IF NOT EXISTS leaves older mirrors without the playlist JSON column.
+    if (fs.existsSync(file)) {
+      const columns = execFileSync('sqlite3', ['-batch', '-noheader', '-cmd', '.timeout 3000', file,
+        "SELECT lower(name) FROM pragma_table_info('playlists');"], { encoding: 'utf8', timeout: 5000 }).trim();
+      if (columns && !columns.split('\n').includes('data')) {
+        statements.push('ALTER TABLE playlists ADD COLUMN data TEXT;');
+      }
+    }
     statements.push(
       `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);`,
       `CREATE TABLE IF NOT EXISTS liked_songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT, thumbnail TEXT, duration INTEGER, source TEXT, liked_at INTEGER);`,

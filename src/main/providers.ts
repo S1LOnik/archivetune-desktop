@@ -14,10 +14,11 @@ import http from 'http';
 import crypto from 'crypto';
 import { AudioSourceId, getDb } from './db';
 import { TitleMatch } from './automix';
-import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetLastStreamError, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { getActiveYouTubeCookieHeader } from './youtubeAuth';
 import { getSoundCloudClientId, getStoredSoundCloudToken } from './soundcloudAuth';
 import { spotifySearchCandidates, getSpotifyAudioCredentials, getSpotifyTrackRecording } from './spotify';
-import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected } from './spotifyNative';
+import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected, nativeSpotifyNeedsLogin } from './spotifyNative';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { antiRemixGuard, normalizeIsrc, recordingVersionTokens, sameRecordingVersion } from '../shared/recordingVersion';
 import { isSoundCloudTrackId, soundCloudTrackId } from '../shared/soundcloudTrackId';
@@ -657,11 +658,18 @@ function candidateScore(track: StreamTrack, candidate: MultiTrackCandidate, orig
   const wantedTitle = bridge ? bridgeTitle(track.title) : track.title;
   const candidateTitle = bridge ? bridgeTitle(candidate.title) : candidate.title;
   const strict = original || antiRemixGuard(track, candidate);
+  const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Lyric channels often put the recording credit in the video title.
+  // Reserve these for last, behind matches with actual artist metadata.
+  if (strict && bridge && candidate.source === 'youtube') {
+    const credit = candidate.title.match(/^(.+?)\s*[-–—]\s*(.+?)\s*[-–—]\s*lyrics?\s*$/iu);
+    if (credit && key(track.artist) && key(wantedTitle) &&
+        key(credit[1]) === key(track.artist) && key(credit[2]) === key(wantedTitle)) return VIDEO_BACKUP_SCORE;
+  }
   if (!strict) {
     // A lyric video may trim a few seconds. Only use it after strict matches,
     // with exact credits and title, never for catalog upgrades or unknown lengths.
     const delta = Math.abs((track.duration ?? 0) - candidate.duration);
-    const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     if (!bridge || candidate.source !== 'youtube' || !track.duration ||
       !(delta > 2 && delta <= Math.min(4, track.duration * 0.05)) || !key(wantedTitle) || key(wantedTitle) !== key(candidateTitle) ||
       key(track.artist) !== key(artist) || !sameRecordingVersion(track, candidate)) return 0;
@@ -773,7 +781,9 @@ async function resolveBySourceId(
     };
     for (const { search, text } of searches) {
       if (signal?.aborted) return null;
-      const results = await search(text, 5, signal).catch(() => []);
+      // Signed-in results can put covers ahead of the album track. Rank the
+      // full first page already returned by InnerTube before switching searches.
+      const results = await search(text, bridge ? 20 : 5, signal).catch(() => []);
       const ranked = results.map(y => ({
         id: y.id,
         score: candidateScore(track, { ...y, source: 'youtube', qualityLabel: 'YouTube Audio' }),
@@ -824,6 +834,12 @@ const universalResolutionCache = new Map<string, { res: SmartStreamResolution; e
 const inFlightResolutions = new Map<string, Promise<SmartStreamResolution>>();
 let activePlaybackResolveController: AbortController | null = null;
 let activePrebufferResolveController: AbortController | null = null;
+
+export function cancelPlaybackResolution(): void {
+  activePlaybackResolveController?.abort();
+  activePlaybackResolveController = null;
+  cancelPrebufferResolution();
+}
 
 export function cancelPrebufferResolution(): void {
   activePrebufferResolveController?.abort();
@@ -910,7 +926,8 @@ export async function resolveUniversalStream(
   const isSoundCloudTrack = normalizedTrack.source === 'soundcloud' || isSoundCloudTrackId(track.id);
   const guardedYouTube = !isSoundCloudTrack && track.source === 'youtube' && recordingVersionTokens(track).length > 0;
   const spotifyOrigin = isSpotifyOrigin(track);
-  const originSpotifyId = spotifyOrigin ? spotifyTrackId(track.id) : undefined;
+  const originSpotifyId = spotifyOrigin ? spotifyTrackId(track.id) ?? spotifyTrackId(track.spotifyUri) : undefined;
+  const preferSpotify = forceSource === 'spotify';
   const spotifyId = originSpotifyId ?? (settings.nativeSpotifyEnabled && (!forceSource || forceSource === 'spotify')
     ? findSpotifyLibraryId(normalizedTrack, likedSongs) : undefined);
   const strictRoute = !forceSource && Boolean(spotifyOrigin || normalizeIsrc(track.isrc));
@@ -924,7 +941,12 @@ export async function resolveUniversalStream(
       (source === 'deezer' && settings.deezerQuality === 'FLAC'))
     : [];
   const originalProvider = losslessSources.find(source => source === track.source && track.id.startsWith(`${source}:`));
-  const chain = (forceSource ? [forceSource] : [
+  const manualSources: AudioSourceId[] = forceSource ? [forceSource] : [];
+  if (preferSpotify || (forceSource && priority === 'playback' && !options?.recovery)) {
+    if (forceSource !== 'youtube') manualSources.push('youtube');
+    if (forceSource !== 'soundcloud') manualSources.push('soundcloud');
+  }
+  const chain = (forceSource ? manualSources : [
     ...new Set<AudioSourceId>([
       ...autoLosslessSources,
       ...(!strictRoute && (preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube)) ? [preferred] : []),
@@ -934,7 +956,7 @@ export async function resolveUniversalStream(
     ]),
   ]).filter(source => {
     if (excludedSources.includes(source)) return false;
-    if (forceSource) return source !== 'spotify' || settings.nativeSpotifyEnabled;
+    if (forceSource === source && !preferSpotify) return true;
     if (settings.enabledSources[source] === false) return false;
     if (source === 'spotify') return settings.nativeSpotifyEnabled;
     if (strictRoute && losslessSources.includes(source)) return true;
@@ -1051,13 +1073,21 @@ export async function resolveUniversalStream(
         const actualSource = resolved.actualSource || source;
         const switched = actualSource !== track.source;
         let switchedReason: string | undefined;
-        if (forceSource) switchedReason = `Manual switch → ${resolved.qualityLabel}`;
+        if (preferSpotify && actualSource !== 'spotify') {
+          switchedReason = nativeSpotifyNeedsLogin()
+            ? `Sign in again for Spotify audio. Playing ${resolved.qualityLabel}.`
+            : !settings.nativeSpotifyEnabled
+              ? `Enable Spotify playback in Spotify or Integrations. Playing ${resolved.qualityLabel}.`
+              : `Spotify audio unavailable. Playing ${resolved.qualityLabel}.`;
+        } else if (forceSource && actualSource !== forceSource) {
+          switchedReason = `${forceSource.toUpperCase()} unavailable. Playing ${resolved.qualityLabel}.`;
+        } else if (forceSource) switchedReason = `Manual switch → ${resolved.qualityLabel}`;
         else if (switched && actualSource === 'spotify' && source === chain[0]) switchedReason = 'Playing from Spotify';
         else if (switched) switchedReason = `${resolved.lossless ? 'Auto-upgrade' : 'Fallback'} → ${resolved.qualityLabel}`;
         const outcome: SmartStreamResolution = {
           qualityTier: tier,
           streamUrl: resolved.url,
-          spotifyId: resolved.spotifyId,
+          spotifyId: resolved.spotifyId ?? originSpotifyId,
           headers: resolved.headers,
           actualSource,
           originalSource: track.source,
@@ -1083,6 +1113,17 @@ export async function resolveUniversalStream(
       releaseOwned();
     }
 
+    const cleanYtId = track.id.replace(/^youtube:/, '');
+    const ytTried = !forceSource || forceSource === 'youtube';
+    const ytError = ytTried && (track.source === 'youtube' || track.id.startsWith('youtube:')) && /^[\w-]{11}$/.test(cleanYtId)
+      ? ytmusicGetLastStreamError(cleanYtId)
+      : null;
+    const ytFailureMessage = ytError && (ytError.code === 'bot_check' || ytError.code === 'auth_required')
+      ? (getActiveYouTubeCookieHeader()
+          ? 'YouTube blocked stream (bot check). Re-sign in to YouTube Music or switch VPN.'
+          : 'YouTube requires sign-in (bot check). Sign in to YouTube Music in Settings.')
+      : null;
+
     return {
       streamUrl: null,
       actualSource: (track.source as AudioSourceId) || 'youtube',
@@ -1092,9 +1133,11 @@ export async function resolveUniversalStream(
       switched: false,
       error: externalSignal?.aborted
         ? 'Request cancelled'
-        : forceSource
-          ? `${forceSource.toUpperCase()} source could not open this track.`
-          : 'Could not play track from available sources.',
+        : ytFailureMessage
+          ? ytFailureMessage
+          : forceSource
+            ? `${forceSource.toUpperCase()} source could not open this track.`
+            : 'Could not play track from available sources.',
     };
   })();
 

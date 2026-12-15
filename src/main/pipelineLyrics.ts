@@ -8,6 +8,7 @@ export interface PipelineLyricsWord {
 
 export interface PipelineLyricsRecord {
   schema_version: 1;
+  hq_version?: number | null;
   track: { title: string; artist: string; duration_ms: number; keys: string[] };
   lrc: string;
   words?: PipelineLyricsWord[];
@@ -43,10 +44,9 @@ function integer(value: unknown, min: number, max: number): value is number {
 }
 
 export function parsePipelineLyrics(value: unknown): PipelineLyricsRecord | undefined {
-  if (!object(value) || value.schema_version !== 1 || !object(value.track) ||
-      Object.keys(value).some(key => !['schema_version', 'track', 'lrc', 'words'].includes(key))) return;
+  if (!object(value) || value.schema_version !== 1 || !object(value.track)) return;
   const { title, artist, duration_ms, keys } = value.track;
-  if (Object.keys(value.track).length !== 4 || !validText(title, 1024) || !validText(artist, 1024) ||
+  if (!validText(title, 1024) || !validText(artist, 1024) ||
       !integer(duration_ms, 1, 14_400_000) || !Array.isArray(keys) || keys.length > 64 ||
       !keys.every((key, index) => typeof key === 'string' && EXACT_KEY.test(key) &&
         (index === 0 || keys[index - 1] < key))) return;
@@ -66,13 +66,15 @@ export function parsePipelineLyrics(value: unknown): PipelineLyricsRecord | unde
     if (!Array.isArray(value.words)) return;
     previous = 0;
     for (const word of value.words) {
-      if (!object(word) || Object.keys(word).length !== 3 || !integer(word.start_ms, previous, end) ||
+      if (!object(word) || !integer(word.start_ms, previous, end) ||
           !integer(word.end_ms, word.start_ms, end) || !validText(word.text, 256)) return;
       words.push({ start_ms: word.start_ms, end_ms: word.end_ms, text: word.text });
       previous = word.start_ms;
     }
   }
   const record: PipelineLyricsRecord = { schema_version: 1, track: { title, artist, duration_ms, keys }, lrc };
+  if (value.hq_version != null && !integer(value.hq_version, 0, Number.MAX_SAFE_INTEGER)) return;
+  if (value.hq_version !== undefined) record.hq_version = value.hq_version;
   if (words.length) record.words = words;
   return Buffer.byteLength(JSON.stringify(record)) <= 256 * 1024 ? record : undefined;
 }

@@ -93,6 +93,16 @@ impl Engine {
 
     async fn open(&mut self, request: &Request) -> Result<Option<Media>, &'static str> {
         let session = self.session(&request.token).await?;
+        // The access point can accept a session that Login5 rejects. Check
+        // the cached token used by metadata before advertising a ready session.
+        if let Err(error) = session.login5().auth_token().await {
+            if error.kind == librespot_core::error::ErrorKind::FailedPrecondition {
+                self.session.take();
+                session.shutdown();
+                return Err("SessionRejected");
+            }
+            return Err("TokenUnavailable");
+        }
         if request.warmup {
             return Ok(None);
         }
@@ -321,6 +331,27 @@ mod tests {
         ] {
             assert_eq!(range(request, 100), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn warmup_requires_metadata_auth_even_for_a_cached_session() {
+        // An empty credential store makes Login5 fail locally without network I/O.
+        let request = Request {
+            request_id: 8,
+            token: "cached".into(),
+            uri: None,
+            warmup: true,
+        };
+        let mut engine = Engine {
+            session: Some((
+                request.token.clone(),
+                Session::new(SessionConfig::default(), None),
+            )),
+        };
+        assert!(matches!(
+            engine.open(&request).await,
+            Err("TokenUnavailable")
+        ));
     }
 
     #[tokio::test]

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Radio, CheckCircle2, AlertCircle, RefreshCw, Zap } from 'lucide-react';
 
-export default function SpotifyNativeStatus() {
+export default function SpotifyNativeStatus({ onStatusChange }: { onStatusChange?: () => void } = {}) {
   const [state, setState] = useState<{
     enabled: boolean;
     connected: boolean;
+    needsLogin: boolean;
     lastError: string;
     bundled: boolean;
   } | null>(null);
@@ -22,6 +23,8 @@ export default function SpotifyNativeStatus() {
 
   useEffect(() => {
     void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
   }, []);
 
   const handleConnect = async () => {
@@ -33,8 +36,9 @@ export default function SpotifyNativeStatus() {
         setError(result.error || 'Failed to activate native audio stream');
       }
       await refresh();
-    } catch (e: any) {
-      setError(e.message || 'Native connection check failed');
+      onStatusChange?.();
+    } catch {
+      setError('Native connection check failed');
     } finally {
       setBusy(false);
     }
@@ -46,12 +50,15 @@ export default function SpotifyNativeStatus() {
     try {
       await window.electronAPI.spotify.nativeDisable();
       await refresh();
+      onStatusChange?.();
     } finally {
       setBusy(false);
     }
   };
 
   const isEnabled = state?.enabled ?? false;
+
+  const canVerify = !isEnabled || !state?.connected;
 
   return (
     <div className="p-4 rounded-2xl bg-surface-container-high/60 backdrop-blur-md space-y-3 transition-all">
@@ -69,19 +76,22 @@ export default function SpotifyNativeStatus() {
                 </span>
               ) : (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                  {isEnabled ? 'Waiting for audio' : 'Disabled'}
+                  {isEnabled ? state?.needsLogin ? 'Sign in again' : 'Waiting for audio' : 'Disabled'}
                 </span>
               )}
             </h4>
             <p className="text-[11px] text-on-surface-variant">
-              An eligible Spotify Premium session is required for 320 kbps Vorbis. If Spotify audio is unavailable, ArchiveTune checks YouTube for the same recording.
+              Verify and Enable opens Spotify to authorize playback separately from library sign-in. Choose your Premium account. ArchiveTune checks a 320 kbps Vorbis track before enabling audio.
             </p>
           </div>
         </div>
 
+        {isEnabled && canVerify && (
+          <button disabled={busy} onClick={handleDisable} className="text-xs font-bold">Disable</button>
+        )}
         <button
           disabled={busy || !state || (!isEnabled && !state.bundled)}
-          onClick={isEnabled ? handleDisable : handleConnect}
+          onClick={canVerify ? handleConnect : handleDisable}
           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50 ${
             isEnabled
               ? 'bg-surface-container-highest hover:bg-surface-container-high text-on-surface'
@@ -91,9 +101,9 @@ export default function SpotifyNativeStatus() {
           {busy ? (
             <>
               <RefreshCw size={12} className="animate-spin" />
-              <span>Checking...</span>
+              <span>Authorizing and checking audio…</span>
             </>
-          ) : isEnabled ? (
+          ) : !canVerify ? (
             <span>Disable</span>
           ) : (
             <>

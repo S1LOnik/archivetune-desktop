@@ -3,6 +3,7 @@ import { spawn, ChildProcess } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
+import { resetPlaybackAuth } from './spotifyPlaybackAuth';
 import { getDb, updateSettings } from './db';
 
 let child: ChildProcess | null = null;
@@ -11,7 +12,7 @@ let cooldownUntil = 0;
 let lastError = '';
 let connected = false;
 let bridgeRevision = 0;
-type SpotifyCredentials = { token: string; user?: string };
+type SpotifyCredentials = { token: string };
 type BridgeResponse = { protocol: number; ok: boolean; code?: string; url?: string; codec?: string; bitrate?: number };
 let nativeQueue: Promise<void> = Promise.resolve();
 const pending = new Map<number, { resolve: (value: BridgeResponse | null) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -20,9 +21,14 @@ const candidates = () => [
   ...(process.resourcesPath ? [path.join(process.resourcesPath, 'spotify-native', executable)] : []),
   path.join(__dirname, '../../native/.spotify-resources', executable),
 ];
+export function isNativeSpotifyBundled(): boolean {
+  return candidates().some(candidate => fs.existsSync(candidate));
+}
+
 const errors: Record<string, string> = {
-  SignIn: 'Sign in to Spotify to enable Spotify audio.',
-  SessionRejected: 'Spotify rejected this session. Sign in again with an eligible Spotify Premium account.',
+  SignIn: 'Select Verify and Enable to authorize Spotify playback.',
+  SessionRejected: 'Spotify rejected the playback grant. Select Verify and Enable to authorize playback again.',
+  TokenUnavailable: 'Could not obtain a Spotify audio token. Try again later.',
   TrackUnavailable: 'Spotify could not open this recording.',
   VorbisUnavailable: 'Spotify has no 320 kbps Vorbis stream for this recording.',
   AudioKeyDenied: 'Spotify denied audio access. This account or recording may be ineligible for native playback.',
@@ -82,6 +88,23 @@ function start(): ChildProcess | null {
   proc.on('exit', ended);
   return proc;
 }
+
+export function resetNativeSpotifyAccount(): void {
+  resetPlaybackAuth();
+  shutdownNativeSpotify();
+  cooldownUntil = 0;
+  lastError = getDb().settings.nativeSpotifyEnabled ? errors.SignIn : '';
+}
+
+export function playbackAuthorizationMissing(): void {
+  connected = false;
+  lastError = errors.SignIn;
+}
+
+export function nativeSpotifyNeedsLogin(): boolean {
+  return lastError === errors.SessionRejected || lastError === errors.SignIn;
+}
+
 export function isNativeSpotifyConnected(): boolean {
   return connected;
 }
@@ -170,8 +193,8 @@ export async function resolveNativeSpotify(
   return { url: result.url, codec: 'vorbis', qualityLabel: 'Spotify Vorbis 320 kbps', lossless: false, actualSource: 'spotify' };
 }
 
-export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredentials | null>): void {
-  if (getDb().settings.nativeSpotifyEnabled && getDb().settings.enabledSources.spotify !== false) {
+export function setupNativeSpotifyIPC(credentials: (interactive?: boolean) => Promise<SpotifyCredentials | null>): void {
+  if (isNativeSpotifyBundled() && getDb().settings.nativeSpotifyEnabled && getDb().settings.enabledSources.spotify !== false) {
     const revision = bridgeRevision;
     void credentials().then(async auth => {
       if (revision !== bridgeRevision || !getDb().settings.nativeSpotifyEnabled) return;
@@ -179,25 +202,35 @@ export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredenti
         lastError = errors.SignIn;
         return;
       }
+      // A warmup checks Login5. Only opening a verified track sets connected.
       await requestNative({ warmup: true }, auth);
     }).catch(() => {});
   }
   ipcMain.handle('spotify:nativeStatus', () => ({
     enabled: getDb().settings.nativeSpotifyEnabled ?? false,
     connected,
+    needsLogin: nativeSpotifyNeedsLogin(),
     lastError,
-    bundled: candidates().some(candidate => fs.existsSync(candidate)),
+    bundled: isNativeSpotifyBundled(),
   }));
   ipcMain.handle('spotify:nativeConnect', async () => {
     cooldownUntil = 0;
     shutdownNativeSpotify();
     const revision = bridgeRevision;
+    if (!isNativeSpotifyBundled()) return { ok: false, error: 'The Rust Spotify audio engine is missing from this build.' };
     const track = getDb().likedSongs.find((t) => /^spotify:(track:)?[A-Za-z0-9]{22}$/.test(t.id));
-    const auth = await credentials();
+    const auth = await credentials(true);
     if (revision !== bridgeRevision) return { ok: false, error: 'Spotify verification was cancelled.' };
-    if (!auth) return { ok: false, error: 'Sign in to Spotify with an eligible Premium account first.' };
-    const testId = track?.id || 'spotify:track:3XvMSVOIQOJ56fObAhs8eY';
-    const result = await resolveNativeSpotify(testId, auth, true);
+    if (!auth) {
+      lastError = errors.SignIn;
+      return { ok: false, error: 'Playback authorization was cancelled or failed. Connect Spotify, then approve playback in the Spotify window.' };
+    }
+    const reference = 'spotify:track:35SRuRfp5BvD1yArmXKNHO';
+    let result = await resolveNativeSpotify(track?.id || reference, auth, true);
+    if (!result && track && revision === bridgeRevision &&
+        (lastError === errors.TrackUnavailable || lastError === errors.VorbisUnavailable)) {
+      result = await resolveNativeSpotify(reference, auth, true);
+    }
     if (result) {
       updateSettings({ nativeSpotifyEnabled: true });
       connected = true;
@@ -208,9 +241,8 @@ export function setupNativeSpotifyIPC(credentials: () => Promise<SpotifyCredenti
   });
   ipcMain.handle('spotify:nativeDisable', () => {
     updateSettings({ nativeSpotifyEnabled: false });
-    shutdownNativeSpotify();
-    lastError = '';
+    resetNativeSpotifyAccount();
     return { ok: true };
   });
-  app.on('before-quit', shutdownNativeSpotify);
+  app.on('before-quit', () => { resetPlaybackAuth(); shutdownNativeSpotify(); });
 }

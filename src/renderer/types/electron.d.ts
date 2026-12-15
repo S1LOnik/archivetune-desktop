@@ -88,6 +88,7 @@ export interface MultiTrackCandidate {
   lossless?: boolean;
   matchScore?: number;
   externalId?: string;
+  isrc?: string;
 }
 
 export interface ProviderLatencyInfo {
@@ -411,10 +412,11 @@ declare global {
         auditQuality: (urlOrPath?: string) => Promise<AcousticAuditResult | null>;
         downloadTrack: (track: Track & { format?: DownloadFormat; lrc?: string }) => Promise<{ ok: boolean; filePath?: string; error?: string; warning?: string; attribution?: DownloadedAudio }>;
         getStatus: () => Promise<any>;
-        onRecovery: (cb: (info: { trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string }) => void) => () => void;
+        onRecovery: (cb: (info: { generation?: number; trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string }) => void) => () => void;
         onProgress: (cb: (info: any) => void) => () => void;
-        onEnded: (cb: (info?: { trackId?: string | null; revision?: number }) => void) => () => void;
+        onEnded: (cb: (info?: { generation?: number; trackId?: string | null; revision?: number }) => void) => () => void;
         onAutomixTransition: (cb: (info: {
+          generation?: number; position: number; duration: number; track: Track;
           fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number;
           source?: AudioSourceId; badge?: string; lossless?: boolean;
         }) => void) => () => void;
@@ -473,7 +475,7 @@ declare global {
       spotify: {
         nativeConnect: () => Promise<{ok:boolean;error?:string}>;
         nativeDisable: () => Promise<{ok:boolean}>;
-        nativeStatus: () => Promise<{ enabled: boolean; connected: boolean; lastError: string; bundled: boolean }>;
+        nativeStatus: () => Promise<{ enabled: boolean; connected: boolean; needsLogin: boolean; lastError: string; bundled: boolean }>;
         getStatus: () => Promise<{ connected: boolean; user?: any }>;
         login: () => Promise<{ ok: boolean; user?: any; error?: string }>;
         connectManual: (spDc: string) => Promise<{ ok: boolean; user?: any; error?: string }>;

@@ -276,6 +276,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setCurrentTrack: (track) => {
     set({
       currentTrack: track,
+      automixing: false,
       resolvedSpotifyTrack: undefined,
       position: 0,
       duration: track.duration || 0,

@@ -13,7 +13,10 @@
 
 import { BrowserWindow, ipcMain, session } from 'electron';
 import crypto from 'crypto';
+import fs from 'fs';
 import https from 'https';
+import os from 'os';
+import path from 'path';
 import { parseAddedAt } from '../shared/libraryHelpers';
 import {
   getDb,
@@ -80,6 +83,53 @@ export function getActiveYouTubeAccount(): SavedYouTubeAccount | null {
   const activeId = db.youtubeAuth.activeAccountId;
   if (!activeId) return null;
   return db.youtubeAuth.savedAccounts.find((a) => a.id === activeId) ?? null;
+}
+
+/**
+ * Returns the active YouTube Cookie header when valid auth cookies are present.
+ */
+export function getActiveYouTubeCookieHeader(): string | null {
+  try {
+    const db = getDb();
+    const activeId = db?.youtubeAuth?.activeAccountId;
+    const acc = activeId
+      ? db?.youtubeAuth?.savedAccounts?.find((a) => a.id === activeId) ?? null
+      : null;
+    const cookie = acc?.cookie || db?.settings?.youtubeCookie || '';
+    return cookie && hasValidYouTubeCookies(cookie) ? cookie : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes a temporary mode-0600 Netscape cookie jar file for yt-dlp and returns its path.
+ * Callers must delete the returned file as soon as extraction finishes or aborts.
+ */
+export function writeTempYouTubeCookieFile(cookieHeader: string, baseDir?: string): string | null {
+  if (!cookieHeader || !hasValidYouTubeCookies(cookieHeader)) return null;
+  const expiry = Math.floor(Date.now() / 1000) + 86400 * 30;
+  const lines = ['# Netscape HTTP Cookie File'];
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim().replace(/[\r\n\t]/g, '');
+    const value = part.slice(eq + 1).trim().replace(/[\r\n\t]/g, '');
+    if (!name || !value) continue;
+    lines.push(`.youtube.com\tTRUE\t/\tTRUE\t${expiry}\t${name}\t${value}`);
+  }
+  if (lines.length <= 1) return null;
+
+  const dir = baseDir || path.join(os.tmpdir(), 'archivetune-yt-cookies');
+  const filePath = path.join(dir, `yt-cookies-${process.pid}-${crypto.randomUUID()}.txt`);
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(filePath, `${lines.join('\n')}\n`, { mode: 0o600 });
+    return filePath;
+  } catch {
+    try { fs.rmSync(filePath, { force: true }); } catch { /* ignore cleanup error */ }
+    return null;
+  }
 }
 
 export function buildAuthenticatedInnerTubeHeaders(
