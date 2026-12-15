@@ -20,6 +20,12 @@ import { version } from '../../package.json';
 import { DESKTOP_REPOSITORY_URL } from '../shared/desktopUpdater';
 import { bestLyricsSearchResult, cleanLyricsArtist as cleanArtist, cleanLyricsTitle as cleanTitle, lyricsSearchQueries } from '../shared/lyricsSearch';
 import {
+  buildLyricsQueryCandidates,
+  isDurationCompatibleForVariant,
+  pickBestLRCLibResult,
+  type LyricsQueryCandidate,
+} from './lyricsQueryNormalizer';
+import {
   computeLevel1TempoSync,
   detectTempoVariantMetadata,
   estimateLyricsSpanSec,
@@ -538,6 +544,7 @@ export async function fetchLRCLib(
   request: (url: string) => Promise<string> = fetchUrl,
 ): Promise<LyricsResult | null> {
   const query = lyricsSearchQueries(title, artist);
+  const plan = buildLyricsQueryCandidates(title, artist);
   const readResult = (record: { syncedLyrics?: string; plainLyrics?: string; duration?: number }): LyricsResult | null => {
     if (!(record?.syncedLyrics || record?.plainLyrics)) return null;
     const parsed = record.syncedLyrics ? parseLRC(record.syncedLyrics) : { lines: [], hasWordSync: false };
@@ -553,7 +560,7 @@ export async function fetchLRCLib(
   };
 
   let plain: LyricsResult | null = null;
-  if (query.artist) {
+  if (query.artist && !plan.hasSuspiciousArtist) {
     try {
       const params = new URLSearchParams({ track_name: query.title, artist_name: query.artist });
       if (duration > 0) params.set('duration', String(Math.round(duration)));
@@ -562,16 +569,44 @@ export async function fetchLRCLib(
     } catch { /* Continue with search. */ }
   }
 
-  for (const [index, q] of query.queries.entries()) {
+  const seenQueries = new Set<string>();
+  const runSearch = async (
+    q: string,
+    wantedTitle: string,
+    wantedArtist: string,
+    useVariantPicker: boolean,
+  ): Promise<LyricsResult | null> => {
+    const trimmed = q.trim();
+    if (!trimmed) return null;
+    const dedupeKey = `${trimmed.toLowerCase()}::${wantedArtist.toLowerCase()}`;
+    if (seenQueries.has(dedupeKey)) return null;
+    seenQueries.add(dedupeKey);
     try {
-      const params = new URLSearchParams({ q });
+      const params = new URLSearchParams({ q: trimmed });
       const results = JSON.parse(await request(`https://lrclib.net/api/search?${params}`));
-      if (!Array.isArray(results)) continue;
-      const best = bestLyricsSearchResult(results, query.title, index === 0 ? query.artist : '', duration);
+      if (!Array.isArray(results)) return null;
+      const best = useVariantPicker
+        ? pickBestLRCLibResult(results, wantedTitle, wantedArtist, duration, plan.direction)
+        : bestLyricsSearchResult(results, wantedTitle, wantedArtist, duration);
       const result = best && readResult(best);
       if (result?.synced.length) return result;
       if (result && !plain) plain = result;
     } catch { /* Continue with the remaining query. */ }
+    return null;
+  };
+
+  if (!plan.isMessyUpload) {
+    for (const [index, q] of query.queries.entries()) {
+      const hit = await runSearch(q, query.title, index === 0 ? query.artist : '', false);
+      if (hit) return hit;
+    }
+    return plain;
+  }
+
+  for (const cand of plan.candidates.slice(0, 8)) {
+    const q = cand.artist ? `${cand.artist} ${cand.title}` : cand.title;
+    const hit = await runSearch(q, cand.title, cand.artist, true);
+    if (hit) return hit;
   }
   return plain;
 }
@@ -1370,27 +1405,78 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
       if (existingInFlight) return finalizeResult(await existingInFlight);
 
       const lookup = (async (): Promise<LyricsResult> => {
-        const variant = detectTempoVariantMetadata(title, artist).isVariant;
+        const queryPlan = buildLyricsQueryCandidates(title, artist);
+        const variant = detectTempoVariantMetadata(title, artist).isVariant || queryPlan.isVariant;
+        const primaryCand: LyricsQueryCandidate = { title, artist, reason: 'primary' };
+        const effectiveCandidates: LyricsQueryCandidate[] = queryPlan.isMessyUpload
+          ? queryPlan.candidates.slice(0, 6)
+          : [primaryCand];
+        const queryDuration = variant ? 0 : duration;
+
+        const fetchWithQueryCandidates = async (
+          runner: (candTitle: string, candArtist: string) => Promise<LyricsResult | null>,
+          allowTitleOnly: boolean,
+        ): Promise<LyricsResult | null> => {
+          if (!queryPlan.isMessyUpload) {
+            return runner(title, artist);
+          }
+          const seen = new Set<string>();
+          let plain: LyricsResult | null = null;
+          for (const cand of effectiveCandidates) {
+            if (!cand.title || (cand.reason === 'title_only' && !allowTitleOnly)) continue;
+            if (!allowTitleOnly && !cand.artist) continue;
+            const key = `${cand.title.toLowerCase()}::${cand.artist.toLowerCase()}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const res = await runner(cand.title, cand.artist);
+            if (!res) continue;
+            if (
+              variant &&
+              duration > 0 &&
+              res.providerDurationSec &&
+              !isDurationCompatibleForVariant(duration, res.providerDurationSec, queryPlan.direction)
+            ) {
+              continue;
+            }
+            if (res.synced.length > 0) return res;
+            if (!plain && res.plain) plain = res;
+          }
+          return plain;
+        };
+
         const requests: ProviderRequest<LyricsResult>[] = [
           ['Lyrics Archive', karaoke ? async () => preview : readArchive],
         ];
         if (spotifyId && (!variant || isSpotifyTrack)) requests.push(['Spotify', () => fetchSpotifyLyrics(spotifyId)]);
         const lrc: ProviderRequest<LyricsResult> = ['LRCLIB', () => fetchLRCLib(title, artist, duration)];
         if (variant) requests.push(lrc);
-        requests.push(['YouLyPlus', () => fetchYouLyPlus(title, artist, duration)]);
-        if (variant && duration > 0) requests.push(['YouLyPlus', () => fetchYouLyPlus(title, artist, 0)]);
-        const better = (seconds: number) => fetchBetterLyrics(title, artist, seconds, 'getLyrics', 'BetterLyrics');
-        requests.push(['BetterLyrics', () => better(duration)]);
-        if (variant && duration > 0) requests.push(['BetterLyrics', () => better(0)]);
-        requests.push(['Paxsenix', () => fetchPaxsenix(title, artist)]);
+        requests.push([
+          'YouLyPlus',
+          () => fetchWithQueryCandidates((t, a) => fetchYouLyPlus(t, a, queryDuration), false),
+        ]);
+        if (variant && duration > 0) {
+          requests.push([
+            'YouLyPlus',
+            () => fetchWithQueryCandidates((t, a) => fetchYouLyPlus(t, a, duration), false),
+          ]);
+        }
+        const better = (seconds: number, ep = 'getLyrics', name = 'BetterLyrics') =>
+          fetchWithQueryCandidates((t, a) => fetchBetterLyrics(t, a, seconds, ep, name), false);
+        requests.push(['BetterLyrics', () => better(queryDuration)]);
+        if (variant && duration > 0) requests.push(['BetterLyrics', () => better(duration)]);
+        requests.push([
+          'Paxsenix',
+          () => fetchWithQueryCandidates((t, a) => fetchPaxsenix(t, a), true),
+        ]);
         if (!variant) requests.push(lrc);
         if (videoId && /^[\w-]{11}$/.test(videoId)) requests.push(['SimpMusic', () => fetchSimpMusic(videoId, duration)]);
         requests.push(
-          ['Kugou', () => fetchBetterLyrics(title, artist, duration, 'kugou/getLyrics', 'Kugou')],
-          ['QQ Music', () => fetchBetterLyrics(title, artist, duration, 'qq/getLyrics', 'QQ Music')],
-          ['NetEase', () => fetchNetEase(title, artist)],
+          ['Kugou', () => better(queryDuration, 'kugou/getLyrics', 'Kugou')],
+          ['QQ Music', () => better(queryDuration, 'qq/getLyrics', 'QQ Music')],
+          ['NetEase', () => fetchWithQueryCandidates((t, a) => fetchNetEase(t, a), true)],
         );
-        const match = await chooseLyrics(requests, preferred, karaoke, duration) ?? preview;
+        // Pass 0 duration for tempo variants so chooseLyrics does not reject normal-speed karaoke matches.
+        const match = await chooseLyrics(requests, preferred, karaoke, queryDuration) ?? preview;
         if (!match) return { synced: [], plain: '', source: 'none', hasWordSync: false };
         const enriched = await enrichLyricsWithRomanizationAndTranslation(match);
         cacheLyrics(cacheKey, enriched, spotifyId, trackId);
