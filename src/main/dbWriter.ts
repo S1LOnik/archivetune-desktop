@@ -34,6 +34,11 @@ function syncMirror(file: string, db: DatabaseSchema) {
       if (columns && !columns.split('\n').includes('data')) {
         statements.push('ALTER TABLE playlists ADD COLUMN data TEXT;');
       }
+      const alignColumns = execFileSync('sqlite3', ['-batch', '-noheader', '-cmd', '.timeout 3000', file,
+        "SELECT lower(name) FROM pragma_table_info('lyrics_alignments');"], { encoding: 'utf8', timeout: 5000 }).trim();
+      if (alignColumns && !alignColumns.split('\n').includes('lyrics_version_key')) {
+        statements.push('ALTER TABLE lyrics_alignments ADD COLUMN lyrics_version_key TEXT;');
+      }
     }
     statements.push(
       `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);`,
@@ -41,7 +46,7 @@ function syncMirror(file: string, db: DatabaseSchema) {
       `CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, source TEXT, track_count INTEGER, updated_at INTEGER, data TEXT);`,
       `CREATE TABLE IF NOT EXISTS history (pos INTEGER PRIMARY KEY, id TEXT, title TEXT, artist TEXT, source TEXT, data TEXT);`,
       `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`,
-      `CREATE TABLE IF NOT EXISTS lyrics_alignments (track_id TEXT PRIMARY KEY, tempo_ratio REAL NOT NULL, offset_ms INTEGER NOT NULL, alignment_source TEXT NOT NULL, confidence REAL, updated_at INTEGER NOT NULL);`
+      `CREATE TABLE IF NOT EXISTS lyrics_alignments (track_id TEXT PRIMARY KEY, tempo_ratio REAL NOT NULL, offset_ms INTEGER NOT NULL, alignment_source TEXT NOT NULL, confidence REAL, lyrics_version_key TEXT, updated_at INTEGER NOT NULL);`
     );
   }
 
@@ -75,9 +80,9 @@ function syncMirror(file: string, db: DatabaseSchema) {
     }));
   table('playlists', ['id','name','source','track_count','updated_at','data'],
     db.playlists.slice(0, 300).map(pl => [pl.id, pl.name, pl.source, pl.tracks.length, pl.updatedAt || 0, JSON.stringify(pl)]));
-  table('lyrics_alignments', ['track_id','tempo_ratio','offset_ms','alignment_source','confidence','updated_at'],
+  table('lyrics_alignments', ['track_id','tempo_ratio','offset_ms','alignment_source','confidence','lyrics_version_key','updated_at'],
     Object.values(db.lyricsAlignments || {}).slice(0, 2000).map(a => [
-      a.trackId, clampTempoRatio(a.tempoRatio), Math.round(a.offsetMs || 0), a.alignmentSource, a.confidence ?? null, Math.round(a.updatedAt || 0),
+      a.trackId, clampTempoRatio(a.tempoRatio), Math.round(a.offsetMs || 0), a.alignmentSource, a.confidence ?? null, a.lyricsVersionKey ?? null, Math.round(a.updatedAt || 0),
     ]));
 
   if (statements.length) {

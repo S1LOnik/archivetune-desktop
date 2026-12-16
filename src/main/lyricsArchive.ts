@@ -25,6 +25,8 @@ export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUr
   sp?: string;
   syncedLyrics?: string;
   plainLyrics?: string;
+  instrumental?: boolean;
+  contentSha256?: string;
   pipeline?: PipelineLyricsRecord;
   hq_version?: number | null;
   fetchedAt?: number;
@@ -32,14 +34,34 @@ export interface LyricsArchiveRecord extends Omit<LyricsTrack, 'id' | 'spotifyUr
   version?: string;
 }
 
+export type ArchiveUpgradeListener = (record: LyricsArchiveRecord, previous?: LyricsArchiveRecord) => void;
+
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;
 const LOCAL_FRESH_TTL_MS = 5 * 60_000;
 const MUTABLE_REMOTE_TTL_MS = 5 * 60_000;
-const IMMUTABLE_REMOTE_TTL_MS = 30 * 60_000;
+// Track files can be key-addressed (sha256(key)) and mutated in place on v6 -> v7 upgrades,
+// so they must use short revalidation + ETag conditional GETs instead of a 30m immutable TTL.
+const TRACK_REMOTE_TTL_MS = 5 * 60_000;
 const NEGATIVE_REMOTE_TTL_MS = 60_000;
 const ARCHIVE_FETCH_RESPONSE = Symbol('archiveFetchResponse');
 const CANONICAL_TRACK_PATH_RE = /\/(tracks\/[0-9a-f]{2}\/[0-9a-f]{64}\.json)$/;
+const EXACT_ARCHIVE_KEY_RE = /^(?:yt|sp|isrc):/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const SHA8_HEX_RE = /^[a-f0-9]{8}$/;
+
+interface CanonicalIndexEntry {
+  path: string;
+  hqVersion?: number;
+  contentSha8?: string;
+  contentSha256?: string;
+}
+
+interface CanonicalFileOptions {
+  bypassCache?: boolean;
+  expectedKey?: string;
+  expectedContentSha256?: string;
+}
 
 interface ArchiveFetchResult {
   [ARCHIVE_FETCH_RESPONSE]: true;
@@ -77,15 +99,19 @@ function isrcId(value?: string): string | undefined {
   return id && /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(id) ? id : undefined;
 }
 
-function recordKeys(yt: string | undefined, sp: string | undefined, isrc: string | undefined, title: string, artist: string): string[] {
-  const normalizedTitle = normalizeLyricsText(title);
-  const normalizedArtist = normalizeLyricsText(artist);
+function recordKeys(yt: string | undefined, sp: string | undefined, isrc: string | undefined, title?: string, artist?: string): string[] {
+  const normalizedTitle = normalizeLyricsText(title || '');
+  const normalizedArtist = normalizeLyricsText(artist || '');
   return [
     yt && `yt:${yt}`,
     sp && `sp:${sp}`,
     isrc && `isrc:${isrc}`,
     normalizedTitle && normalizedArtist && `meta:${normalizedTitle}|${normalizedArtist}`,
   ].filter((key): key is string => Boolean(key));
+}
+
+export function isExactArchiveKey(key: string): boolean {
+  return EXACT_ARCHIVE_KEY_RE.test(key);
 }
 
 export function lyricsArchiveKeys(track: LyricsTrack): string[] {
@@ -95,11 +121,20 @@ export function lyricsArchiveKeys(track: LyricsTrack): string[] {
   return [...new Set(keys)];
 }
 
+export function lyricsArchiveRecordKeys(record: LyricsArchiveRecord): string[] {
+  return lyricsRecordKeys(record);
+}
+
+export function isExactArchiveRecordMatch(track: LyricsTrack, record: LyricsArchiveRecord): boolean {
+  const recKeys = lyricsRecordKeys(record);
+  return lyricsArchiveKeys(track).some(key => isExactArchiveKey(key) && recKeys.includes(key));
+}
+
 function lyricsRecordKeys(record: LyricsArchiveRecord): string[] {
   return [...new Set([
     ...recordKeys(record.yt, record.sp, record.isrc, record.title, record.artist),
-    ...(record.pipeline?.track.keys ?? []),
-    ...pipelineMetadataKeys(record.title, record.artist, record.pipeline?.track.duration_ms ?? Math.round(record.duration * 1000)),
+    ...(record.pipeline?.track?.keys ?? []),
+    ...pipelineMetadataKeys(record.title || '', record.artist || '', record.pipeline?.track?.duration_ms ?? Math.round((record.duration || 0) * 1000)),
   ])];
 }
 
@@ -145,20 +180,56 @@ function bestMatch(records: readonly LyricsArchiveRecord[], key: string, track: 
 
 function recordContentHash(record: LyricsArchiveRecord): string {
   return createHash('sha256').update(JSON.stringify({
-    title: record.title,
-    artist: record.artist,
-    duration: record.duration,
+    title: record.title ?? null,
+    artist: record.artist ?? null,
+    duration: record.duration ?? null,
     syncedLyrics: record.syncedLyrics ?? null,
     plainLyrics: record.plainLyrics ?? null,
+    instrumental: Boolean(record.instrumental || record.pipeline?.instrumental),
     hqVersion: hqVersion(record),
     pipeline: record.pipeline ? {
-      schema_version: record.pipeline.schema_version,
-      track: record.pipeline.track,
-      lrc: record.pipeline.lrc,
+      schema_version: record.pipeline.schema_version ?? null,
+      track: record.pipeline.track ?? null,
+      lrc: record.pipeline.lrc ?? null,
       words: record.pipeline.words ?? null,
       hq_version: record.pipeline.hq_version ?? null,
+      instrumental: Boolean(record.pipeline.instrumental),
     } : null,
   })).digest('hex');
+}
+
+export function archiveRecordContentHash(record: LyricsArchiveRecord): string {
+  const declared = record.contentSha256 ?? record.pipeline?.content_sha256;
+  return declared && SHA256_HEX_RE.test(declared) ? declared : recordContentHash(record);
+}
+
+function urlPathname(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url.split(/[?#]/, 1)[0];
+  }
+}
+
+function parseCanonicalIndexEntry(value: unknown): CanonicalIndexEntry | undefined {
+  if (pipelineTrackPath(value)) return { path: value };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const obj = value as Record<string, unknown>;
+  if (!pipelineTrackPath(obj.path)) return undefined;
+  const rawHq = obj.hq_version ?? obj.hq;
+  const parsedHq = typeof rawHq === 'number' && Number.isSafeInteger(rawHq) && rawHq >= 0 ? rawHq : undefined;
+  const rawSha256 = obj.content_sha256 ?? obj.sha256;
+  const contentSha256 = typeof rawSha256 === 'string' && SHA256_HEX_RE.test(rawSha256) ? rawSha256 : undefined;
+  const rawSha8 = obj.content_sha8 ?? obj.sha8 ?? obj.sha;
+  const contentSha8 = typeof rawSha8 === 'string' && SHA8_HEX_RE.test(rawSha8)
+    ? rawSha8
+    : contentSha256?.slice(0, 8);
+  return {
+    path: obj.path,
+    ...(parsedHq !== undefined ? { hqVersion: parsedHq } : {}),
+    ...(contentSha8 ? { contentSha8 } : {}),
+    ...(contentSha256 ? { contentSha256 } : {}),
+  };
 }
 
 function isStaleLocal(record: LyricsArchiveRecord, now: number): boolean {
@@ -187,17 +258,29 @@ function parseRecord(value: unknown): LyricsArchiveRecord | undefined {
   const isrc = typeof item.isrc === 'string' ? isrcId(item.isrc) : undefined;
   const syncedLyrics = typeof item.syncedLyrics === 'string' && item.syncedLyrics.trim() ? item.syncedLyrics : undefined;
   const plainLyrics = typeof item.plainLyrics === 'string' && item.plainLyrics.trim() ? item.plainLyrics : undefined;
-  if ((!syncedLyrics && !plainLyrics) || (!yt && !sp && !isrc && !item.artist.trim())) return undefined;
+  const instrumental = item.instrumental === true;
+  if ((!syncedLyrics && !plainLyrics && !instrumental) || (!yt && !sp && !isrc && !item.artist.trim())) return undefined;
   if (item.title.length > 1024 || item.artist.length > 1024 ||
       (syncedLyrics?.length ?? 0) + (plainLyrics?.length ?? 0) > 256 * 1024) return undefined;
-  const record = { yt, sp, isrc, title: item.title.trim(), artist: item.artist.trim(), duration: item.duration, syncedLyrics, plainLyrics,
+  const contentSha256 = typeof item.contentSha256 === 'string' && SHA256_HEX_RE.test(item.contentSha256)
+    ? item.contentSha256 : undefined;
+  const record: LyricsArchiveRecord = {
+    yt, sp, isrc,
+    title: item.title.trim(),
+    artist: item.artist.trim(),
+    duration: item.duration,
+    syncedLyrics,
+    plainLyrics,
+    ...(instrumental ? { instrumental: true } : {}),
+    ...(contentSha256 ? { contentSha256 } : {}),
     hq_version: typeof item.hq_version === 'number' && Number.isSafeInteger(item.hq_version) && item.hq_version >= 0
       ? item.hq_version : undefined,
     fetchedAt: typeof item.fetchedAt === 'number' && Number.isFinite(item.fetchedAt) && item.fetchedAt >= 0
       ? item.fetchedAt : undefined,
     etag: typeof item.etag === 'string' && item.etag.trim() && item.etag.length <= 512 ? item.etag.trim() : undefined,
     version: typeof item.version === 'string' && item.version.trim() && item.version.length <= 512 ? item.version.trim() : undefined,
-    pipeline: parsePipelineLyrics(item.pipeline) };
+    pipeline: parsePipelineLyrics(item.pipeline),
+  };
   if (!yt && !sp && !isrc && (record.duration <= 0 || !lyricsRecordKeys(record).length)) return undefined;
   return record;
 }
@@ -209,7 +292,10 @@ function fromPipeline(pipeline?: PipelineLyricsRecord): LyricsArchiveRecord | un
     yt: keys.find(key => key.startsWith('yt:'))?.slice(3),
     sp: keys.find(key => key.startsWith('sp:'))?.slice(3),
     isrc: keys.find(key => key.startsWith('isrc:'))?.slice(5),
-    title, artist, duration: duration_ms / 1000, syncedLyrics: pipeline.lrc,
+    title, artist, duration: duration_ms / 1000,
+    ...(pipeline.lrc ? { syncedLyrics: pipeline.lrc } : {}),
+    ...(pipeline.instrumental ? { instrumental: true } : {}),
+    ...(pipeline.content_sha256 ? { contentSha256: pipeline.content_sha256 } : {}),
     ...(pipeline.hq_version !== undefined ? { hq_version: pipeline.hq_version } : {}),
     pipeline,
   };
@@ -254,10 +340,11 @@ function identity(record: LyricsArchiveRecord): string {
 async function fetchShard(url: string, options?: ArchiveFetchOptions): Promise<ArchiveFetchResult | null> {
   const headers: Record<string, string> = {};
   if (options?.ifNoneMatch) headers['If-None-Match'] = options.ifNoneMatch;
+  const isIndex = urlPathname(url).endsWith('/index.json');
   const response = await fetch(url, {
     cache: 'no-cache',
     headers,
-    signal: AbortSignal.timeout(url.endsWith('/index.json') ? 15_000 : 5_000),
+    signal: AbortSignal.timeout(isIndex ? 15_000 : 5_000),
   });
   const etag = response.headers.get('etag')?.trim() || undefined;
   if (response.status === 304) {
@@ -272,7 +359,7 @@ async function fetchShard(url: string, options?: ArchiveFetchOptions): Promise<A
       const { value, done } = await reader.read();
       if (done) return { [ARCHIVE_FETCH_RESPONSE]: true, etag, body: Buffer.concat(data, size) };
       size += value.byteLength;
-      const limit = url.endsWith('/index.json') ? 32 * 1024 * 1024 : MAX_SHARD_BYTES;
+      const limit = isIndex ? 32 * 1024 * 1024 : MAX_SHARD_BYTES;
       if (size > limit) {
         await reader.cancel();
         return null;
@@ -329,13 +416,22 @@ export class LyricsArchive {
   private shards = new Map<string, CachedRemoteEntry<Shard>>();
   private canonical = new Map<string, CachedRemoteEntry<unknown>>();
 
-  constructor(private file: string, private request: ArchiveRequest = fetchShard, private now = Date.now) {
+  constructor(
+    private file: string,
+    private request: ArchiveRequest = fetchShard,
+    private now = Date.now,
+    private onRecordUpgraded?: ArchiveUpgradeListener,
+  ) {
     try {
       for (const record of parseLyricsArchive(fs.readFileSync(file, 'utf8'), 'jsonl')) {
         this.records.set(identity(record), record);
       }
     } catch { /* The local archive may not exist yet. */ }
     this.reindex();
+  }
+
+  setOnRecordUpgraded(listener?: ArchiveUpgradeListener): void {
+    this.onRecordUpgraded = listener;
   }
 
   private reindex(): void {
@@ -400,12 +496,15 @@ export class LyricsArchive {
     return [...new Set([...exact, ...primary, ...metadata.slice(0, 1), ...fallback, ...metadata.slice(1)])];
   }
 
-  private canonicalFile(url: string): Promise<unknown> {
+  private canonicalFile(url: string, fetchOpts?: CanonicalFileOptions): Promise<unknown> {
     const cached = this.canonical.get(url);
-    if (cached && cached.expiresAt > this.now()) return cached.contents;
-    const isTrackFile = CANONICAL_TRACK_PATH_RE.test(url);
-    const positiveTtl = isTrackFile ? IMMUTABLE_REMOTE_TTL_MS : MUTABLE_REMOTE_TTL_MS;
-    const options = !isTrackFile && cached?.etag ? { ifNoneMatch: cached.etag } : undefined;
+    if (!fetchOpts?.bypassCache && cached && cached.expiresAt > this.now()) return cached.contents;
+    const pathname = urlPathname(url);
+    const isIndex = pathname.endsWith('/index.json');
+    const trackMatch = CANONICAL_TRACK_PATH_RE.exec(pathname);
+    const isTrackFile = Boolean(trackMatch);
+    const positiveTtl = isTrackFile ? TRACK_REMOTE_TTL_MS : MUTABLE_REMOTE_TTL_MS;
+    const options = !fetchOpts?.bypassCache && cached?.etag ? { ifNoneMatch: cached.etag } : undefined;
     const entry: CachedRemoteEntry<unknown> = {
       expiresAt: Infinity,
       etag: cached?.etag,
@@ -418,7 +517,7 @@ export class LyricsArchive {
         }
         entry.etag = parsed.etag;
         const value = json(parsed.raw);
-        if (url.endsWith('/index.json')) {
+        if (isIndex) {
           const decoded = decodeIndex(value);
           if (decoded) return decoded;
           if (cached?.lastValue != null) {
@@ -427,14 +526,34 @@ export class LyricsArchive {
           }
           return null;
         }
-        const expected = url.slice(-69, -5);
-        if (Buffer.isBuffer(parsed.raw) && createHash('sha256').update(parsed.raw).digest('hex') !== expected) return null;
         const record = fromPipeline(parsePipelineLyrics(value));
+        const expected = pathname.slice(-69, -5);
+        if (Buffer.isBuffer(parsed.raw)) {
+          const rawSha256 = createHash('sha256').update(parsed.raw).digest('hex');
+          if (rawSha256 !== expected) {
+            // Support key-addressed track files (`tracks/<sha256(key)[:2]>/<sha256(key)>.json`)
+            // while still rejecting corrupt content-addressed payloads.
+            const candidateKeys = new Set<string>();
+            if (fetchOpts?.expectedKey) candidateKeys.add(fetchOpts.expectedKey);
+            if (record) {
+              for (const k of lyricsRecordKeys(record)) candidateKeys.add(k);
+            }
+            const matchesKeyHash = [...candidateKeys].some(k =>
+              createHash('sha256').update(k).digest('hex') === expected);
+            if (!matchesKeyHash) return null;
+            if (fetchOpts?.expectedContentSha256 && record?.contentSha256 &&
+                record.contentSha256 !== fetchOpts.expectedContentSha256) {
+              return null;
+            }
+          }
+        }
         if (!record) return cached?.lastValue ?? null;
-        const trackMatch = CANONICAL_TRACK_PATH_RE.exec(url);
+        const contentSha256 = record.contentSha256 ?? fetchOpts?.expectedContentSha256;
+        const querySuffix = url.includes('?') ? url.slice(url.indexOf('?')) : '';
         return {
           ...record,
-          ...(trackMatch ? { version: trackMatch[1] } : {}),
+          ...(contentSha256 ? { contentSha256 } : {}),
+          ...(trackMatch ? { version: `${trackMatch[1]}${querySuffix}` } : {}),
           ...(parsed.etag ? { etag: parsed.etag } : {}),
         };
       }).catch(() => {
@@ -465,9 +584,28 @@ export class LyricsArchive {
       const entries = await pending as Record<string, unknown> | null;
       if (!entries) return [];
       return Promise.all(keys.map(async key => {
-        const file = Object.hasOwn(entries, key) && entries[key];
-        if (!pipelineTrackPath(file)) return;
-        const record = await this.canonicalFile(`${bases[index]}/${file}`) as LyricsArchiveRecord | null;
+        if (!Object.hasOwn(entries, key)) return;
+        const parsedEntry = parseCanonicalIndexEntry(entries[key]);
+        if (!parsedEntry) return;
+        const local = bestMatch(this.byKey.get(key) ?? [], key, track);
+        const versionTag = [
+          parsedEntry.hqVersion !== undefined ? `hq${parsedEntry.hqVersion}` : '',
+          parsedEntry.contentSha8 ?? '',
+        ].filter(Boolean).join('-');
+        const expectedVersion = `${parsedEntry.path}${versionTag ? `?v=${versionTag}` : ''}`;
+        const indexAdvertisesUpgrade = Boolean(
+          local && (
+            (parsedEntry.hqVersion !== undefined && parsedEntry.hqVersion > hqVersion(local)) ||
+            (versionTag && local.version !== expectedVersion) ||
+            (parsedEntry.contentSha256 && archiveRecordContentHash(local) !== parsedEntry.contentSha256)
+          ),
+        );
+        const url = `${bases[index]}/${expectedVersion}`;
+        const record = await this.canonicalFile(url, {
+          bypassCache: indexAdvertisesUpgrade,
+          expectedKey: key,
+          expectedContentSha256: parsedEntry.contentSha256,
+        }) as LyricsArchiveRecord | null;
         return record ? bestMatch([record], key, track) : undefined;
       }));
     });
@@ -488,6 +626,13 @@ export class LyricsArchive {
       ...(hq !== undefined && hq !== null ? { hq_version: hq } : {}),
       fetchedAt: this.now(),
     };
+    const upgraded = Boolean(
+      replaced && (
+        hqVersion(stamped) !== hqVersion(replaced) ||
+        recordContentHash(stamped) !== recordContentHash(replaced) ||
+        (stamped.version && stamped.version !== replaced.version)
+      ),
+    );
     try {
       const next = new Map(this.records);
       const nextKey = identity(stamped);
@@ -497,6 +642,11 @@ export class LyricsArchive {
       }
       this.commit(next.set(nextKey, stamped));
     } catch { /* The fetched lyrics remain usable if the local disk is unavailable. */ }
+    if (upgraded) {
+      try {
+        this.onRecordUpgraded?.(stamped, replaced);
+      } catch { /* Listener errors must not break archive lookups. */ }
+    }
     return stamped;
   }
 

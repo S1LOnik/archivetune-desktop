@@ -482,13 +482,18 @@ function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsA
   const out: Record<string, LyricsAlignmentRecord> = {};
   if (!fs.existsSync(sqliteFile)) return out;
   try {
+    const columnsRaw = execFileSync(
+      'sqlite3',
+      ['-batch', '-noheader', sqliteFile, "SELECT lower(name) FROM pragma_table_info('lyrics_alignments');"],
+      { encoding: 'utf-8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    const hasVersionKey = columnsRaw.split('\n').includes('lyrics_version_key');
+    const query = hasVersionKey
+      ? 'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, lyrics_version_key, updated_at FROM lyrics_alignments;'
+      : 'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at FROM lyrics_alignments;';
     const raw = execFileSync(
       'sqlite3',
-      [
-        '-json',
-        sqliteFile,
-        'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at FROM lyrics_alignments;',
-      ],
+      ['-json', sqliteFile, query],
       { encoding: 'utf-8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const rows = JSON.parse(raw || '[]');
@@ -501,6 +506,9 @@ function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsA
           offsetMs: Math.round(Number(row.offset_ms ?? 0)),
           alignmentSource: (row.alignment_source as AlignmentSource) || 'none',
           confidence: row.confidence != null ? Number(row.confidence) : undefined,
+          ...(typeof row.lyrics_version_key === 'string' && row.lyrics_version_key
+            ? { lyricsVersionKey: row.lyrics_version_key }
+            : {}),
           updatedAt: Number(row.updated_at || Date.now()),
         };
       }
@@ -893,6 +901,7 @@ export function saveLyricsAlignment(
     offsetMs: Math.round(record.offsetMs || 0),
     alignmentSource: record.alignmentSource,
     confidence: record.confidence,
+    ...(record.lyricsVersionKey ? { lyricsVersionKey: record.lyricsVersionKey } : {}),
     updatedAt: record.updatedAt ?? Date.now(),
   };
   db.lyricsAlignments[record.trackId] = normalized;

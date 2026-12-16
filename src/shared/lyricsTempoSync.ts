@@ -35,6 +35,7 @@ export interface LyricsAlignmentRecord {
   offsetMs: number;
   alignmentSource: AlignmentSource;
   confidence?: number;
+  lyricsVersionKey?: string;
   updatedAt: number;
 }
 

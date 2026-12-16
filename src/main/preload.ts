@@ -323,6 +323,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     resetAlignment: (trackId: string) => ipcRenderer.invoke('lyrics:resetAlignment', trackId),
     realign: (trackId?: string, force = true) => ipcRenderer.invoke('lyrics:realign', trackId, force),
     onAlignmentUpdated: (cb: (payload: unknown) => void) => subscribe('lyrics:alignmentUpdated', cb),
+    onUpdated: (cb: (payload: unknown) => void) => subscribe('lyrics:updated', cb),
   },
   canvas: {
     get: (track: { id: string; title: string; artist: string }) =>

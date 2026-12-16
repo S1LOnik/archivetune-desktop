@@ -1,5 +1,6 @@
 import type { LyricsFetchResult } from '../types/electron';
 import { LYRICS_ARCHIVE_SOURCE } from '../../shared/lyricsArchiveConfig';
+import { shouldInvalidateLyricsCacheEntry } from '../../shared/lyricsCachePolicy';
 import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
 import { resolveEffectiveThemeColor } from '../../shared/themeColorSource';
 import React, { useEffect, useState, useRef } from 'react';
@@ -46,6 +47,7 @@ import { resolvePlaybackDuration } from '../../shared/playerHelpers';
 import { useRemotePlayback } from '../lib/useRemotePlayback';
 import { fromConnectTrack, usePlayer } from '../lib/usePlayer';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
+import { useSmoothPlaybackPosition } from '../lib/useSmoothPlaybackPosition';
 import AudioVisualizer from './AudioVisualizer';
 import ConnectDevicePopover from './ConnectDevicePopover';
 
@@ -221,6 +223,9 @@ export default function NowPlayingOverlay() {
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState('');
   const [lyricsSource, setLyricsSource] = useState('');
+  const [lyricsVersionKey, setLyricsVersionKey] = useState<string | undefined>(undefined);
+  const [isInstrumental, setIsInstrumental] = useState(false);
+  const [lyricsRefreshTick, setLyricsRefreshTick] = useState(0);
   const [hasWordSync, setHasWordSync] = useState(false);
   const [tempoRatio, setTempoRatio] = useState(1);
   const [trackOffsetMs, setTrackOffsetMs] = useState(0);
@@ -276,7 +281,17 @@ export default function NowPlayingOverlay() {
   const activeLyricRef = useRef<HTMLButtonElement>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
 
-  const displayPosition = scrubPosition ?? position;
+  const smoothPosition = useSmoothPlaybackPosition({
+    trackId: currentTrack?.id ?? null,
+    positionSec: position,
+    durationSec: duration,
+    isPlaying,
+    isBuffering: loading,
+    playbackSpeed: remoteState ? 1 : speed,
+    active: !showQueue && scrubPosition === null && lyrics.length > 0,
+  });
+
+  const displayPosition = scrubPosition ?? smoothPosition;
   const effectivePosition = displayPosition + lyricsOffset / 1000;
   const activeIndex = showQueue ? -1 : lyrics.reduce((acc, line, i) => {
     if (line.time <= effectivePosition) return i;
@@ -287,12 +302,33 @@ export default function NowPlayingOverlay() {
   const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : currentTrack);
 
   useEffect(() => {
+    const subscribeUpdated = window.electronAPI?.lyrics?.onUpdated;
+    if (!subscribeUpdated || !currentTrack?.id) return;
+    return subscribeUpdated((payload) => {
+      if (
+        shouldInvalidateLyricsCacheEntry(
+          {
+            trackId: currentTrack.id,
+            source: lyricsSource,
+            lyricsVersionKey,
+          },
+          payload,
+        )
+      ) {
+        setLyricsRefreshTick((tick) => tick + 1);
+      }
+    });
+  }, [currentTrack?.id, lyricsSource, lyricsVersionKey]);
+
+  useEffect(() => {
     if (!currentTrack || showQueue) return;
     let cancelled = false;
     setLyrics([]);
     setSelectedShareLines([]);
     setPlainLyrics('');
     setLyricsSource('Searching 10+ providers...');
+    setLyricsVersionKey(undefined);
+    setIsInstrumental(false);
     setHasWordSync(false);
 
     setTempoRatio(1);
@@ -311,6 +347,8 @@ export default function NowPlayingOverlay() {
       setLyrics(res.synced || []);
       setPlainLyrics(res.plain || '');
       setLyricsSource(res.source || 'none');
+      setLyricsVersionKey(res.lyricsVersionKey);
+      setIsInstrumental(Boolean(res.instrumental));
       setHasWordSync(Boolean(res.hasWordSync));
       setTempoRatio(typeof res.tempoRatio === 'number' ? res.tempoRatio : 1);
       setTrackOffsetMs(typeof res.offsetMs === 'number' ? res.offsetMs : 0);
@@ -332,7 +370,7 @@ export default function NowPlayingOverlay() {
         if (!cancelled) setLyricsSource('none');
       });
     return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsPolicy, lyricsTranslate, lyricsRomanize, showQueue]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsPolicy, lyricsTranslate, lyricsRomanize, showQueue, lyricsRefreshTick]);
 
   useEffect(() => {
     if (!currentTrack || !canvasEnabled || reducedMotion) {
@@ -1430,7 +1468,9 @@ export default function NowPlayingOverlay() {
               <p className="text-sm font-medium">
                 {lyricsSource === 'Searching 10+ providers...'
                   ? 'Searching for lyrics…'
-                  : 'No lyrics found for this track'}
+                  : isInstrumental
+                    ? 'Instrumental track'
+                    : 'No lyrics found for this track'}
               </p>
             </div>
           )}

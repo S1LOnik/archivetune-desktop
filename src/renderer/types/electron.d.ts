@@ -180,8 +180,17 @@ export interface LyricsAlignmentUpdatePayload {
   offsetMs: number;
   alignmentSource: LyricsAlignmentSource;
   alignmentConfidence?: number;
+  lyricsVersionKey?: string;
   isTempoVariant: boolean;
   synced: LyricsSyncLine[];
+}
+
+export interface LyricsUpdatedPayload {
+  trackIds?: string[];
+  keys?: string[];
+  reason: 'archive-upgrade' | 'archive-import';
+  hqVersion?: number;
+  lyricsVersionKey?: string;
 }
 
 export interface LyricsFetchResult {
@@ -197,6 +206,11 @@ export interface LyricsFetchResult {
   alignmentConfidence?: number;
   isTempoVariant?: boolean;
   variantHint?: 'sped_up' | 'slowed' | 'duration_mismatch' | 'none';
+  hqVersion?: number;
+  contentHash?: string;
+  lyricsVersionKey?: string;
+  instrumental?: boolean;
+  exactArchiveMatch?: boolean;
 }
 
 export interface AppSettings {
@@ -566,6 +580,7 @@ declare global {
           force?: boolean,
         ) => Promise<{ ok: boolean; payload?: LyricsAlignmentUpdatePayload; reason?: string }>;
         onAlignmentUpdated: (cb: (payload: LyricsAlignmentUpdatePayload) => void) => () => void;
+        onUpdated: (cb: (payload: LyricsUpdatedPayload) => void) => () => void;
       };
       canvas: {
         get: (track: { id: string; title: string; artist: string }) => Promise<any>;

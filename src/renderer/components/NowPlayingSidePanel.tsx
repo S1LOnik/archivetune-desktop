@@ -23,6 +23,7 @@ import { resolvePlaybackDuration } from '../../shared/playerHelpers';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { usePlayer } from '../lib/usePlayer';
 import { useRemotePlayback } from '../lib/useRemotePlayback';
+import { useSmoothPlaybackPosition } from '../lib/useSmoothPlaybackPosition';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
 import { usePlayerStore, useSearchStore, useUIStore, type Track } from '../store';
 import type { LyricsSyncLine } from '../types/electron';
@@ -86,6 +87,8 @@ export default function NowPlayingSidePanel() {
   const {
     currentTrack,
     isPlaying,
+    loading,
+    speed,
     position,
     duration,
     queue,
@@ -103,6 +106,8 @@ export default function NowPlayingSidePanel() {
     useShallow((s) => ({
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
+      loading: s.loading,
+      speed: s.speed,
       position: s.position,
       duration: s.duration,
       queue: s.queue,
@@ -181,10 +186,13 @@ export default function NowPlayingSidePanel() {
     remoteState?.currentTrack
   );
 
-  const { synced, plain, source: lyricsSource, loading: lyricsLoading } = useTrackLyrics(
-    displayTrack,
-    panelOpen
-  );
+  const {
+    synced,
+    plain,
+    source: lyricsSource,
+    instrumental: lyricsInstrumental,
+    loading: lyricsLoading,
+  } = useTrackLyrics(displayTrack, panelOpen);
 
   const [manualTab, setManualTab] = useState<SidePanelTab | null>(null);
   const hasAnyLyrics = synced.length > 0 || plain.trim().length > 0;
@@ -200,7 +208,17 @@ export default function NowPlayingSidePanel() {
   const manualScrollUntilRef = useRef(0);
   const [userScrolledLyrics, setUserScrolledLyrics] = useState(false);
 
-  const adjustedPosSec = effectivePosSec + (lyricsOffset || 0) / 1000;
+  const smoothPosSec = useSmoothPlaybackPosition({
+    trackId: displayTrack?.id ?? null,
+    positionSec: effectivePosSec,
+    durationSec: effectiveDuration,
+    isPlaying: effectiveIsPlaying,
+    isBuffering: !isRemoteControl && loading,
+    playbackSpeed: isRemoteControl ? 1 : speed,
+    active: panelOpen && activeTab === 'lyrics' && synced.length > 0,
+  });
+
+  const adjustedPosSec = smoothPosSec + (lyricsOffset || 0) / 1000;
   const activeLineIndex = useMemo(
     () => findActiveLyricIndex(synced, adjustedPosSec),
     [synced, adjustedPosSec]
@@ -691,10 +709,12 @@ export default function NowPlayingSidePanel() {
                       <div className="h-full flex flex-col items-center justify-center py-10 text-center px-3">
                         <Mic2 size={24} className="text-on-surface-variant/45 mb-2" aria-hidden="true" />
                         <p className="text-xs font-semibold text-on-surface">
-                          No lyrics available
+                          {lyricsInstrumental ? 'Instrumental track' : 'No lyrics available'}
                         </p>
                         <p className="text-[11px] text-on-surface-variant mt-0.5">
-                          We couldn't find synced or plain lyrics for this track.
+                          {lyricsInstrumental
+                            ? 'Marked as instrumental in Lyrics Archive.'
+                            : "We couldn't find synced or plain lyrics for this track."}
                         </p>
                         <button
                           type="button"
