@@ -18,7 +18,8 @@ import AcousticAuditModal from './components/AcousticAuditModal';
 import TagEditorModal from './components/TagEditorModal';
 import ToastContainer from './components/ToastContainer';
 import HomePage from './pages/HomePage';
-const NowPlayingOverlay = lazy(() => import('./components/NowPlayingOverlay'));
+import NowPlayingOverlay from './components/NowPlayingOverlay';
+import ModalErrorBoundary from './components/ModalErrorBoundary';
 const ExplorePage = lazy(() => import('./pages/ExplorePage'));
 const AlbumPage = lazy(() => import('./pages/AlbumPage'));
 const ArtistPage = lazy(() => import('./pages/ArtistPage'));
@@ -44,35 +45,7 @@ const queryClient = new QueryClient({
   },
 });
 
-class ModalErrorBoundary extends React.Component<
-  { children: React.ReactNode; onReset?: () => void },
-  { hasError: boolean }
-> {
-  constructor(props: { children: React.ReactNode; onReset?: () => void }) {
-    super(props);
-    this.state = { hasError: false };
-  }
 
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  componentDidCatch(error: unknown) {
-    console.error('[ModalErrorBoundary] Caught modal render error:', error);
-    this.props.onReset?.();
-  }
-
-  componentDidUpdate(prevProps: { children: React.ReactNode }) {
-    if (this.state.hasError && prevProps.children !== this.props.children) {
-      this.setState({ hasError: false });
-    }
-  }
-
-  render() {
-    if (this.state.hasError) return null;
-    return this.props.children;
-  }
-}
 
 function AppAmbientLight() {
   const playing = usePlayerStore((state) => state.isPlaying);
@@ -309,20 +282,36 @@ function AppContent() {
       {showMiniPlayer && <MiniPlayer />}
 
       {/* Full Now Playing Overlay */}
-      <Suspense fallback={null}>
+      <ModalErrorBoundary
+        label="NowPlayingOverlay"
+        resetKey={showNowPlaying}
+        onReset={() => {
+          const ui = useUIStore.getState();
+          ui.setShowNowPlaying(false);
+          ui.pushToast('Could not open Now Playing view', 'error');
+        }}
+      >
         <AnimatePresence>
           {showNowPlaying && <NowPlayingOverlay key="now-playing-overlay" />}
         </AnimatePresence>
-      </Suspense>
+      </ModalErrorBoundary>
 
       {/* Global Ctrl+K Hybrid Quick Search, Context Menu, Modals & Smart Switch Toasts */}
-      <QuickSearchModal />
-      <TrackContextMenu />
-      <SourceSwitcherModal />
-      <ModalErrorBoundary onReset={() => useUIStore.getState().setAuditTarget(null)}>
+      <ModalErrorBoundary label="QuickSearchModal" onReset={() => useUIStore.getState().setShowQuickSearch(false)}>
+        <QuickSearchModal />
+      </ModalErrorBoundary>
+      <ModalErrorBoundary label="TrackContextMenu" onReset={() => useUIStore.getState().setContextMenu(null)}>
+        <TrackContextMenu />
+      </ModalErrorBoundary>
+      <ModalErrorBoundary label="SourceSwitcherModal" onReset={() => useUIStore.getState().setSourceSwitcherTrack(null)}>
+        <SourceSwitcherModal />
+      </ModalErrorBoundary>
+      <ModalErrorBoundary label="AcousticAuditModal" onReset={() => useUIStore.getState().setAuditTarget(null)}>
         <AcousticAuditModal />
       </ModalErrorBoundary>
-      <TagEditorModal />
+      <ModalErrorBoundary label="TagEditorModal" onReset={() => useUIStore.getState().setTagEditorTrack(null)}>
+        <TagEditorModal />
+      </ModalErrorBoundary>
       <ToastContainer />
     </div>
   );

@@ -246,7 +246,7 @@ export default function NowPlayingOverlay() {
     if (showQueue || !trackId || !subscribeAlign) return;
     return subscribeAlign((payload) => {
       if (payload.trackId !== trackId) return;
-      window.electronAPI.desktop.updateLyrics(trackId, payload.synced, {
+      window.electronAPI?.desktop?.updateLyrics?.(trackId, payload.synced, {
         tempoRatio: payload.tempoRatio,
         offsetMs: payload.offsetMs,
         source: payload.alignmentSource,
@@ -303,7 +303,7 @@ export default function NowPlayingOverlay() {
     setIsRealigning(false);
     const display = (res: LyricsFetchResult) => {
       if (cancelled) return;
-      window.electronAPI.desktop.updateLyrics(currentTrack.id, res.synced, {
+      window.electronAPI?.desktop?.updateLyrics?.(currentTrack.id, res.synced, {
         tempoRatio: res.tempoRatio,
         offsetMs: res.offsetMs,
         source: res.alignmentSource,
@@ -321,8 +321,12 @@ export default function NowPlayingOverlay() {
         setSelectedShareLines([0, Math.min(1, res.synced.length - 1)]);
       }
     };
-    window.electronAPI?.lyrics
-      .get(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId, currentTrack.isrc, display)
+    const getLyrics = window.electronAPI?.lyrics?.get;
+    if (!getLyrics) {
+      setLyricsSource('none');
+      return;
+    }
+    getLyrics(currentTrack.title, currentTrack.artist, currentTrack.duration, currentTrack.id, spotifyLyricsId, currentTrack.isrc, display)
       .then(display)
       .catch(() => {
         if (!cancelled) setLyricsSource('none');
@@ -337,12 +341,13 @@ export default function NowPlayingOverlay() {
     }
     let cancelled = false;
     setCanvasData(null);
-    window.electronAPI?.canvas
-      .get({
-        id: currentTrack.id,
-        title: currentTrack.title,
-        artist: currentTrack.artist,
-      })
+    const getCanvas = window.electronAPI?.canvas?.get;
+    if (!getCanvas) return;
+    getCanvas({
+      id: currentTrack.id,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+    })
       .then((res) => {
         if (!cancelled && res?.videoUrl) {
           setCanvasData({ videoUrl: res.videoUrl, source: res.source });
@@ -379,6 +384,7 @@ export default function NowPlayingOverlay() {
 
   const liked = isTrackLiked(currentTrack);
   const coverCompressed = !isPlaying || scrubPosition !== null;
+  const sourceLabel = (resolvedSourceBadge || currentTrack.source || 'UNKNOWN').toUpperCase();
 
   const handleInstantPrev = () => {
     setArrowPulse('prev');
@@ -1504,7 +1510,7 @@ export default function NowPlayingOverlay() {
               title="Select audio source"
             >
               <ArrowLeftRight size={11} aria-hidden="true" />
-              {resolvedSourceBadge || currentTrack.source.toUpperCase()}
+              {sourceLabel}
             </button>
             {loading && (
               <span
@@ -1834,7 +1840,7 @@ export default function NowPlayingOverlay() {
             <div className="flex items-center justify-between px-4 py-2 rounded-xl bg-cyan-950/30   text-[11px] text-cyan-300">
               <div className="flex items-center gap-4">
                 <span className="font-bold text-cyan-400">● BITCHORD STUDIO DECK</span>
-                <span>SRC: {(resolvedSourceBadge || currentTrack.source).toUpperCase()}</span>
+                <span>SRC: {sourceLabel}</span>
                 <span>DSP: {eqEnabled ? `EQ (${eqPreset})` : 'FLAT 24-BIT'}</span>
                 <span>PITCH: {pitchSemitones >= 0 ? `+${pitchSemitones}` : pitchSemitones} ST</span>
               </div>
@@ -2027,7 +2033,7 @@ export default function NowPlayingOverlay() {
                   For You • Audio Feed
                 </span>
                 <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-primary/80 text-on-primary">
-                  {resolvedSourceBadge || currentTrack.source.toUpperCase()}
+                  {sourceLabel}
                 </span>
               </div>
 
