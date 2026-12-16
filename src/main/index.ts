@@ -6,6 +6,8 @@ import { version } from '../../package.json';
 import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
 import { setupDatabaseIPC, getDb, flushDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
+import { cleanupStaleMpvSockets, unlinkPidSockets } from './processCleanup';
+import { shutdownNativeSpotify } from './spotifyNative';
 import { stopLocalAudioAnalysis } from './localAudioAnalysis';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupProvidersIPC, resolveUniversalStream } from './providers';
@@ -73,6 +75,7 @@ if (!gotTheLock) {
   app.quit();
   process.exit(0);
 }
+cleanupStaleMpvSockets();
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
@@ -606,9 +609,9 @@ app.whenReady().then(async () => {
 
 let flushed = false;
 let flushing = false;
-app.on('before-quit', () => {
-  if (isQuitting && flushing) return;
-  isQuitting = true;
+let signalShuttingDown = false;
+
+function cleanupBeforeExit(): void {
   stopLocalAudioAnalysis();
   stopRemoteMprisTick();
   connectPrefetcher?.dispose();
@@ -618,8 +621,71 @@ app.on('before-quit', () => {
   trayService?.destroy();
   cleanupWaybar();
   playerInstance.shutdown();
+  shutdownNativeSpotify();
   togetherManager.leaveRoom();
   desktopIntegration.destroy();
+}
+
+function forceCleanupOnExit(): void {
+  playerInstance.forceKillAll();
+  shutdownNativeSpotify();
+  unlinkPidSockets(process.pid);
+}
+
+function handleTerminationSignal(): void {
+  if (signalShuttingDown) {
+    forceCleanupOnExit();
+    app.exit(0);
+    return;
+  }
+  signalShuttingDown = true;
+  isQuitting = true;
+  cleanupBeforeExit();
+  try {
+    if (app.isReady()) globalShortcut.unregisterAll();
+  } catch { /* ignore */ }
+
+  const waitForChildren = new Promise<void>(resolve => {
+    if (!playerInstance.hasRunningChildren()) {
+      resolve();
+      return;
+    }
+    const started = Date.now();
+    const check = setInterval(() => {
+      if (!playerInstance.hasRunningChildren() || Date.now() - started >= 250) {
+        clearInterval(check);
+        resolve();
+      }
+    }, 20);
+    check.unref();
+  });
+
+  const flushWithTimeout = Promise.race([
+    flushDb(),
+    new Promise<void>(resolve => {
+      const t = setTimeout(resolve, 1000);
+      t.unref();
+    }),
+  ]);
+
+  void Promise.allSettled([flushWithTimeout, waitForChildren]).finally(() => {
+    forceCleanupOnExit();
+    app.exit(0);
+  });
+}
+
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  process.on(sig, () => handleTerminationSignal());
+}
+
+process.on('exit', () => {
+  forceCleanupOnExit();
+});
+
+app.on('before-quit', () => {
+  if (isQuitting && flushing) return;
+  isQuitting = true;
+  cleanupBeforeExit();
 });
 
 app.on('will-quit', event => {
@@ -627,6 +693,7 @@ app.on('will-quit', event => {
   event.preventDefault();
   if (flushing) return;
   flushing = true;
+  cleanupBeforeExit();
   globalShortcut.unregisterAll();
   void flushDb().finally(() => {
     flushed = true;
@@ -640,6 +707,7 @@ app.on('window-all-closed', () => {
   }
   if (!isQuitting) saveDbImmediate();
   playerInstance.shutdown();
+  shutdownNativeSpotify();
   togetherManager.leaveRoom();
   desktopIntegration.destroy();
   if (process.platform !== 'darwin') app.quit();

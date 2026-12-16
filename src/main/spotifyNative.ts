@@ -55,7 +55,7 @@ function start(): ChildProcess | null {
     lastError = 'The Rust Spotify audio engine is missing from this build.';
     return null;
   }
-  const proc = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const proc = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: false });
   child = proc;
   const ended = () => {
     if (child !== proc) return;

@@ -28,6 +28,7 @@ import { resolveUniversalStream, cancelPlaybackResolution, cancelPrebufferResolu
 import { STREAM_USER_AGENT, ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
+import { isChildProcessAlive, killChildProcessesSync, unlinkPidSockets } from './processCleanup';
 import { downloadedAudio, downloadExtension, saveResolvedAudio } from './downloadRouting';
 import type { DownloadFormat } from '../shared/downloadAudio';
 import type { SmartStreamResolution } from './providers';
@@ -178,6 +179,8 @@ class DualDeckMpvPlayer {
   private analysisTimer: NodeJS.Timeout | null = null;
   private analysisController: AbortController | null = null;
   private prebufferAnalysisController: AbortController | null = null;
+  private isShuttingDown = false;
+  private forceKillTimer: NodeJS.Timeout | null = null;
 
   private cancelAnalysis(includePrebuffer = false): void {
     if (this.analysisTimer) {
@@ -564,6 +567,7 @@ class DualDeckMpvPlayer {
   }
 
   private async ensureDeckSpawned(deck: DeckInstance): Promise<void> {
+    if (this.isShuttingDown) return;
     if (deck.proc && !deck.proc.killed) return;
     if (process.platform !== 'win32' && fs.existsSync(deck.ipcPath)) {
       try { fs.unlinkSync(deck.ipcPath); } catch { /* ignore */ }
@@ -595,7 +599,7 @@ class DualDeckMpvPlayer {
     const af = this.buildAudioFilterString(deck.bassCut);
     if (af) args.push(`--af=${af}`);
 
-    const proc = spawn('mpv', args, { stdio: 'ignore' });
+    const proc = spawn('mpv', args, { stdio: 'ignore', detached: false });
     deck.proc = proc;
     const clearProcess = () => {
       if (deck.proc !== proc) return;
@@ -611,7 +615,7 @@ class DualDeckMpvPlayer {
 
     // Fast socket connection loop (retry every 10ms instead of 50ms polling + 80ms sleep)
     const startTime = Date.now();
-    while (deck.proc === proc && Date.now() - startTime < 4000) {
+    while (!this.isShuttingDown && deck.proc === proc && Date.now() - startTime < 4000) {
       if (process.platform === 'win32' || fs.existsSync(deck.ipcPath)) {
         const ok = await this.connectPersistentSocket(deck);
         if (ok) break;
@@ -1417,22 +1421,71 @@ class DualDeckMpvPlayer {
     void this.ensureDeckSpawned(this.decks.B);
   }
 
-  public shutdown(): void {
-    this.cancelAutomix();
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    if (this.sleepInterval) clearInterval(this.sleepInterval);
+  public hasRunningChildren(): boolean {
+    return isChildProcessAlive(this.decks.A.proc) || isChildProcessAlive(this.decks.B.proc);
+  }
+
+  public forceKillAll(): void {
+    this.isShuttingDown = true;
+    if (this.forceKillTimer) {
+      clearTimeout(this.forceKillTimer);
+      this.forceKillTimer = null;
+    }
     for (const id of ['A', 'B'] as const) {
       const d = this.decks[id];
       if (d.persistentSocket) {
         try { d.persistentSocket.destroy(); } catch { /* ignore */ }
         d.persistentSocket = null;
       }
-      if (d.proc) {
-        try { d.proc.kill('SIGTERM'); } catch { /* ignore */ }
+    }
+    killChildProcessesSync([this.decks.A.proc, this.decks.B.proc], 'SIGKILL');
+    this.decks.A.proc = null;
+    this.decks.B.proc = null;
+    if (process.platform !== 'win32') {
+      for (const id of ['A', 'B'] as const) {
+        const d = this.decks[id];
+        if (fs.existsSync(d.ipcPath)) {
+          try { fs.unlinkSync(d.ipcPath); } catch { /* ignore */ }
+        }
       }
-      if (process.platform !== 'win32' && fs.existsSync(d.ipcPath)) {
-        try { fs.unlinkSync(d.ipcPath); } catch { /* ignore */ }
+      unlinkPidSockets(process.pid);
+    }
+  }
+
+  public shutdown(): void {
+    this.isShuttingDown = true;
+    this.cancelAutomix();
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.sleepInterval) {
+      clearInterval(this.sleepInterval);
+      this.sleepInterval = null;
+    }
+    for (const id of ['A', 'B'] as const) {
+      const d = this.decks[id];
+      if (d.persistentSocket) {
+        try { d.persistentSocket.destroy(); } catch { /* ignore */ }
+        d.persistentSocket = null;
       }
+    }
+    const signaled = killChildProcessesSync([this.decks.A.proc, this.decks.B.proc], 'SIGTERM');
+    if (signaled > 0 && !this.forceKillTimer) {
+      this.forceKillTimer = setTimeout(() => {
+        this.forceKillTimer = null;
+        this.forceKillAll();
+      }, 250);
+      this.forceKillTimer.unref();
+    }
+    if (process.platform !== 'win32') {
+      for (const id of ['A', 'B'] as const) {
+        const d = this.decks[id];
+        if (fs.existsSync(d.ipcPath)) {
+          try { fs.unlinkSync(d.ipcPath); } catch { /* ignore */ }
+        }
+      }
+      unlinkPidSockets(process.pid);
     }
   }
 }
