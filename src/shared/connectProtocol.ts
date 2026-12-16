@@ -457,3 +457,16 @@ export interface PairV2FinishResponse {
 
 export type LocalSnapshot = Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>;
 export type LocalUpdate = { revision: number } & (LocalSnapshot | Pick<LocalSnapshot, 'positionMs' | 'updatedAtMs'>);
+
+export function computeEffectivePositionMs(
+  state: PlaybackState | null | undefined,
+  nowLocalMs = Date.now(),
+  clockOffsetMs = 0
+): number {
+  if (!state) return 0;
+  if (!state.isPlaying) return Math.max(0, state.positionMs);
+  const nowInSenderClock = nowLocalMs + clockOffsetMs;
+  const elapsed = Math.max(0, nowInSenderClock - state.updatedAtMs);
+  const maxDur = state.currentTrack?.durationMs || Number.MAX_SAFE_INTEGER;
+  return Math.min(maxDur, Math.max(0, state.positionMs + elapsed));
+}

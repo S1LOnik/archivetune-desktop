@@ -398,6 +398,7 @@ export class MprisService {
     this.positionSec = 0;
     this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', [
       ['Metadata', 'a{sv}', (w) => this.writeMetadata(w)],
+      ['PlaybackStatus', 's', (w) => w.writeString(this.playbackStatus())],
       ['CanGoNext', 'b', (w) => w.writeBool(true)],
       ['CanGoPrevious', 'b', (w) => w.writeBool(true)],
     ]);

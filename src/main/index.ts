@@ -20,13 +20,21 @@ import { setupTagEditorIPC } from './tagEditor';
 import { desktopIntegration } from './desktop';
 import { setupTogetherIPC, togetherManager } from './together';
 import { setupPlaylistsIoIPC } from './playlists_io';
-import { MprisService } from './mpris';
+import { MprisService, type MprisTrack } from './mpris';
 import { TrayService } from './tray';
 import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
 import { ConnectPrefetcher } from './connectPrefetch';
 import { getMergedRemoteHistory } from './remoteHistory';
-import type { ConnectStatsSongMeta, LivePlaybackPatch, LocalSnapshot, LocalUpdate, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
+import type { ConnectServerStatus, ConnectStatsSongMeta, LivePlaybackPatch, LocalSnapshot, LocalUpdate, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
+import {
+  applyMprisMirrorState,
+  resolveMprisControlDispatch,
+  resolveMprisMirrorState,
+  type MprisControlCommand,
+  type MprisMirrorSnapshot,
+  type MprisPlaybackState,
+} from '../shared/mprisMirror';
 import {
   cleanupWaybar,
   getWaybarJsonPath,
@@ -74,7 +82,57 @@ let trayService: TrayService | null = null;
 let connectPrefetcher: ConnectPrefetcher | null = null;
 let statsStore: StatsStore | null = null;
 let connectServer: ConnectServer | null = null;
+let latestLocalTrack: MprisTrack | null = null;
+let latestLocalPlayback: MprisPlaybackState = { isPlaying: false, positionSec: 0, durationSec: 0 };
+let latestConnectStatus: ConnectServerStatus | null = null;
+let lastMprisSnapshot: MprisMirrorSnapshot | null = null;
+let remoteMprisTick: NodeJS.Timeout | null = null;
 const isDev = process.env.NODE_ENV === 'development';
+
+function getCurrentMprisMirrorState(nowMs = Date.now()) {
+  const status = latestConnectStatus ?? connectServer?.getStatus() ?? null;
+  return resolveMprisMirrorState({
+    localDeviceId: status?.deviceId,
+    activeDeviceId: status?.activeDeviceId,
+    remoteStates: status?.states,
+    devices: status?.devices,
+    localTrack: latestLocalTrack,
+    localPlayback: latestLocalPlayback,
+    nowMs,
+  });
+}
+
+function stopRemoteMprisTick() {
+  if (remoteMprisTick) {
+    clearInterval(remoteMprisTick);
+    remoteMprisTick = null;
+  }
+}
+
+function syncMprisFromState(nowMs = Date.now()) {
+  const next = getCurrentMprisMirrorState(nowMs);
+  lastMprisSnapshot = applyMprisMirrorState(mprisService, lastMprisSnapshot, next, nowMs);
+  if (next.mode === 'remote' && next.isPlaying) {
+    if (!remoteMprisTick) {
+      remoteMprisTick = setInterval(() => {
+        syncMprisFromState();
+      }, 1000);
+    }
+  } else {
+    stopRemoteMprisTick();
+  }
+}
+
+function dispatchMprisControl(command: MprisControlCommand) {
+  const nowMs = Date.now();
+  const state = getCurrentMprisMirrorState(nowMs);
+  const dispatch = resolveMprisControlDispatch(state, command, nowMs);
+  if (dispatch.target === 'remote') {
+    connectServer?.sendCommandFromDesktop(dispatch.deviceId, dispatch.action, dispatch.value);
+    return;
+  }
+  sendRemoteCommand(dispatch.command, dispatch.value);
+}
 
 function sendRemoteCommand(type: string, value?: unknown) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -191,15 +249,15 @@ app.whenReady().then(async () => {
   const iconPath = resolveIconPath();
 
   mprisService = new MprisService({
-    onPlay: () => sendRemoteCommand('play'),
-    onPause: () => sendRemoteCommand('pause'),
-    onPlayPause: () => sendRemoteCommand('playPause'),
-    onStop: () => sendRemoteCommand('stop'),
-    onNext: () => sendRemoteCommand('next'),
-    onPrevious: () => sendRemoteCommand('previous'),
-    onSeek: (offset) => sendRemoteCommand('seekRelative', offset),
-    onSetPosition: (pos) => sendRemoteCommand('setPosition', pos),
-    onSetVolume: (vol) => sendRemoteCommand('setVolume', vol),
+    onPlay: () => dispatchMprisControl({ type: 'play' }),
+    onPause: () => dispatchMprisControl({ type: 'pause' }),
+    onPlayPause: () => dispatchMprisControl({ type: 'playPause' }),
+    onStop: () => dispatchMprisControl({ type: 'stop' }),
+    onNext: () => dispatchMprisControl({ type: 'next' }),
+    onPrevious: () => dispatchMprisControl({ type: 'previous' }),
+    onSeek: (offset) => dispatchMprisControl({ type: 'seekRelative', offsetSeconds: offset }),
+    onSetPosition: (pos) => dispatchMprisControl({ type: 'setPosition', positionSeconds: pos }),
+    onSetVolume: (vol) => dispatchMprisControl({ type: 'setVolume', volume: vol }),
     onRaise: () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
@@ -239,25 +297,43 @@ app.whenReady().then(async () => {
         thumbnail: meta.thumbnail,
         duration: meta.duration || 0,
       };
-      mprisService?.updateTrack(track);
+      latestLocalTrack = track;
+      latestLocalPlayback = { isPlaying: true, positionSec: 0, durationSec: track.duration };
+      syncMprisFromState();
       updateWaybarTrack(track);
       trayService?.updateTrack(track, true);
       notifyLyricsTrackReady(meta.id);
     },
     onTrackStop: () => {
+      latestLocalTrack = null;
+      latestLocalPlayback = { isPlaying: false, positionSec: 0, durationSec: 0 };
+      syncMprisFromState();
       updateWaybarTrack(null);
       notifyLyricsTrackReady();
     },
     onProgressUpdate: (info) => {
-      mprisService?.updatePlayback(info.isPlaying, info.position, info.duration);
+      latestLocalPlayback = {
+        isPlaying: info.isPlaying,
+        positionSec: info.position,
+        durationSec: info.duration,
+      };
+      if (latestLocalTrack && info.duration > 0 && latestLocalTrack.duration !== info.duration) {
+        latestLocalTrack = { ...latestLocalTrack, duration: info.duration };
+      }
+      syncMprisFromState();
       updateWaybarPlayback(info.isPlaying, info.position, info.duration, getDb().settings.lyricsOffset);
       trayService?.updatePlayback(info.isPlaying);
     },
     onSeek: (seconds) => {
-      mprisService?.emitSeeked(seconds);
+      latestLocalPlayback = { ...latestLocalPlayback, positionSec: seconds };
+      if (getCurrentMprisMirrorState().mode === 'local') {
+        mprisService?.emitSeeked(seconds);
+      }
     },
     onVolumeChange: (vol) => {
-      mprisService?.updateVolume(vol);
+      if (getCurrentMprisMirrorState().mode === 'local') {
+        mprisService?.updateVolume(vol);
+      }
     },
   });
   setupYTMusicIPC();
@@ -293,6 +369,8 @@ app.whenReady().then(async () => {
   statsStore = new StatsStore(userDataDir, 'desktop');
   connectServer = new ConnectServer(userDataDir, statsStore, {
     onStatusChange: (status) => {
+      latestConnectStatus = status;
+      syncMprisFromState();
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('connect:statusChanged', status);
       }
@@ -532,6 +610,7 @@ app.on('before-quit', () => {
   if (isQuitting && flushing) return;
   isQuitting = true;
   stopLocalAudioAnalysis();
+  stopRemoteMprisTick();
   connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();
