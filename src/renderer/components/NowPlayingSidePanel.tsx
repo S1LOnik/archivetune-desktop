@@ -591,13 +591,13 @@ export default function NowPlayingSidePanel() {
                                 'blur-none opacity-90 text-on-surface-variant hover:text-on-surface hover:opacity-100';
                             } else if (distance === 1) {
                               inactiveStateClass =
-                                'blur-[0.75px] opacity-70 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                                'blur-[0.35px] opacity-78 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
                             } else if (distance === 2) {
                               inactiveStateClass =
-                                'blur-[1.25px] opacity-55 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                                'blur-[0.65px] opacity-64 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
                             } else {
                               inactiveStateClass =
-                                'blur-[1.75px] opacity-40 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                                'blur-[0.95px] opacity-50 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
                             }
                           }
 
@@ -622,8 +622,8 @@ export default function NowPlayingSidePanel() {
                               <span
                                 className={`block ${transitionClass} ${
                                   isCurrent
-                                    ? 'text-[19px] leading-snug font-bold tracking-[-0.01em]'
-                                    : 'text-[14.5px] leading-snug font-semibold'
+                                    ? 'text-[22px] leading-snug font-bold tracking-[-0.01em]'
+                                    : 'text-[16.5px] leading-snug font-semibold'
                                 }`}
                               >
                                 {lyricsWordByWord && line.words && line.words.length > 0
@@ -678,7 +678,7 @@ export default function NowPlayingSidePanel() {
                         <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
                           Unsynced lyrics
                         </p>
-                        <pre className="whitespace-pre-wrap font-sans text-xs text-on-surface/90 leading-relaxed">
+                        <pre className="whitespace-pre-wrap font-sans text-[14px] text-on-surface/90 leading-relaxed">
                           {plain.trim()}
                         </pre>
                         {lyricsSource && (
