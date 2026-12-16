@@ -97,6 +97,7 @@ interface PlayerState {
   resolvedSourceBadge: string;
   resolvedSourceId: AudioSourceId | 'local' | null;
   resolvedSpotifyTrack?: { trackId: string; spotifyId: string };
+  resolvedYouTubeTrack?: { trackId: string; videoId: string };
   isLosslessActive: boolean;
   volume: number;
   repeat: 'none' | 'one' | 'all';
@@ -168,7 +169,7 @@ interface PlayerState {
   setPosition: (pos: number) => void;
   setDuration: (dur: number) => void;
   setTrackStartTimeSec: (sec: number) => void;
-  setResolvedStreamMeta: (badge: string, sourceId: AudioSourceId | 'local' | null, lossless: boolean, spotifyId?: string) => void;
+  setResolvedStreamMeta: (badge: string, sourceId: AudioSourceId | 'local' | null, lossless: boolean, spotifyId?: string, resolvedVideoId?: string) => void;
   setVolume: (vol: number) => void;
   setRepeat: (mode: 'none' | 'one' | 'all') => void;
   toggleShuffle: () => void;
@@ -415,11 +416,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setPosition: (position) => set({ position }),
   setDuration: (duration) => set({ duration }),
   setTrackStartTimeSec: (trackStartTimeSec) => set({ trackStartTimeSec }),
-  setResolvedStreamMeta: (resolvedSourceBadge, resolvedSourceId, isLosslessActive, spotifyId) =>
+  setResolvedStreamMeta: (resolvedSourceBadge, resolvedSourceId, isLosslessActive, spotifyId, resolvedVideoId) =>
     set((state) => ({
       resolvedSourceBadge, resolvedSourceId, isLosslessActive,
       resolvedSpotifyTrack: spotifyId && state.currentTrack
         ? { trackId: state.currentTrack.id, spotifyId }
+        : undefined,
+      resolvedYouTubeTrack: resolvedVideoId && state.currentTrack
+        ? { trackId: state.currentTrack.id, videoId: resolvedVideoId }
         : undefined,
     })),
 

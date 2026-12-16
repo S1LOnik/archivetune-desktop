@@ -1,4 +1,4 @@
-import type { PlaybackState } from './connectProtocol';
+import type { ConnectTrack, PlaybackState, TrackSource } from './connectProtocol';
 
 export function resolvePlaybackDuration(
   playerSeconds: number,
@@ -50,6 +50,64 @@ export function getLocalTrackFileUrl(
 
 export function extractYouTubeVideoId(id: string): string {
   return id.replace(/^(?:yt:|youtube:)/i, '').trim();
+}
+
+export function extractValidYouTubeVideoId(id: string | null | undefined): string | undefined {
+  if (!id) return undefined;
+  const trimmed = id.trim();
+  const match = /^(?:(?:yt|youtube):)?([A-Za-z0-9_-]{11})$/i.exec(trimmed);
+  return match ? match[1] : undefined;
+}
+
+export interface ConnectTrackResolutionMeta {
+  resolvedSourceId?: TrackSource | null;
+  resolvedVideoId?: string;
+  resolvedSpotifyId?: string;
+}
+
+export function buildConnectTrackPayload(
+  track: {
+    id: string;
+    title: string;
+    artist: string;
+    album?: string;
+    thumbnail?: string;
+    duration: number;
+    source: TrackSource;
+    isrc?: string;
+    spotifyUri?: string;
+    videoId?: string;
+  },
+  resolution?: ConnectTrackResolutionMeta
+): ConnectTrack {
+  const explicitVideoId = extractValidYouTubeVideoId(resolution?.resolvedVideoId ?? track.videoId);
+  const trackYouTubeId =
+    track.source === 'youtube' || /^(?:yt|youtube):/i.test(track.id)
+      ? extractValidYouTubeVideoId(track.id)
+      : undefined;
+  const resolvedSource = resolution?.resolvedSourceId ?? undefined;
+  const wireVideoId =
+    resolvedSource === 'youtube'
+      ? explicitVideoId ?? trackYouTubeId
+      : trackYouTubeId ?? (resolvedSource ? undefined : explicitVideoId);
+  const wireSpotifyId =
+    resolution?.resolvedSpotifyId ??
+    (track.spotifyUri ? track.spotifyUri.replace(/^spotify:track:/, '') : undefined);
+
+  return {
+    id: track.source === 'youtube' && trackYouTubeId ? trackYouTubeId : track.id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album ?? null,
+    thumbnailUrl: track.thumbnail ?? null,
+    durationMs: Math.max(0, Math.round((track.duration || 0) * 1000)),
+    source: track.source,
+    ...(wireVideoId ? { videoId: wireVideoId } : {}),
+    ...(wireSpotifyId ? { spotifyId: wireSpotifyId } : {}),
+    ...(resolvedSource ? { resolvedSource } : {}),
+    isrc: track.isrc,
+    spotifyUri: track.spotifyUri,
+  };
 }
 
 /**

@@ -13,8 +13,10 @@ import {
 } from '../store';
 import { useConnectStore } from '../store/connectStore';
 import {
+  buildConnectTrackPayload,
   computeHandoffStartPositionSec,
   resolveTrackSourceType,
+  type ConnectTrackResolutionMeta,
 } from '../../shared/playerHelpers';
 import type {
   ConnectStatsSongMeta,
@@ -42,6 +44,7 @@ async function resolveTrackStreamUrl(
 ): Promise<{
   url: string;
   spotifyId?: string;
+  resolvedVideoId?: string;
   headers?: Record<string, string>;
   badge: string;
   actualSource: AudioSourceId | 'local';
@@ -73,6 +76,8 @@ async function resolveTrackStreamUrl(
       path: track.path,
       spotifyUri: track.spotifyUri,
       isrc: track.isrc,
+      videoId: track.videoId,
+      resolvedSource: track.resolvedSource,
     },
     forceSource,
     { priority }
@@ -82,6 +87,7 @@ async function resolveTrackStreamUrl(
     return {
       url: uni.streamUrl,
       spotifyId: uni.spotifyId,
+      resolvedVideoId: uni.resolvedVideoId,
       headers: uni.headers,
       badge: `${uni.actualSource.toUpperCase()} • ${uni.qualityLabel}`,
       actualSource: uni.actualSource,
@@ -172,6 +178,7 @@ async function prebufferUpcomingTrackInQueue(existingGen?: number): Promise<void
         spotifyUri: nextTrack.spotifyUri,
         isrc: nextTrack.isrc,
         spotifyId: resolved.spotifyId,
+        resolvedVideoId: resolved.resolvedVideoId,
         badge: resolved.badge,
         lossless: resolved.lossless,
         thumbnail: nextTrack.thumbnail,
@@ -267,7 +274,7 @@ export function usePlayer() {
         const resolved = await resolveTrackStreamUrl(track, forceSource, 'playback');
         if (generation !== playbackGeneration) return;
         setLoadingStage('buffering');
-        setResolvedStreamMeta(resolved.badge, resolved.actualSource, resolved.lossless, resolved.spotifyId);
+        setResolvedStreamMeta(resolved.badge, resolved.actualSource, resolved.lossless, resolved.spotifyId, resolved.resolvedVideoId);
 
         const latestThumbnail = usePlayerStore.getState().currentTrack?.id === track.id
           ? usePlayerStore.getState().currentTrack?.thumbnail || track.thumbnail
@@ -291,6 +298,7 @@ export function usePlayer() {
           spotifyUri: track.spotifyUri,
           isrc: track.isrc,
           spotifyId: resolved.spotifyId,
+          resolvedVideoId: resolved.resolvedVideoId,
           badge: resolved.badge,
           lossless: resolved.lossless,
           thumbnail: latestThumbnail,
@@ -595,18 +603,20 @@ export function usePlayer() {
 
 let lastScrobbledTrackId = '';
 
-function toConnectTrack(t: Track): ConnectTrack {
+function getTrackResolutionMeta(trackId: string): ConnectTrackResolutionMeta | undefined {
+  const st = usePlayerStore.getState();
+  if (st.currentTrack?.id !== trackId) return undefined;
   return {
-    id: t.id,
-    title: t.title,
-    artist: t.artist,
-    album: t.album ?? null,
-    thumbnailUrl: t.thumbnail ?? null,
-    durationMs: Math.max(0, Math.round((t.duration || 0) * 1000)),
-    source: t.source,
-    isrc: t.isrc,
-    spotifyUri: t.spotifyUri,
+    resolvedSourceId: st.resolvedSourceId,
+    resolvedVideoId:
+      st.resolvedYouTubeTrack?.trackId === trackId ? st.resolvedYouTubeTrack.videoId : undefined,
+    resolvedSpotifyId:
+      st.resolvedSpotifyTrack?.trackId === trackId ? st.resolvedSpotifyTrack.spotifyId : undefined,
   };
+}
+
+function toConnectTrack(t: Track): ConnectTrack {
+  return buildConnectTrackPayload(t, getTrackResolutionMeta(t.id));
 }
 
 export function fromConnectTrack(ct: ConnectTrack): Track {
@@ -624,6 +634,8 @@ export function fromConnectTrack(ct: ConnectTrack): Track {
     source: ct.source,
     isrc: ct.isrc,
     spotifyUri: ct.spotifyUri,
+    videoId: ct.videoId,
+    resolvedSource: ct.resolvedSource,
   };
 }
 
@@ -698,6 +710,9 @@ export function usePlayerEvents() {
   const lastLiveRevision = useRef(0);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const resolvedSourceId = usePlayerStore((s) => s.resolvedSourceId);
+  const resolvedSpotifyTrack = usePlayerStore((s) => s.resolvedSpotifyTrack);
+  const resolvedYouTubeTrack = usePlayerStore((s) => s.resolvedYouTubeTrack);
 
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const queue = usePlayerStore((s) => s.queue);
@@ -780,7 +795,21 @@ export function usePlayerEvents() {
       publishLocalState();
     }, 80);
     return () => clearTimeout(timer);
-  }, [currentTrack?.id, isPlaying, queue, queueIndex, volume, repeat, shuffle, lyricsOffset]);
+  }, [
+    currentTrack?.id,
+    resolvedSourceId,
+    resolvedSpotifyTrack?.trackId,
+    resolvedSpotifyTrack?.spotifyId,
+    resolvedYouTubeTrack?.trackId,
+    resolvedYouTubeTrack?.videoId,
+    isPlaying,
+    queue,
+    queueIndex,
+    volume,
+    repeat,
+    shuffle,
+    lyricsOffset,
+  ]);
 
   useEffect(() => {
     const connect = window.electronAPI?.connect;
@@ -855,7 +884,7 @@ export function usePlayerEvents() {
         useUIStore.getState().pushToast(info.error, 'error');
       } else if (info.badge && info.source) {
         store.setPlaybackError(null);
-        store.setResolvedStreamMeta(info.badge, info.source as AudioSourceId, Boolean(info.lossless), info.spotifyId);
+        store.setResolvedStreamMeta(info.badge, info.source as AudioSourceId, Boolean(info.lossless), info.spotifyId, info.resolvedVideoId);
         store.setIsPlaying(true);
       }
     });
@@ -961,7 +990,7 @@ export function usePlayerEvents() {
       const idx = store.queue[expected]?.id === info.nextTrackId
         ? expected : store.queue.findIndex(t => t.id === info.nextTrackId);
       const next = store.queue[idx] ?? info.track;
-      const { position, spotifyId } = info;
+      const { position, spotifyId, resolvedVideoId } = info;
       clearSlowLoadingTimer();
       usePlayerStore.setState({
         queueIndex: idx, currentTrack: next, position, duration: info.duration || next.duration || 0,
@@ -970,6 +999,7 @@ export function usePlayerEvents() {
         resolvedSourceBadge: info.badge ?? 'Audio', resolvedSourceId: info.source ?? null,
         isLosslessActive: Boolean(info.lossless),
         resolvedSpotifyTrack: spotifyId ? { trackId: next.id, spotifyId } : undefined,
+        resolvedYouTubeTrack: resolvedVideoId ? { trackId: next.id, videoId: resolvedVideoId } : undefined,
       });
       store.addToHistory(next);
       void api.together?.syncHostState({ track: next, position, isPlaying: true }).catch(() => {});

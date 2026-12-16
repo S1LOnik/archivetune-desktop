@@ -22,6 +22,7 @@ import { resolveNativeSpotify, spotifyTrackId, isNativeSpotifyConnected, nativeS
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { antiRemixGuard, normalizeIsrc, recordingVersionTokens, sameRecordingVersion } from '../shared/recordingVersion';
 import { isSoundCloudTrackId, soundCloudTrackId } from '../shared/soundcloudTrackId';
+import { extractValidYouTubeVideoId } from '../shared/playerHelpers';
 
 export interface MultiTrackCandidate {
   id: string;
@@ -51,6 +52,7 @@ export interface SmartStreamResolution {
   qualityTier?: QualityStatus['tier'];
   streamUrl: string | null;
   spotifyId?: string;
+  resolvedVideoId?: string;
   headers?: Record<string, string>;
   actualSource: AudioSourceId | 'local';
   originalSource: string;
@@ -594,6 +596,8 @@ type StreamTrack = {
   path?: string;
   spotifyUri?: string;
   isrc?: string;
+  videoId?: string;
+  resolvedSource?: string;
 };
 
 function matchingTrack(track: StreamTrack): StreamTrack {
@@ -693,7 +697,7 @@ async function resolveBySourceId(
   verifiedSpotifyId?: string,
   exactIsrc?: string,
   tier: QualityStatus['tier'] = 'manual',
-): Promise<ProviderAudio & { actualSource?: AudioSourceId; headers?: Record<string, string>; spotifyId?: string } | null> {
+): Promise<ProviderAudio & { actualSource?: AudioSourceId; headers?: Record<string, string>; spotifyId?: string; resolvedVideoId?: string } | null> {
   const query = sourceSearchQuery(track);
   const versioned = recordingVersionTokens(track).length > 0;
 
@@ -753,13 +757,15 @@ async function resolveBySourceId(
       if (url) return { url, qualityLabel: 'SoundCloud Stream', lossless: false };
     }
   } else if (source === 'youtube') {
-    const cleanYtId = track.id.replace(/^youtube:/, '');
-    const exactVideoId = (track.source === 'youtube' || track.id.startsWith('youtube:')) && /^[\w-]{11}$/.test(cleanYtId)
-      ? cleanYtId
-      : undefined;
+    const explicitYtId = extractValidYouTubeVideoId(track.videoId);
+    const prefixedOrYtId =
+      track.source === 'youtube' || /^(?:youtube|yt):/i.test(track.id)
+        ? extractValidYouTubeVideoId(track.id)
+        : undefined;
+    const exactVideoId = explicitYtId ?? prefixedOrYtId;
     if (exactVideoId) {
       const url = await ytmusicGetStreamUrl(exactVideoId, signal, tier);
-      if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false };
+      if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false, resolvedVideoId: exactVideoId };
       if (versioned) return null;
     }
     const bridge = isSpotifyOrigin(track);
@@ -777,7 +783,7 @@ async function resolveBySourceId(
     const open = async (id: string) => {
       tried.add(id);
       const url = await ytmusicGetStreamUrl(id, signal, tier).catch(() => null);
-      return url ? { url, qualityLabel: 'YouTube Audio', lossless: false } : null;
+      return url ? { url, qualityLabel: 'YouTube Audio', lossless: false, resolvedVideoId: id } : null;
     };
     for (const { search, text } of searches) {
       if (signal?.aborted) return null;
@@ -927,13 +933,17 @@ export async function resolveUniversalStream(
   const guardedYouTube = !isSoundCloudTrack && track.source === 'youtube' && recordingVersionTokens(track).length > 0;
   const spotifyOrigin = isSpotifyOrigin(track);
   const originSpotifyId = spotifyOrigin ? spotifyTrackId(track.id) ?? spotifyTrackId(track.spotifyUri) : undefined;
+  const explicitYouTubeResolution =
+    !forceSource &&
+    track.resolvedSource === 'youtube' &&
+    Boolean(extractValidYouTubeVideoId(track.videoId));
   const preferSpotify = forceSource === 'spotify';
   const spotifyId = originSpotifyId ?? (settings.nativeSpotifyEnabled && (!forceSource || forceSource === 'spotify')
     ? findSpotifyLibraryId(normalizedTrack, likedSongs) : undefined);
-  const strictRoute = !forceSource && Boolean(spotifyOrigin || normalizeIsrc(track.isrc));
+  const strictRoute = !forceSource && !explicitYouTubeResolution && Boolean(spotifyOrigin || normalizeIsrc(track.isrc));
   const preferred = settings.preferredAudioSource;
   const losslessSources: AudioSourceId[] = ['qobuz', 'tidal', 'deezer'];
-  const autoLosslessSources = !constrained && !forceSource && (strictRoute || (preferred === 'auto' && settings.autoUpgradeLossless))
+  const autoLosslessSources = !constrained && !forceSource && !explicitYouTubeResolution && (strictRoute || (preferred === 'auto' && settings.autoUpgradeLossless))
     ? [...new Set([...settings.sourceOrder, ...losslessSources])].filter(source =>
       (strictRoute && losslessSources.includes(source)) ||
       (source === 'tidal' && settings.tidalQuality !== 'HIGH') ||
@@ -948,6 +958,7 @@ export async function resolveUniversalStream(
   }
   const chain = (forceSource ? manualSources : [
     ...new Set<AudioSourceId>([
+      ...(explicitYouTubeResolution ? ['youtube' as const] : []),
       ...autoLosslessSources,
       ...(!strictRoute && (preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube)) ? [preferred] : []),
       ...(isSoundCloudTrack && !spotifyId && preferred !== 'spotify' ? ['soundcloud' as const] : []),
@@ -966,7 +977,7 @@ export async function resolveUniversalStream(
 
   // A URL resolved under a different source preference cannot short-circuit the
   // current primary provider. The native bridge owns the lifetime of Spotify URLs.
-  const cacheKey = JSON.stringify([tier, chain, preferred, track.source, track.id, track.title, track.artist,
+  const cacheKey = JSON.stringify([tier, chain, preferred, track.source, track.id, track.videoId, track.resolvedSource, track.title, track.artist,
     track.album, track.duration, normalizeIsrc(track.isrc), spotifyId, settings.tidalQuality, settings.deezerQuality, settings.qobuzQuality]);
   if (!forceSource && excludedSources.length === 0 && priority !== 'download') {
     const warmed = getWarmedStreamCache().get(track);
@@ -1088,6 +1099,7 @@ export async function resolveUniversalStream(
           qualityTier: tier,
           streamUrl: resolved.url,
           spotifyId: resolved.spotifyId ?? originSpotifyId,
+          resolvedVideoId: resolved.resolvedVideoId,
           headers: resolved.headers,
           actualSource,
           originalSource: track.source,

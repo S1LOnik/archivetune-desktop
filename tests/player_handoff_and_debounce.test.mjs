@@ -8,6 +8,8 @@ const {
   resolvePlaybackDuration,
   computeHandoffStartPositionSec,
   createTrailingDebounce,
+  extractValidYouTubeVideoId,
+  buildConnectTrackPayload,
 } = require('../dist/shared/playerHelpers.js');
 
 test('shouldEmitPlayerEnded ignores loadfile replace (reason: stop) and only emits on eof', () => {
@@ -101,4 +103,78 @@ test('remote duration converts milliseconds and never borrows a different songâ€
   assert.equal(resolvePlaybackDuration(0, null, remote), 196.75);
   assert.equal(resolvePlaybackDuration(120, track, { ...remote, durationMs: 0 }), 0);
   assert.equal(resolvePlaybackDuration(0, track, { id: 'song', durationMs: 0 }), 183);
+});
+
+test('extractValidYouTubeVideoId normalizes yt:/youtube: single prefix and rejects invalid ids', () => {
+  assert.equal(extractValidYouTubeVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractValidYouTubeVideoId('yt:dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractValidYouTubeVideoId('youtube:dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractValidYouTubeVideoId('  YOUTUBE:dQw4w9WgXcQ '), 'dQw4w9WgXcQ');
+  assert.equal(extractValidYouTubeVideoId('yt:yt:dQw4w9WgXcQ'), undefined);
+  assert.equal(extractValidYouTubeVideoId('spotify:track:6rqhFgbbKwnb9MLmUQDhG6'), undefined);
+  assert.equal(extractValidYouTubeVideoId('too_short'), undefined);
+});
+
+test('buildConnectTrackPayload normalizes youtube prefix and preserves exact resolved YouTube videoId', () => {
+  const ytPrefixed = buildConnectTrackPayload(
+    {
+      id: 'youtube:abc123def45',
+      title: 'Song (Nightcore)',
+      artist: 'Artist',
+      duration: 150,
+      source: 'youtube',
+    },
+    { resolvedSourceId: 'youtube', resolvedVideoId: 'abc123def45' }
+  );
+  assert.equal(ytPrefixed.id, 'abc123def45');
+  assert.equal(ytPrefixed.videoId, 'abc123def45');
+  assert.equal(ytPrefixed.resolvedSource, 'youtube');
+  assert.equal(ytPrefixed.source, 'youtube');
+
+  const spotifyFellBackToYouTube = buildConnectTrackPayload(
+    {
+      id: 'spotify:track:6rqhFgbbKwnb9MLmUQDhG6',
+      title: 'Track (Nightcore Remix)',
+      artist: 'Artist',
+      duration: 165,
+      source: 'spotify',
+      spotifyUri: 'spotify:track:6rqhFgbbKwnb9MLmUQDhG6',
+    },
+    { resolvedSourceId: 'youtube', resolvedVideoId: 'xyz987uvw65' }
+  );
+  assert.equal(spotifyFellBackToYouTube.id, 'spotify:track:6rqhFgbbKwnb9MLmUQDhG6');
+  assert.equal(spotifyFellBackToYouTube.videoId, 'xyz987uvw65');
+  assert.equal(spotifyFellBackToYouTube.spotifyId, '6rqhFgbbKwnb9MLmUQDhG6');
+  assert.equal(spotifyFellBackToYouTube.resolvedSource, 'youtube');
+
+  // If Spotify was actually resolved instead of YouTube, never leak a stale track.videoId.
+  const spotifyResolved = buildConnectTrackPayload(
+    {
+      id: 'yt:abc123def45',
+      title: 'Track',
+      artist: 'Artist',
+      duration: 180,
+      source: 'youtube',
+      videoId: 'abc123def45',
+    },
+    { resolvedSourceId: 'spotify', resolvedSpotifyId: '6rqhFgbbKwnb9MLmUQDhG6' }
+  );
+  assert.equal(spotifyResolved.id, 'abc123def45');
+  assert.equal(spotifyResolved.videoId, 'abc123def45');
+  assert.equal(spotifyResolved.resolvedSource, 'spotify');
+  assert.equal(spotifyResolved.spotifyId, '6rqhFgbbKwnb9MLmUQDhG6');
+
+  const staleNonYtFallback = buildConnectTrackPayload(
+    {
+      id: 'sc:123456',
+      title: 'Track',
+      artist: 'Artist',
+      duration: 180,
+      source: 'soundcloud',
+      videoId: 'staleVideo1',
+    },
+    { resolvedSourceId: 'spotify', resolvedSpotifyId: '6rqhFgbbKwnb9MLmUQDhG6' }
+  );
+  assert.equal(staleNonYtFallback.videoId, undefined);
+  assert.equal(staleNonYtFallback.resolvedSource, 'spotify');
 });

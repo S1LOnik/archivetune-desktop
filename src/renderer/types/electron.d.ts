@@ -49,6 +49,8 @@ export interface Track {
   source: AudioSourceId | 'local';
   path?: string;
   spotifyUri?: string;
+  videoId?: string;
+  resolvedSource?: AudioSourceId | 'local';
   isrc?: string;
   likedAt?: number;
   addedAt?: number;
@@ -103,6 +105,7 @@ export interface ProviderLatencyInfo {
 export interface SmartStreamResolution {
   streamUrl: string | null;
   spotifyId?: string;
+  resolvedVideoId?: string;
   headers?: Record<string, string>;
   actualSource: AudioSourceId | 'local';
   originalSource: string;
@@ -416,12 +419,12 @@ declare global {
         auditQuality: (urlOrPath?: string) => Promise<AcousticAuditResult | null>;
         downloadTrack: (track: Track & { format?: DownloadFormat; lrc?: string }) => Promise<{ ok: boolean; filePath?: string; error?: string; warning?: string; attribution?: DownloadedAudio }>;
         getStatus: () => Promise<any>;
-        onRecovery: (cb: (info: { generation?: number; trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string }) => void) => () => void;
+        onRecovery: (cb: (info: { generation?: number; trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string; resolvedVideoId?: string }) => void) => () => void;
         onProgress: (cb: (info: any) => void) => () => void;
         onEnded: (cb: (info?: { generation?: number; trackId?: string | null; revision?: number }) => void) => () => void;
         onAutomixTransition: (cb: (info: {
           generation?: number; position: number; duration: number; track: Track;
-          fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number;
+          fromTrackId?: string; nextTrackId: string; spotifyId?: string; resolvedVideoId?: string; revision?: number;
           source?: AudioSourceId; badge?: string; lossless?: boolean;
         }) => void) => () => void;
         onAutomixPlan: (cb: (plan: AutoMixPlan | null) => void) => () => void;

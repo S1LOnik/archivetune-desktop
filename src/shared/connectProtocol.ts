@@ -48,10 +48,13 @@ export interface ConnectTrack {
   artist: string;
   album?: string | null;
   thumbnailUrl?: string | null;
+  videoId?: string;
+  spotifyId?: string;
   isrc?: string;
   spotifyUri?: string;
   durationMs: number;
   source: TrackSource;
+  resolvedSource?: TrackSource;
 }
 
 export interface PlaybackState {

@@ -76,6 +76,7 @@ interface TrackPlayMeta {
   originalSource?: string;
   spotifyUri?: string;
   spotifyId?: string;
+  resolvedVideoId?: string;
   isrc?: string;
   badge?: string;
   lossless?: boolean;
@@ -194,7 +195,7 @@ class DualDeckMpvPlayer {
   private notifyRecovery(
     revision: number,
     trackId: string | undefined,
-    state: { loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string }
+    state: { loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string; resolvedVideoId?: string }
   ): void {
     if (revision !== this.playbackRevision) return;
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -236,13 +237,15 @@ class DualDeckMpvPlayer {
           const badge = `${replacement.actualSource.toUpperCase()} • ${replacement.qualityLabel}`;
           const result = await this.playAttempt(replacement.streamUrl, {
             ...meta, originalSource: resolveOpts.source, source: replacement.actualSource,
-            headers: replacement.headers, spotifyId: replacement.spotifyId, badge, lossless: replacement.lossless,
+            headers: replacement.headers, spotifyId: replacement.spotifyId,
+            resolvedVideoId: replacement.resolvedVideoId, badge, lossless: replacement.lossless,
           });
           if (revision !== this.playbackRevision) return { ok: false, error: 'Playback cancelled' };
           if (result.ok) {
             if (position > 1) await this.seek(position);
             this.notifyRecovery(revision, trackId, { loading: false, source: replacement.actualSource,
-              badge, lossless: replacement.lossless, spotifyId: replacement.spotifyId });
+              badge, lossless: replacement.lossless, spotifyId: replacement.spotifyId,
+              resolvedVideoId: replacement.resolvedVideoId });
             return { ok: true };
           }
           this.failedSources.add(replacement.actualSource);
@@ -1143,6 +1146,7 @@ class DualDeckMpvPlayer {
         fromTrackId: outMeta.id,
         nextTrackId: inData.meta.id,
         spotifyId: inData.meta.spotifyId,
+        resolvedVideoId: inData.meta.resolvedVideoId,
         source: inData.meta.source,
         badge: inData.meta.badge,
         lossless: inData.meta.lossless,
