@@ -34,6 +34,15 @@ import {
 } from '../lib/homeSections';
 import type { HomeDensity, HomeLayout, HomeSectionId } from '../lib/homeSections';
 import { upsertToast } from '../../shared/toastDedupe';
+import {
+  applyContainerResize,
+  applyNowPlayingPanelToggle,
+  applyPlaybackAutoOpen,
+  applySidebarToggle,
+  type DesktopShellLayoutState,
+  type NowPlayingPanelIntent,
+  type NowPlayingToggleResult,
+} from '../../shared/desktopShellLayout';
 
 export type { Track, PlaylistItem, PlayerStyleId, AudioSourceId, AutomixMode, AutoMixPlan };
 export { generateMaterialYouScheme, extractPaletteFromArtwork, hexToRgb };
@@ -1010,6 +1019,25 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
   }
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'archivetune_sidebar_collapsed';
+const NOW_PLAYING_PANEL_INTENT_STORAGE_KEY = 'archivetune_now_playing_panel_intent';
+
+function persistSidebarCollapsedPref(collapsed: boolean) {
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
+  } catch {
+    /* ignore storage unavailable */
+  }
+}
+
+function persistNowPlayingPanelIntent(intent: NowPlayingPanelIntent) {
+  try {
+    localStorage.setItem(NOW_PLAYING_PANEL_INTENT_STORAGE_KEY, intent);
+  } catch {
+    /* ignore storage unavailable */
+  }
+}
+
 interface UIState {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
@@ -1034,6 +1062,11 @@ interface UIState {
   showQuickSearch: boolean;
   queueDrawerOpen: boolean;
   sidebarCollapsed: boolean;
+  sidebarAutoCollapsed: boolean;
+  nowPlayingPanelIntent: NowPlayingPanelIntent;
+  shellContainerWidth: number;
+  shellHasActiveTrack: boolean;
+  shellIsPlaying: boolean;
   waybarExport: boolean;
   spotifyRatio: number;
   recommendationMode: RecommendationMode;
@@ -1088,6 +1121,15 @@ interface UIState {
   toggleQueueDrawer: () => void;
   setQueueDrawerOpen: (v: boolean) => void;
   toggleSidebar: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleNowPlayingPanel: () => NowPlayingToggleResult;
+  closeNowPlayingPanel: () => void;
+  setNowPlayingPanelIntent: (intent: NowPlayingPanelIntent) => void;
+  syncShellMetrics: (metrics: {
+    containerWidth?: number;
+    hasActiveTrack: boolean;
+    isPlaying: boolean;
+  }) => void;
   pushToast: (message: string, kind?: SmartToast['kind']) => void;
   dismissToast: (id: string) => void;
   setContextMenu: (menu: ContextMenuState | null) => void;
@@ -1215,7 +1257,16 @@ export const useUIStore = create<UIState>((set, get) => {
   showNowPlaying: false,
   showQuickSearch: false,
   queueDrawerOpen: false,
-  sidebarCollapsed: false,
+  sidebarCollapsed: readStoredBoolean(SIDEBAR_COLLAPSED_STORAGE_KEY, false),
+  sidebarAutoCollapsed: false,
+  nowPlayingPanelIntent: readStoredString(
+    NOW_PLAYING_PANEL_INTENT_STORAGE_KEY,
+    ['auto', 'open', 'closed'] as const,
+    'auto'
+  ),
+  shellContainerWidth: 0,
+  shellHasActiveTrack: false,
+  shellIsPlaying: false,
   waybarExport: true,
   spotifyRatio: Math.max(0, Math.min(100, readStoredNumber('archivetune_spotify_ratio', 50))),
   recommendationMode: readStoredString('archivetune_rec_mode', ['smart', 'fresh30', 'deep60'] as const, 'smart'),
@@ -1352,7 +1403,121 @@ export const useUIStore = create<UIState>((set, get) => {
   },
   toggleQueueDrawer: () => set((s) => ({ queueDrawerOpen: !s.queueDrawerOpen })),
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
-  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  toggleSidebar: () => {
+    const s = get();
+    const layoutInput: DesktopShellLayoutState = {
+      containerWidth: s.shellContainerWidth,
+      sidebarCollapsedPref: s.sidebarCollapsed,
+      sidebarAutoCollapsed: s.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack: s.shellHasActiveTrack,
+      isPlaying: s.shellIsPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    };
+    const next = applySidebarToggle(layoutInput);
+    persistSidebarCollapsedPref(next.sidebarCollapsedPref);
+    if (next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(next.nowPlayingPanelIntent);
+    }
+    set({
+      sidebarCollapsed: next.sidebarCollapsedPref,
+      sidebarAutoCollapsed: next.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: next.nowPlayingPanelIntent,
+    });
+  },
+  setSidebarCollapsed: (collapsed) => {
+    const s = get();
+    persistSidebarCollapsedPref(collapsed);
+    const next = applyPlaybackAutoOpen({
+      containerWidth: s.shellContainerWidth,
+      sidebarCollapsedPref: collapsed,
+      sidebarAutoCollapsed: false,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack: s.shellHasActiveTrack,
+      isPlaying: s.shellIsPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    });
+    if (next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(next.nowPlayingPanelIntent);
+    }
+    set({
+      sidebarCollapsed: collapsed,
+      sidebarAutoCollapsed: false,
+      nowPlayingPanelIntent: next.nowPlayingPanelIntent,
+    });
+  },
+  toggleNowPlayingPanel: () => {
+    const s = get();
+    const layoutInput: DesktopShellLayoutState = {
+      containerWidth: s.shellContainerWidth,
+      sidebarCollapsedPref: s.sidebarCollapsed,
+      sidebarAutoCollapsed: s.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack: s.shellHasActiveTrack,
+      isPlaying: s.shellIsPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    };
+    const result = applyNowPlayingPanelToggle(layoutInput);
+    if (result.state.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(result.state.nowPlayingPanelIntent);
+    }
+    set({
+      sidebarAutoCollapsed: result.state.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: result.state.nowPlayingPanelIntent,
+      queueDrawerOpen: result.state.queueDrawerOpen,
+    });
+    return result;
+  },
+  closeNowPlayingPanel: () => {
+    persistNowPlayingPanelIntent('closed');
+    set({
+      nowPlayingPanelIntent: 'closed',
+      sidebarAutoCollapsed: false,
+    });
+  },
+  setNowPlayingPanelIntent: (intent) => {
+    persistNowPlayingPanelIntent(intent);
+    set({ nowPlayingPanelIntent: intent });
+  },
+  syncShellMetrics: ({ containerWidth, hasActiveTrack, isPlaying }) => {
+    const s = get();
+    const resolvedWidth =
+      typeof containerWidth === 'number' && Number.isFinite(containerWidth) && containerWidth > 0
+        ? containerWidth
+        : s.shellContainerWidth;
+    let next: DesktopShellLayoutState = {
+      containerWidth: resolvedWidth,
+      sidebarCollapsedPref: s.sidebarCollapsed,
+      sidebarAutoCollapsed: s.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack,
+      isPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    };
+    if (resolvedWidth > 0 && resolvedWidth !== s.shellContainerWidth) {
+      next = applyContainerResize(next, resolvedWidth);
+    } else {
+      next = applyPlaybackAutoOpen(next);
+    }
+    if (next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(next.nowPlayingPanelIntent);
+    }
+    if (
+      next.containerWidth !== s.shellContainerWidth ||
+      next.hasActiveTrack !== s.shellHasActiveTrack ||
+      next.isPlaying !== s.shellIsPlaying ||
+      next.sidebarAutoCollapsed !== s.sidebarAutoCollapsed ||
+      next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent
+    ) {
+      set({
+        shellContainerWidth: next.containerWidth,
+        shellHasActiveTrack: next.hasActiveTrack,
+        shellIsPlaying: next.isPlaying,
+        sidebarAutoCollapsed: next.sidebarAutoCollapsed,
+        nowPlayingPanelIntent: next.nowPlayingPanelIntent,
+      });
+    }
+  },
 
   pushToast: (message, kind = 'info') => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

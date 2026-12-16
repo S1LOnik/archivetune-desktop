@@ -11,6 +11,7 @@ import TitleBar from './components/TitleBar';
 import MiniPlayer from './components/MiniPlayer';
 import QuickSearchModal from './components/QuickSearchModal';
 import QueueDrawer from './components/QueueDrawer';
+import NowPlayingSidePanel from './components/NowPlayingSidePanel';
 import TrackContextMenu from './components/TrackContextMenu';
 import SourceSwitcherModal from './components/SourceSwitcherModal';
 import AcousticAuditModal from './components/AcousticAuditModal';
@@ -88,13 +89,62 @@ function AppContent() {
   usePlayerEvents();
   const showNowPlaying = useUIStore((s) => s.showNowPlaying);
   const setShowQuickSearch = useUIStore((s) => s.setShowQuickSearch);
+  const syncShellMetrics = useUIStore((s) => s.syncShellMetrics);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const localIsPlaying = usePlayerStore((s) => s.isPlaying);
   const connectStatus = useConnectStore((s) => s.status);
-  const remoteActiveTrack =
-    connectStatus?.activeDeviceId &&
-    connectStatus.activeDeviceId !== connectStatus.deviceId &&
-    connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
+  const remoteActiveState =
+    connectStatus?.activeDeviceId && connectStatus.activeDeviceId !== connectStatus.deviceId
+      ? connectStatus.states?.[connectStatus.activeDeviceId]
+      : undefined;
+  const remoteActiveTrack = remoteActiveState?.currentTrack;
   const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
+  const effectiveShellPlaying = Boolean(
+    remoteActiveTrack ? remoteActiveState?.isPlaying : localIsPlaying
+  );
+  const shellBodyRef = useRef<HTMLDivElement>(null);
+  const latestShellPlaybackRef = useRef({
+    hasActiveTrack: showMiniPlayer,
+    isPlaying: effectiveShellPlaying,
+  });
+  latestShellPlaybackRef.current = {
+    hasActiveTrack: showMiniPlayer,
+    isPlaying: effectiveShellPlaying,
+  };
+
+  useEffect(() => {
+    syncShellMetrics({
+      hasActiveTrack: showMiniPlayer,
+      isPlaying: effectiveShellPlaying,
+    });
+  }, [showMiniPlayer, effectiveShellPlaying, syncShellMetrics]);
+
+  useEffect(() => {
+    const el = shellBodyRef.current;
+    if (!el) return;
+    const measure = (width?: number) => {
+      const nextWidth = Math.round(width ?? el.getBoundingClientRect().width);
+      if (nextWidth > 0) {
+        syncShellMetrics({
+          containerWidth: nextWidth,
+          hasActiveTrack: latestShellPlaybackRef.current.hasActiveTrack,
+          isPlaying: latestShellPlaybackRef.current.isPlaying,
+        });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect?.width;
+        measure(width);
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    const onResize = () => measure();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [syncShellMetrics]);
   const [waybarLyricsActive, setWaybarLyricsActive] = useState(false);
   const lyricsPolicy = usePlayerStore(s => JSON.stringify([s.lyricsPreferredProvider, s.lyricsPrioritizeWords, s.lyricsGithubEnabled, s.lyricsGithubRepo]));
   const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? currentTrack : null);
@@ -215,7 +265,7 @@ function AppContent() {
       {/* Custom Titlebar */}
       <TitleBar />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div ref={shellBodyRef} className="flex flex-1 overflow-hidden">
         {/* Left Sidebar */}
         <Sidebar />
 
@@ -247,6 +297,9 @@ function AppContent() {
             </Suspense>
           </motion.div>
         </main>
+
+        {/* Right Now Playing Side Panel */}
+        <NowPlayingSidePanel />
 
         {/* Right Queue Drawer */}
         <QueueDrawer />

@@ -21,7 +21,9 @@ import {
   RotateCcw,
   AlertCircle,
   Smartphone,
+  PanelRight,
 } from 'lucide-react';
+import { resolveShellLayout } from '../../shared/desktopShellLayout';
 import { usePlayerStore, useUIStore } from '../store';
 import { useRemotePlayback } from '../lib/useRemotePlayback';
 import { createTrailingDebounce, resolvePlaybackDuration } from '../../shared/playerHelpers';
@@ -63,17 +65,42 @@ export default function MiniPlayer() {
     toggleShuffle,
     isTrackLiked,
   } = usePlayerStore();
+  const { localDeviceId, activeDeviceId, activeDevice, isRemoteControl, remoteState, remotePosSec, setRemotePosSec } =
+    useRemotePlayback();
+
   const {
     setShowNowPlaying,
     setSourceSwitcherTrack,
     setAuditTarget,
     toggleQueueDrawer,
     queueDrawerOpen,
+    sidebarCollapsed,
+    sidebarAutoCollapsed,
+    nowPlayingPanelIntent,
+    shellContainerWidth,
+    shellHasActiveTrack,
+    shellIsPlaying,
+    toggleNowPlayingPanel,
+    pushToast,
   } = useUIStore();
-  const { pause, resume, retryCurrentTrack, seek, skipNext, skipPrev, toggleLikeCurrent } = usePlayer();
 
-  const { localDeviceId, activeDeviceId, activeDevice, isRemoteControl, remoteState, remotePosSec, setRemotePosSec } =
-    useRemotePlayback();
+  const { nowPlayingPanelOpen } = resolveShellLayout({
+    containerWidth: shellContainerWidth,
+    sidebarCollapsedPref: sidebarCollapsed,
+    sidebarAutoCollapsed,
+    nowPlayingPanelIntent,
+    hasActiveTrack: shellHasActiveTrack || Boolean(currentTrack || remoteState?.currentTrack),
+    isPlaying: shellIsPlaying,
+    queueDrawerOpen,
+  });
+
+  const handleToggleNowPlayingPanel = () => {
+    const res = toggleNowPlayingPanel();
+    if (res.outcome === 'insufficient-width') {
+      pushToast('Widen the window to open the Now Playing panel', 'info');
+    }
+  };
+  const { pause, resume, retryCurrentTrack, seek, skipNext, skipPrev, toggleLikeCurrent } = usePlayer();
   const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
 
@@ -482,6 +509,21 @@ export default function MiniPlayer() {
             <Activity size={16} aria-hidden="true" />
           </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleToggleNowPlayingPanel}
+            className={`p-2 rounded-full transition hover:bg-surface-container-high ${
+              nowPlayingPanelOpen
+                ? 'text-primary bg-primary/15'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+            title={nowPlayingPanelOpen ? 'Hide Now Playing panel' : 'Show Now Playing panel'}
+            aria-label={nowPlayingPanelOpen ? 'Hide Now Playing panel' : 'Show Now Playing panel'}
+            aria-expanded={nowPlayingPanelOpen}
+          >
+            <PanelRight size={16} aria-hidden="true" />
+          </button>
 
           <button
             type="button"
