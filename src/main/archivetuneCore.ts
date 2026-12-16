@@ -1,5 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { AcousticAuditResult } from '../shared/acousticAudit';
+import {
+  alignLyricsToAudioFallback,
+  clampTempoRatio,
+  type LyricsAlignIntervalMs,
+  type LyricsAlignResult,
+} from '../shared/lyricsTempoSync';
 
 export interface NoiseKeypair {
   publicKeyHex: string;
@@ -26,6 +33,18 @@ export interface CacheStoreHandleLike {
   eventsSinceJson(sinceMs: number, limit: number): string;
   upsertCacheObjectJson(recordJson: string): void;
   evictLru(maxBytes: number): number;
+}
+
+export interface NativeSpectrogram {
+  width: number;
+  height: number;
+  minFreqHz: number;
+  maxFreqHz: number;
+  minDb: number;
+  maxDb: number;
+  durationMs: bigint;
+  layout: string;
+  pixels: Buffer;
 }
 
 interface AtNapiAddon {
@@ -60,6 +79,21 @@ interface AtNapiAddon {
     windowEndMs: number,
   ): string;
   normalizeHistoryTrackKey(title: string, artist: string): string;
+  alignLyricsToAudio(
+    samples: Float32Array,
+    sampleRate: number,
+    intervals: LyricsAlignIntervalMs[],
+    trackDurationMs: number,
+    initialTempoRatio?: number | null,
+  ): LyricsAlignResult;
+  auditFilesBatch?(paths: string[], maxParallel: number): {
+    results: Array<{ path: string; report?: AcousticAuditResult; error?: string }>;
+  };
+  auditAudioFile?(filePath: string): AcousticAuditResult;
+  generateSpectrogram?(filePath: string, width: number, height: number, range: 'Full'): NativeSpectrogram;
+  generateSpectrogramFromPcm?(
+    samples: Float32Array, sampleRate: number, width: number, height: number, range: 'Full',
+  ): NativeSpectrogram;
 }
 
 export type HistorySource = 'local' | 'youtube' | 'spotify';
@@ -116,18 +150,25 @@ let cachedAddon: AtNapiAddon | null | undefined;
 let loadWarned = false;
 
 function resolveAddonCandidates(): string[] {
-  const candidates = [
+  const appRoot = path.resolve(__dirname, '../..');
+  if (path.basename(appRoot) === 'app.asar') {
+    return [path.join(path.dirname(appRoot), 'native', 'at_napi.node')];
+  }
+  return [
+    path.join(appRoot, 'native', '.core-resources', 'at_napi.node'),
     path.resolve(__dirname, 'at_napi.node'),
     path.resolve(__dirname, '../../native/at_napi.node'),
     path.resolve(__dirname, '../native/at_napi.node'),
     path.resolve(process.cwd(), 'native/at_napi.node'),
   ];
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath) {
-    candidates.push(path.join(resourcesPath, 'native', 'at_napi.node'));
-  }
-  return candidates;
 }
+
+const requiredExports: (keyof AtNapiAddon)[] = [
+  'coreVersion', 'normalizeTrackTitle', 'scoreTrackMatch', 'romanizeText', 'exportConnectTsTypes',
+  'parsePairingUri', 'computeEffectivePosition', 'rankConnectEndpoints', 'generateNoiseKeypair',
+  'spake2RoundtripDeriveKey', 'QueueCrdtHandle', 'ClockSyncHandle', 'mergeRemoteHistoryJson',
+  'aggregateUnifiedStatsJson', 'normalizeHistoryTrackKey', 'alignLyricsToAudio',
+];
 
 export function loadAtNapi(): AtNapiAddon | null {
   if (process.env.ARCHIVETUNE_DISABLE_NATIVE_CORE === '1') {
@@ -137,15 +178,18 @@ export function loadAtNapi(): AtNapiAddon | null {
     return cachedAddon;
   }
 
-  for (const candidate of resolveAddonCandidates()) {
+  const candidates = resolveAddonCandidates();
+  for (const candidate of candidates) {
     try {
       if (!fs.existsSync(candidate)) continue;
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const loaded = require(candidate) as AtNapiAddon;
-      if (loaded && typeof loaded.coreVersion === 'function') {
+      if (loaded && requiredExports.every(key => typeof loaded[key] === 'function') &&
+          typeof loaded.CacheStoreHandle?.open === 'function' &&
+          typeof loaded.CacheStoreHandle?.openInMemory === 'function') {
         cachedAddon = loaded;
         return cachedAddon;
       }
+      throw new Error('Required native exports are missing');
     } catch (err) {
       if (!loadWarned) {
         loadWarned = true;
@@ -156,7 +200,7 @@ export function loadAtNapi(): AtNapiAddon | null {
 
   if (!loadWarned) {
     loadWarned = true;
-    console.warn('[archivetuneCore] at_napi.node not found; using TypeScript fallbacks.');
+    console.warn(`[archivetuneCore] at_napi.node not found; using TypeScript fallbacks. Checked: ${candidates.join(', ')}`);
   }
   cachedAddon = null;
   return null;
@@ -544,5 +588,58 @@ export function aggregateUnifiedStatsNative(
     topTracks: [],
     topArtists: [],
     recentPlays: combined.slice(0, 100),
+  };
+}
+
+/**
+ * Level 2 vocal-envelope lyrics alignment using native Rust (`at_napi.node`)
+ * with pure-TypeScript fallback when the native addon is unavailable.
+ */
+export function alignLyricsToAudioNative(
+  samples: Float32Array,
+  sampleRate: number,
+  intervals: readonly LyricsAlignIntervalMs[],
+  trackDurationMs: number,
+  initialTempoRatio?: number | null,
+): { result: LyricsAlignResult; engine: 'rust-native' | 'ts-fallback' } {
+  const addon = loadAtNapi();
+  if (addon?.alignLyricsToAudio && samples.length > 0 && intervals.length > 0) {
+    try {
+      const ivs = intervals.map((iv) => ({
+        startMs: Math.max(0, Math.round(iv.startMs)),
+        endMs: Math.max(0, Math.round(iv.endMs)),
+      }));
+      const res = addon.alignLyricsToAudio(
+        samples,
+        Math.round(sampleRate),
+        ivs,
+        Math.max(0, Math.round(trackDurationMs)),
+        typeof initialTempoRatio === 'number' && Number.isFinite(initialTempoRatio)
+          ? initialTempoRatio
+          : null,
+      );
+      if (res && Number.isFinite(res.tempoRatio) && Number.isFinite(res.offsetMs)) {
+        return {
+          result: {
+            tempoRatio: clampTempoRatio(res.tempoRatio),
+            offsetMs: Math.round(res.offsetMs),
+            confidence: Number.isFinite(res.confidence) ? res.confidence : 0,
+          },
+          engine: 'rust-native',
+        };
+      }
+    } catch (err) {
+      console.warn('[at-napi] alignLyricsToAudio failed, using TS fallback:', err);
+    }
+  }
+  return {
+    result: alignLyricsToAudioFallback(
+      samples,
+      sampleRate,
+      intervals,
+      trackDurationMs,
+      initialTempoRatio ?? undefined,
+    ),
+    engine: 'ts-fallback',
   };
 }

@@ -1,14 +1,18 @@
+import { createHash } from 'node:crypto';
 import { app, BrowserWindow, ipcMain, dialog, shell, globalShortcut } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { version } from '../../package.json';
 import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
-import { setupDatabaseIPC, getDb, saveDbImmediate } from './db';
+import { setupDatabaseIPC, getDb, flushDb, saveDbImmediate } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
+import { cleanupStaleMpvSockets, unlinkPidSockets } from './processCleanup';
+import { shutdownNativeSpotify } from './spotifyNative';
+import { stopLocalAudioAnalysis } from './localAudioAnalysis';
 import { setupYTMusicIPC } from './ytmusic';
 import { setupProvidersIPC, resolveUniversalStream } from './providers';
 import { setupLibraryIPC } from './library';
-import { setupLyricsIPC } from './lyrics';
+import { applyLiveLyricsSync, notifyLyricsTrackReady, prefetchLyricsArchive, readLiveLyricsSync, setupLyricsIPC } from './lyrics';
 import { setupCanvasIPC } from './canvas';
 import { setupScrobbleIPC } from './scrobble';
 import { setupSpotifyIPC, getValidSpotifyTokenOrNull } from './spotify';
@@ -18,18 +22,25 @@ import { setupTagEditorIPC } from './tagEditor';
 import { desktopIntegration } from './desktop';
 import { setupTogetherIPC, togetherManager } from './together';
 import { setupPlaylistsIoIPC } from './playlists_io';
-import { MprisService } from './mpris';
+import { MprisService, type MprisTrack } from './mpris';
 import { TrayService } from './tray';
 import { StatsStore } from './statsStore';
 import { ConnectServer } from './connectServer';
 import { ConnectPrefetcher } from './connectPrefetch';
 import { getMergedRemoteHistory } from './remoteHistory';
-import type { ConnectStatsSongMeta, PlaybackState, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
+import type { ConnectServerStatus, ConnectStatsSongMeta, LivePlaybackPatch, LocalSnapshot, LocalUpdate, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
+import {
+  applyMprisMirrorState,
+  resolveMprisControlDispatch,
+  resolveMprisMirrorState,
+  type MprisControlCommand,
+  type MprisMirrorSnapshot,
+  type MprisPlaybackState,
+} from '../shared/mprisMirror';
 import {
   cleanupWaybar,
   getWaybarJsonPath,
   setWaybarEnabled,
-  updateWaybarLyric,
   updateWaybarPlayback,
   updateWaybarTrack,
 } from './waybar';
@@ -45,6 +56,12 @@ if (isMac) {
 const initialSettings = getDb().settings;
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 if (process.platform === 'linux') {
+  if (
+    !app.commandLine.hasSwitch('password-store') &&
+    !/\bkde\b/i.test(process.env.XDG_CURRENT_DESKTOP || '')
+  ) {
+    app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
+  }
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations,VaapiVideoDecodeLinuxGL');
   if (!initialSettings.hardwareAcceleration) {
@@ -58,6 +75,7 @@ if (!gotTheLock) {
   app.quit();
   process.exit(0);
 }
+cleanupStaleMpvSockets();
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
@@ -67,7 +85,57 @@ let trayService: TrayService | null = null;
 let connectPrefetcher: ConnectPrefetcher | null = null;
 let statsStore: StatsStore | null = null;
 let connectServer: ConnectServer | null = null;
+let latestLocalTrack: MprisTrack | null = null;
+let latestLocalPlayback: MprisPlaybackState = { isPlaying: false, positionSec: 0, durationSec: 0 };
+let latestConnectStatus: ConnectServerStatus | null = null;
+let lastMprisSnapshot: MprisMirrorSnapshot | null = null;
+let remoteMprisTick: NodeJS.Timeout | null = null;
 const isDev = process.env.NODE_ENV === 'development';
+
+function getCurrentMprisMirrorState(nowMs = Date.now()) {
+  const status = latestConnectStatus ?? connectServer?.getStatus() ?? null;
+  return resolveMprisMirrorState({
+    localDeviceId: status?.deviceId,
+    activeDeviceId: status?.activeDeviceId,
+    remoteStates: status?.states,
+    devices: status?.devices,
+    localTrack: latestLocalTrack,
+    localPlayback: latestLocalPlayback,
+    nowMs,
+  });
+}
+
+function stopRemoteMprisTick() {
+  if (remoteMprisTick) {
+    clearInterval(remoteMprisTick);
+    remoteMprisTick = null;
+  }
+}
+
+function syncMprisFromState(nowMs = Date.now()) {
+  const next = getCurrentMprisMirrorState(nowMs);
+  lastMprisSnapshot = applyMprisMirrorState(mprisService, lastMprisSnapshot, next, nowMs);
+  if (next.mode === 'remote' && next.isPlaying) {
+    if (!remoteMprisTick) {
+      remoteMprisTick = setInterval(() => {
+        syncMprisFromState();
+      }, 1000);
+    }
+  } else {
+    stopRemoteMprisTick();
+  }
+}
+
+function dispatchMprisControl(command: MprisControlCommand) {
+  const nowMs = Date.now();
+  const state = getCurrentMprisMirrorState(nowMs);
+  const dispatch = resolveMprisControlDispatch(state, command, nowMs);
+  if (dispatch.target === 'remote') {
+    connectServer?.sendCommandFromDesktop(dispatch.deviceId, dispatch.action, dispatch.value);
+    return;
+  }
+  sendRemoteCommand(dispatch.command, dispatch.value);
+}
 
 function sendRemoteCommand(type: string, value?: unknown) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -184,15 +252,15 @@ app.whenReady().then(async () => {
   const iconPath = resolveIconPath();
 
   mprisService = new MprisService({
-    onPlay: () => sendRemoteCommand('play'),
-    onPause: () => sendRemoteCommand('pause'),
-    onPlayPause: () => sendRemoteCommand('playPause'),
-    onStop: () => sendRemoteCommand('stop'),
-    onNext: () => sendRemoteCommand('next'),
-    onPrevious: () => sendRemoteCommand('previous'),
-    onSeek: (offset) => sendRemoteCommand('seekRelative', offset),
-    onSetPosition: (pos) => sendRemoteCommand('setPosition', pos),
-    onSetVolume: (vol) => sendRemoteCommand('setVolume', vol),
+    onPlay: () => dispatchMprisControl({ type: 'play' }),
+    onPause: () => dispatchMprisControl({ type: 'pause' }),
+    onPlayPause: () => dispatchMprisControl({ type: 'playPause' }),
+    onStop: () => dispatchMprisControl({ type: 'stop' }),
+    onNext: () => dispatchMprisControl({ type: 'next' }),
+    onPrevious: () => dispatchMprisControl({ type: 'previous' }),
+    onSeek: (offset) => dispatchMprisControl({ type: 'seekRelative', offsetSeconds: offset }),
+    onSetPosition: (pos) => dispatchMprisControl({ type: 'setPosition', positionSeconds: pos }),
+    onSetVolume: (vol) => dispatchMprisControl({ type: 'setVolume', volume: vol }),
     onRaise: () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
@@ -221,7 +289,7 @@ app.whenReady().then(async () => {
   trayService.start();
 
   // Register all IPC subsystems
-  setupDatabaseIPC();
+  setupDatabaseIPC(track => { void prefetchLyricsArchive(track).catch(() => {}); });
   setupPlayerIPC(mainWindow ?? undefined, {
     onTrackStart: (meta) => {
       const track = {
@@ -232,26 +300,59 @@ app.whenReady().then(async () => {
         thumbnail: meta.thumbnail,
         duration: meta.duration || 0,
       };
-      mprisService?.updateTrack(track);
+      latestLocalTrack = track;
+      latestLocalPlayback = { isPlaying: true, positionSec: 0, durationSec: track.duration };
+      syncMprisFromState();
       updateWaybarTrack(track);
       trayService?.updateTrack(track, true);
+      notifyLyricsTrackReady(meta.id);
+    },
+    onTrackStop: () => {
+      latestLocalTrack = null;
+      latestLocalPlayback = { isPlaying: false, positionSec: 0, durationSec: 0 };
+      syncMprisFromState();
+      updateWaybarTrack(null);
+      notifyLyricsTrackReady();
     },
     onProgressUpdate: (info) => {
-      mprisService?.updatePlayback(info.isPlaying, info.position, info.duration);
-      updateWaybarPlayback(info.isPlaying, info.position, info.duration);
+      latestLocalPlayback = {
+        isPlaying: info.isPlaying,
+        positionSec: info.position,
+        durationSec: info.duration,
+      };
+      if (latestLocalTrack && info.duration > 0 && latestLocalTrack.duration !== info.duration) {
+        latestLocalTrack = { ...latestLocalTrack, duration: info.duration };
+      }
+      syncMprisFromState();
+      updateWaybarPlayback(info.isPlaying, info.position, info.duration, getDb().settings.lyricsOffset);
       trayService?.updatePlayback(info.isPlaying);
     },
     onSeek: (seconds) => {
-      mprisService?.emitSeeked(seconds);
+      latestLocalPlayback = { ...latestLocalPlayback, positionSec: seconds };
+      if (getCurrentMprisMirrorState().mode === 'local') {
+        mprisService?.emitSeeked(seconds);
+      }
     },
     onVolumeChange: (vol) => {
-      mprisService?.updateVolume(vol);
+      if (getCurrentMprisMirrorState().mode === 'local') {
+        mprisService?.updateVolume(vol);
+      }
     },
   });
   setupYTMusicIPC();
   setupProvidersIPC();
   setupLibraryIPC();
-  setupLyricsIPC();
+  let liveTrackId: string | undefined;
+  let globalLyricsOffset: number | undefined;
+  setupLyricsIPC(payload => {
+    if (payload.trackId !== liveTrackId || !connectServer?.isDesktopActive()) return;
+    connectServer?.updateDesktopLiveSync({
+      lyrics: {
+        trackId: payload.trackId, offsetMs: payload.offsetMs + getDb().settings.lyricsOffset,
+        tempoRatio: payload.tempoRatio, tempoMode: payload.alignmentSource,
+      },
+    });
+  });
   setupCanvasIPC(getValidSpotifyTokenOrNull);
   setupScrobbleIPC();
   setupSpotifyIPC();
@@ -271,6 +372,8 @@ app.whenReady().then(async () => {
   statsStore = new StatsStore(userDataDir, 'desktop');
   connectServer = new ConnectServer(userDataDir, statsStore, {
     onStatusChange: (status) => {
+      latestConnectStatus = status;
+      syncMprisFromState();
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('connect:statusChanged', status);
       }
@@ -327,8 +430,28 @@ app.whenReady().then(async () => {
     onPauseForHandoff: (msg) => {
       sendRemoteCommand('pauseForHandoff', msg);
     },
+    localCopy: async (track, expected) => {
+      // Only open indexed paths. Peers can supply metadata and a digest, never a path.
+      for (const candidate of getDb().localTracks) {
+        if (candidate.source !== 'local' || !candidate.path || !path.isAbsolute(candidate.path)) continue;
+        if (candidate.id !== track.id && (!expected || candidate.title.toLowerCase() !== track.title.toLowerCase())) continue;
+        try {
+          const digest = createHash('sha256');
+          for await (const chunk of fs.createReadStream(candidate.path)) digest.update(chunk);
+          const hash = digest.digest('hex');
+          if (!expected || hash === expected.toLowerCase()) return { id: candidate.id, hash };
+        } catch {
+          // A library entry can disappear between scanning and playback.
+        }
+      }
+      return undefined;
+    },
     onAssumePlayback: (msg) => {
       sendRemoteCommand('assumePlayback', msg);
+    },
+    onLiveSync: ({ patch, revision }) => {
+      if (patch.lyrics) applyLiveLyricsSync(patch.lyrics);
+      sendRemoteCommand('connectLiveSync', { patch, revision });
     },
     onRemotePlaybackState: (remoteStates, desktopState) => {
       connectPrefetcher?.onPlaybackSnapshot(remoteStates, desktopState);
@@ -349,12 +472,31 @@ app.whenReady().then(async () => {
     connectServer?.unpairDevice(deviceId);
     return { ok: true };
   });
-  ipcMain.on(
+  let localState: LocalSnapshot | undefined;
+  let localRevision = -1;
+  ipcMain.handle(
     'connect:updateLocalState',
-    (_e, state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) => {
+    (_e, { revision, ...update }: LocalUpdate) => {
+      if ('queue' in update) {
+        localState = update;
+        localRevision = revision;
+      } else {
+        if (!localState || revision !== localRevision) return false;
+        localState = { ...localState, positionMs: update.positionMs, updatedAtMs: update.updatedAtMs };
+      }
+      const state = localState;
       connectServer?.updateDesktopState(state);
+      const id = connectServer?.isDesktopActive() ? state.currentTrack?.id : undefined;
+      const offset = getDb().settings.lyricsOffset;
+      if (id && (id !== liveTrackId || offset !== globalLyricsOffset)) {
+        connectServer?.updateDesktopLiveSync({ lyrics: readLiveLyricsSync(id) });
+      }
+      liveTrackId = id;
+      globalLyricsOffset = offset;
+      return true;
     }
   );
+  ipcMain.on('connect:updateLiveSync', (_e, patch: LivePlaybackPatch) => connectServer?.updateDesktopLiveSync(patch));
   ipcMain.handle(
     'connect:sendCommand',
     (_e, targetDeviceId: string, action: RemoteAction, value?: unknown, track?: ConnectTrack | null) =>
@@ -368,7 +510,7 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     'connect:transferPlayback',
     (_e, targetDeviceId: string, playImmediately = true) =>
-      connectServer?.transferFromDesktop(targetDeviceId, playImmediately) ?? {
+      connectServer?.awaitDesktopTransfer(targetDeviceId, playImmediately) ?? {
         ok: false,
         error: 'NOT_READY',
       }
@@ -415,9 +557,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('desktop:setWaybarExport', (_e, enabled: boolean) => {
     setWaybarEnabled(Boolean(enabled));
     return { ok: true };
-  });
-  ipcMain.on('desktop:setActiveLyric', (_e, line: string) => {
-    updateWaybarLyric(typeof line === 'string' ? line : '');
   });
   ipcMain.handle('desktop:getWaybarPath', () => getWaybarJsonPath());
 
@@ -468,40 +607,107 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', () => {
-  isQuitting = true;
+let flushed = false;
+let flushing = false;
+let signalShuttingDown = false;
+
+function cleanupBeforeExit(): void {
+  stopLocalAudioAnalysis();
+  stopRemoteMprisTick();
   connectPrefetcher?.dispose();
   connectServer?.stop();
   statsStore?.flush();
   mprisService?.stop();
   trayService?.destroy();
   cleanupWaybar();
-  saveDbImmediate();
   playerInstance.shutdown();
+  shutdownNativeSpotify();
   togetherManager.leaveRoom();
   desktopIntegration.destroy();
+}
+
+function forceCleanupOnExit(): void {
+  playerInstance.forceKillAll();
+  shutdownNativeSpotify();
+  unlinkPidSockets(process.pid);
+}
+
+function handleTerminationSignal(): void {
+  if (signalShuttingDown) {
+    forceCleanupOnExit();
+    app.exit(0);
+    return;
+  }
+  signalShuttingDown = true;
+  isQuitting = true;
+  cleanupBeforeExit();
+  try {
+    if (app.isReady()) globalShortcut.unregisterAll();
+  } catch { /* ignore */ }
+
+  const waitForChildren = new Promise<void>(resolve => {
+    if (!playerInstance.hasRunningChildren()) {
+      resolve();
+      return;
+    }
+    const started = Date.now();
+    const check = setInterval(() => {
+      if (!playerInstance.hasRunningChildren() || Date.now() - started >= 250) {
+        clearInterval(check);
+        resolve();
+      }
+    }, 20);
+    check.unref();
+  });
+
+  const flushWithTimeout = Promise.race([
+    flushDb(),
+    new Promise<void>(resolve => {
+      const t = setTimeout(resolve, 1000);
+      t.unref();
+    }),
+  ]);
+
+  void Promise.allSettled([flushWithTimeout, waitForChildren]).finally(() => {
+    forceCleanupOnExit();
+    app.exit(0);
+  });
+}
+
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  process.on(sig, () => handleTerminationSignal());
+}
+
+process.on('exit', () => {
+  forceCleanupOnExit();
 });
 
-app.on('will-quit', () => {
+app.on('before-quit', () => {
+  if (isQuitting && flushing) return;
+  isQuitting = true;
+  cleanupBeforeExit();
+});
+
+app.on('will-quit', event => {
+  if (flushed) return;
+  event.preventDefault();
+  if (flushing) return;
+  flushing = true;
+  cleanupBeforeExit();
   globalShortcut.unregisterAll();
-  connectPrefetcher?.dispose();
-  connectServer?.stop();
-  statsStore?.flush();
-  mprisService?.stop();
-  trayService?.destroy();
-  cleanupWaybar();
-  saveDbImmediate();
-  playerInstance.shutdown();
-  togetherManager.leaveRoom();
-  desktopIntegration.destroy();
+  void flushDb().finally(() => {
+    flushed = true;
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {
   if (closeToTray && trayService?.isActive() && !isQuitting) {
     return;
   }
-  saveDbImmediate();
+  if (!isQuitting) saveDbImmediate();
   playerInstance.shutdown();
+  shutdownNativeSpotify();
   togetherManager.leaveRoom();
   desktopIntegration.destroy();
   if (process.platform !== 'darwin') app.quit();

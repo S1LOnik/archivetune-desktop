@@ -1,6 +1,8 @@
 # ArchiveTune Desktop
 
-Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16) and built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16). Current release: **v16.7.7**. Built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+
+The v16.7.7 release adds desktop UI polish, improved Now Playing and sidebar layouts, ambient card glow, resilient library/lyrics handling, and smoother playback synchronization.
 
 ## Key Features Ported from the ArchiveTune Mobile App
 

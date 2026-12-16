@@ -13,6 +13,7 @@ import {
   Pause,
   SkipForward,
   Maximize2,
+  X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useConnectStore } from '../store/connectStore';
@@ -30,7 +31,7 @@ export default function ConnectDevicePopover({
 }: ConnectDevicePopoverProps) {
   const [open, setOpen] = useState(false);
   const [transferringId, setTransferringId] = useState<string | null>(null);
-  const [transferError, setTransferError] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [selectedIpIndex, setSelectedIpIndex] = useState(0);
   const [copiedUri, setCopiedUri] = useState(false);
@@ -123,7 +124,7 @@ export default function ConnectDevicePopover({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [open, showQr, devices.length, transferError, updatePosition]);
+  }, [open, showQr, devices.length, deviceError, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -150,19 +151,29 @@ export default function ConnectDevicePopover({
     };
   }, [open]);
 
+  const handleUnpair = async (deviceId: string) => {
+    setDeviceError(null);
+    try {
+      const result = await window.electronAPI.connect.unpairDevice(deviceId);
+      if (!result.ok) setDeviceError('Failed to unpair device');
+    } catch {
+      setDeviceError('Failed to unpair device');
+    }
+  };
+
   const handleTransfer = async (targetDeviceId: string) => {
     if (transferringId) return;
     setTransferringId(targetDeviceId);
-    setTransferError(null);
+    setDeviceError(null);
     try {
       const result = await window.electronAPI?.connect?.transferPlayback(targetDeviceId, true);
       if (result?.ok) {
         setOpen(false);
       } else {
-        setTransferError(result?.error ?? 'Не удалось переключить воспроизведение');
+        setDeviceError(result?.error ?? 'Failed to transfer playback');
       }
     } catch {
-      setTransferError('Не удалось переключить воспроизведение');
+      setDeviceError('Failed to transfer playback');
     } finally {
       setTransferringId(null);
     }
@@ -231,7 +242,7 @@ export default function ConnectDevicePopover({
                     />
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-on-surface truncate">
-                        {isLocal ? `Этот ПК (${dev.deviceName})` : dev.deviceName}
+                        {isLocal ? `This PC (${dev.deviceName})` : dev.deviceName}
                       </p>
                       <p className="text-[10px] text-on-surface-variant flex items-center gap-1 truncate">
                         <span
@@ -241,28 +252,39 @@ export default function ConnectDevicePopover({
                         />
                         {isActive
                           ? devState?.currentTrack
-                            ? `${devState.isPlaying ? 'Играет' : 'На паузе'}: ${devState.currentTrack.title}`
-                            : 'Активно'
-                          : dev.isOnline ? 'Онлайн' : 'Офлайн'}
+                            ? `${devState.isPlaying ? 'Playing' : 'Paused'}: ${devState.currentTrack.title}`
+                            : 'Active'
+                          : dev.isOnline ? 'Online' : 'Offline'}
                       </p>
                     </div>
                   </div>
 
+                  {!isLocal && !dev.isOnline && status?.pairedDevices.some((d) => d.deviceId === dev.deviceId) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUnpair(dev.deviceId)}
+                      aria-label={`Unpair ${dev.deviceName}`}
+                      title="Unpair device"
+                      className="shrink-0 rounded-full p-1.5 text-on-surface-variant hover:bg-error/10 hover:text-error transition-colors"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                   {!isActive && dev.isOnline && (
                     <button
                       onClick={() => handleTransfer(dev.deviceId)}
                       disabled={transferringId !== null}
-                      aria-label={`Переключить воспроизведение на ${dev.deviceName}`}
+                      aria-label={`Transfer playback to ${dev.deviceName}`}
                       className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all disabled:opacity-50"
                     >
                       <ArrowRightLeft size={11} />
-                      Переключить сюда
+                      Transfer Here
                     </button>
                   )}
                 </div>
               );
             })}
-            {transferError && <p role="alert" className="px-2 text-xs text-error">{transferError}</p>}
+            {deviceError && <p role="alert" className="px-2 text-xs text-error">{deviceError}</p>}
 
             {/* Remote Quick Controls (works whether remote is playing or paused) */}
             {isRemoteActive && activeDeviceId && activeRemoteState?.currentTrack && (
@@ -329,9 +351,9 @@ export default function ConnectDevicePopover({
                     <button
                       onClick={() => setSelectedIpIndex((i) => (i + 1) % addresses.length)}
                       className="text-primary hover:underline font-medium shrink-0"
-                      title="Переключить сетевой интерфейс"
+                      title="Switch network interface"
                     >
-                      Сменить IP
+                      Switch IP
                     </button>
                   )}
                 </div>
@@ -352,13 +374,13 @@ export default function ConnectDevicePopover({
 
             {!remoteOnline && (
               <div className="px-2.5 py-2 rounded-xl bg-surface-container/60 text-[11px] text-on-surface-variant space-y-1">
-                <p>Телефон не подключён.</p>
+                <p>Phone is not connected.</p>
                 <div className="flex items-center justify-between">
                   <button
                     onClick={() => setShowQr((v) => !v)}
                     className="text-[#1DB954] hover:underline font-medium"
                   >
-                    {showQr ? 'Скрыть QR' : 'Показать QR и PIN'}
+                    {showQr ? 'Hide QR' : 'Show QR & PIN'}
                   </button>
                   <button
                     onClick={() => {
@@ -367,7 +389,7 @@ export default function ConnectDevicePopover({
                     }}
                     className="text-primary hover:underline font-medium"
                   >
-                    Настройки →
+                    Settings →
                   </button>
                 </div>
               </div>
@@ -381,7 +403,7 @@ export default function ConnectDevicePopover({
       <button
         ref={triggerRef}
         onClick={() => {
-          setTransferError(null);
+          setDeviceError(null);
           setOpen((v) => !v);
         }}
         className={`relative p-2 rounded-lg transition-colors ${

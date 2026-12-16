@@ -9,8 +9,12 @@
  * - Audio Stream extraction via `yt-dlp` with expiry cache
  */
 
+import { rankAudio, type QualityStatus } from '../shared/smartAutoQuality';
+type StreamTier = QualityStatus['tier'];
 import { ipcMain, app } from 'electron';
 import { execFile } from 'child_process';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import https from 'https';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,8 +22,10 @@ import type { Innertube } from 'youtubei.js';
 import {
   buildAuthenticatedInnerTubeHeaders,
   getActiveYouTubeAccount,
+  getActiveYouTubeCookieHeader,
   innerTubePost,
   fetchYouTubeHistory,
+  writeTempYouTubeCookieFile,
 } from './youtubeAuth';
 import { getDb, PersistedTrack } from './db';
 
@@ -66,10 +72,16 @@ const INNERTUBE_CONTEXT = {
   },
 };
 
+export const STREAM_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
-export function ytmusicInvalidateStreamCache(videoId: string): void {
-  if (videoId) streamUrlCache.delete(videoId);
+export function ytmusicInvalidateStreamCache(videoId: string, failedUrl?: string): void {
+  if (videoId) {
+    for (const key of streamUrlCache.keys()) {
+      if (key.startsWith(videoId + ':') || streamUrlCache.get(key)?.url === failedUrl) streamUrlCache.delete(key);
+    }
+  }
 }
 const categoryCache = new Map<string, { tracks: YTMusicTrack[]; fetchedAt: number }>();
 const searchSongsCache = new Map<string, { results: YTMusicTrack[]; expiresAt: number }>();
@@ -602,7 +614,7 @@ export async function ytmusicGetExplore() {
 
       if (newAlbums?.albums && newAlbums.albums.length > 0) {
         sections.push({
-          title: 'Новые альбомы и релизы',
+          title: 'New Albums & Releases',
           items: newAlbums.albums.slice(0, 12).map((a: any) => ({
             id: a.id,
             title: a.title,
@@ -615,7 +627,7 @@ export async function ytmusicGetExplore() {
 
       if (globalCharts.length > 0) {
         sections.push({
-          title: 'Мировой Чарт • Top Global Hits',
+          title: 'Global Charts • Top Global Hits',
           items: globalCharts.map((t) => ({
             id: t.id,
             title: t.title,
@@ -629,7 +641,7 @@ export async function ytmusicGetExplore() {
 
       if (viralHits.length > 0) {
         sections.push({
-          title: 'В тренде сейчас • Hot & Viral',
+          title: 'Trending Now • Hot & Viral',
           items: viralHits.map((t) => ({
             id: t.id,
             title: t.title,
@@ -643,7 +655,7 @@ export async function ytmusicGetExplore() {
 
       if (newAlbums?.playlists && newAlbums.playlists.length > 0) {
         sections.push({
-          title: 'Редакционные плейлисты и миксы',
+          title: 'Editorial Playlists & Mixes',
           items: newAlbums.playlists.slice(0, 12).map((p: any) => ({
             id: p.id,
             title: p.title,
@@ -703,7 +715,8 @@ const DIRECT_INNERTUBE_CLIENTS = [
 function fetchInnerTubeClientStream(
   videoId: string,
   clientConfig: typeof DIRECT_INNERTUBE_CLIENTS[number],
-  signal: AbortSignal
+  signal: AbortSignal,
+  tier: StreamTier
 ): Promise<string | null> {
   if (signal.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -728,11 +741,21 @@ function fetchInnerTubeClientStream(
           try {
             const data = JSON.parse(body);
             rememberTrackDuration(videoId, Number(data.videoDetails?.lengthSeconds));
-            if (data.playabilityStatus?.status !== 'OK') return resolve(null);
+            if (data.playabilityStatus?.status !== 'OK') {
+              const status = String(data.playabilityStatus?.status || 'UNKNOWN');
+              const reason = String(data.playabilityStatus?.reason || '');
+              recordStreamError(videoId, reason || status, status);
+              console.warn(`[ytmusic] InnerTube ${clientConfig.context.client.clientName} ${videoId}: ${status}${reason ? ` - ${reason}` : ''}`);
+              return resolve(null);
+            }
             const formats = (data.streamingData?.adaptiveFormats || []).filter(
               (f: any) => f.mimeType && f.mimeType.includes('audio/') && f.url
             );
             if (formats.length === 0) return resolve(null);
+            if (tier !== 'manual') {
+              const ranked = rankAudio<any>(formats, tier, f => (f.bitrate || f.averageBitrate) / 1000);
+              return resolve(ranked[0]?.url || null);
+            }
             formats.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
             const best = formats.find((f: any) => f.itag === 251) || formats.find((f: any) => f.itag === 140) || formats[0];
             resolve(best?.url || null);
@@ -750,39 +773,127 @@ function fetchInnerTubeClientStream(
   });
 }
 
-function fetchDirectInnerTubeStream(videoId: string, signal: AbortSignal): Promise<string | null> {
+function fetchDirectInnerTubeStream(videoId: string, signal: AbortSignal, tier: StreamTier): Promise<string | null> {
   return firstAvailable(
     DIRECT_INNERTUBE_CLIENTS.map((client) =>
-      fetchInnerTubeClientStream(videoId, client, signal)
+      fetchInnerTubeClientStream(videoId, client, signal, tier)
         .then((url) => (url && !signal.aborted ? isStreamAccessible(url, signal).then((ok) => (ok ? url : null)) : null))
         .catch(() => null)
     )
   );
 }
 
-function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boolean): Promise<string[]> {
+export type YouTubeStreamErrorCode = 'bot_check' | 'auth_required' | 'unplayable' | 'unavailable';
+export interface YouTubeStreamError {
+  code: YouTubeStreamErrorCode;
+  detail: string;
+}
+const lastStreamErrors = new Map<string, YouTubeStreamError>();
+
+/**
+ * Returns the most recent sanitized stream resolution error recorded for a video ID.
+ */
+export function ytmusicGetLastStreamError(videoId: string): YouTubeStreamError | null {
+  return lastStreamErrors.get(videoId) ?? null;
+}
+
+function classifyYouTubeError(text: string, status?: string): YouTubeStreamErrorCode {
+  const lower = text.toLowerCase();
+  if (lower.includes('not a bot') || lower.includes('confirm you’re not a bot') || lower.includes("confirm you're not a bot")) {
+    return 'bot_check';
+  }
+  if (status === 'LOGIN_REQUIRED' || lower.includes('sign in') || lower.includes('login_required')) {
+    return 'auth_required';
+  }
+  if (status === 'UNPLAYABLE' || status === 'ERROR' || lower.includes('unavailable')) {
+    return 'unplayable';
+  }
+  return 'unavailable';
+}
+
+function recordStreamError(videoId: string, text: string, status?: string): void {
+  const detail = text.replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+  if (!detail && !status) return;
+  if (lastStreamErrors.size >= 150) lastStreamErrors.delete(lastStreamErrors.keys().next().value!);
+  lastStreamErrors.set(videoId, {
+    code: classifyYouTubeError(detail, status),
+    detail: detail || String(status),
+  });
+}
+
+function formatYtDlpError(err: unknown, stderr?: string | Buffer): string {
+  const errText = typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : '';
+  const lines = errText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const errorLine = [...lines].reverse().find((line) => line.startsWith('ERROR:')) || lines[lines.length - 1];
+  if (errorLine) return errorLine;
+  return err instanceof Error ? err.message : 'yt-dlp failed';
+}
+
+function extractStreamCandidates(
+  videoId: string,
+  signal: AbortSignal,
+  fast: boolean,
+  tier: StreamTier,
+  useCookies = false
+): Promise<string[]> {
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve([]);
     let cacheDir: string;
     try {
       cacheDir = path.join(app.getPath('userData'), 'yt-dlp-cache');
     } catch {
       cacheDir = '/tmp/archivetune-ytdlp-cache';
     }
-    // Playback consumes direct HTTPS audio formats only.
-    execFile('yt-dlp', [
-      '--cache-dir', cacheDir, '-J', '--no-playlist',
-      '--extractor-args', fast
-        ? 'youtube:player_client=visionos;skip=hls,dash'
-        : 'youtube:skip=hls,dash',
+    const cookieHeader = useCookies ? getActiveYouTubeCookieHeader() : null;
+    const cookieFile = cookieHeader
+      ? writeTempYouTubeCookieFile(cookieHeader, path.join(os.tmpdir(), 'archivetune-yt-cookies'))
+      : null;
+    let cleaned = false;
+    const cleanupCookieFile = () => {
+      if (cleaned || !cookieFile) return;
+      cleaned = true;
+      try {
+        fs.rmSync(cookieFile, { force: true });
+      } catch {
+        // Ignore cleanup failure for ephemeral cookie file.
+      }
+    };
+    const onAbort = () => cleanupCookieFile();
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    // visionos/tv_samsung reject cookies in yt-dlp, so authenticated runs use default authed client selection.
+    const extractorArgs = cookieFile || !fast
+      ? 'youtube:skip=hls,dash'
+      : 'youtube:player_client=visionos;skip=hls,dash';
+    const args = [
+      '--cache-dir', cacheDir,
+      ...(cookieFile ? ['--cookies', cookieFile] : []),
+      '-J', '--no-playlist',
+      '--extractor-args', extractorArgs,
       `https://www.youtube.com/watch?v=${videoId}`,
-    ],
-      { signal, timeout: fast ? 5500 : 20000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-        if (err || !stdout) return resolve([]);
+    ];
+
+    // Playback consumes direct HTTPS audio formats only.
+    execFile('yt-dlp', args,
+      { signal, timeout: cookieFile ? 12000 : fast ? 5500 : 20000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+        signal?.removeEventListener('abort', onAbort);
+        cleanupCookieFile();
+        if (err || !stdout) {
+          if (!signal?.aborted) {
+            const detail = formatYtDlpError(err, stderr);
+            recordStreamError(videoId, detail);
+            console.warn(`[ytmusic] yt-dlp (${cookieFile ? 'authed' : fast ? 'fast' : 'full'}) failed for ${videoId}: ${detail}`);
+          }
+          return resolve([]);
+        }
         try {
           const info = JSON.parse(stdout);
           rememberTrackDuration(videoId, Number(info.duration));
           const formats = (info.formats || []).filter((f: any) =>
-            f.vcodec === 'none' && f.acodec !== 'none' && f.protocol === 'https' && f.url);
+            f.vcodec === 'none' && f.acodec !== 'none' && f.protocol === 'https' && typeof f.url === 'string' && f.url.startsWith('https://'));
+          if (tier !== 'manual') {
+            return resolve(rankAudio<any>(formats, tier, f => f.abr || f.tbr).map(f => f.url));
+          }
           formats.sort((a: any, b: any) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0));
           resolve(formats.map((f: any) => f.url));
         } catch { resolve([]); }
@@ -790,10 +901,10 @@ function extractStreamCandidates(videoId: string, signal: AbortSignal, fast: boo
   });
 }
 
-function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Promise<boolean> {
-  const probeSignal = redirects === 2 ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : signal;
+function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Promise<boolean | null> {
+  const probeSignal = redirects === 2 ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : signal;
   return new Promise((resolve) => {
-    const req = https.get(url, { signal: probeSignal, headers: { Range: 'bytes=0-0' } }, (res) => {
+    const req = https.get(url, { signal: probeSignal, headers: { Range: 'bytes=0-16383', 'User-Agent': STREAM_USER_AGENT, 'Accept-Encoding': 'identity' } }, (res) => {
       const { statusCode = 0, headers } = res;
       res.destroy();
       if (redirects > 0 && statusCode >= 300 && statusCode < 400 && headers.location) {
@@ -807,20 +918,31 @@ function isStreamAccessible(url: string, signal: AbortSignal, redirects = 2): Pr
       }
       resolve(statusCode === 200 || statusCode === 206);
     });
-    req.on('error', () => resolve(false));
+    // A slow probe is inconclusive. Explicit CDN denials still reject the URL.
+    req.on('error', error => resolve(probeSignal.reason?.name === 'TimeoutError' ||
+      (error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? null : false));
   });
 }
 
-async function resolveExtractedStream(videoId: string, signal: AbortSignal, fast: boolean): Promise<string | null> {
-  const candidates = await extractStreamCandidates(videoId, signal, fast);
+async function resolveExtractedStream(
+  videoId: string, signal: AbortSignal, fast: boolean, tier: StreamTier, unverified: Set<string>, useCookies = false,
+): Promise<string | null> {
+  const candidates = await extractStreamCandidates(videoId, signal, fast, tier, useCookies);
   for (let i = 0; i < candidates.length && !signal.aborted; i += 4) {
     const batch = candidates.slice(i, i + 4);
+
     const url = await firstAvailable(batch.map(async (candidate, index) => {
       // Give the highest-quality format a head start without waiting on a slow CDN.
       if (index > 0) await delay(120, undefined, { signal });
-      return await isStreamAccessible(candidate, signal) ? candidate : null;
+      const accessible = await isStreamAccessible(candidate, signal);
+      if (accessible === null) unverified.add(candidate);
+      else unverified.delete(candidate);
+      return accessible ? candidate : null;
     }));
     if (url) return url;
+    if (signal.aborted) return null;
+    const tentative = batch.find(candidate => unverified.has(candidate));
+    if (tentative) return tentative;
   }
   return null;
 }
@@ -833,38 +955,45 @@ function firstAvailable(attempts: Promise<string | null>[]): Promise<string | nu
   })).catch(() => null);
 }
 
-export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSignal): Promise<string | null> {
+export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSignal, tier: StreamTier = 'manual'): Promise<string | null> {
   if (!/^[\w-]{11}$/.test(videoId) || externalSignal?.aborted) return Promise.resolve(null);
-  const cached = streamUrlCache.get(videoId);
+  const key = videoId + ':' + tier;
+  const cached = streamUrlCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.url);
 
-  let entry = pendingStreams.get(videoId);
-  if (!entry) {
+  let entry = pendingStreams.get(key);
+  if (!entry || entry.controller.signal.aborted) {
     const controller = new AbortController();
     const { signal } = controller;
     const promise = (async () => {
       try {
-        const direct = fetchDirectInnerTubeStream(videoId, signal).catch(() => null);
-        // Most tracks need only the direct lookup or the single-client extractor.
-        const fast = Promise.race([direct, delay(200, null, { signal }).catch(() => null)])
-          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true) : null)))
+        const hasAuthCookies = Boolean(getActiveYouTubeCookieHeader());
+        const unverified = new Set<string>();
+        const direct = fetchDirectInnerTubeStream(videoId, signal, tier).catch(() => null);
+        // Most tracks need only the direct lookup or the fast extractor; authenticated extraction solves a JS challenge (~3.5s).
+        const fast = Promise.race([direct, delay(hasAuthCookies ? 400 : 200, null, { signal }).catch(() => null)])
+          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier, unverified, hasAuthCookies) : null)))
           .catch(() => null);
-        const fallback = Promise.race([fast, delay(2000, null, { signal }).catch(() => null)])
-          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false) : url));
+        const fallback = Promise.race([fast, delay(hasAuthCookies ? 13000 : 2000, null, { signal }).catch(() => null)])
+          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier, unverified, false) : url));
         const url = await firstAvailable([direct, fast, fallback]);
+        if (signal.aborted) return null;
         if (url) {
+          lastStreamErrors.delete(videoId);
+        }
+        if (url && !unverified.has(url)) {
           if (streamUrlCache.size >= 150) streamUrlCache.delete(streamUrlCache.keys().next().value!);
-          streamUrlCache.set(videoId, { url, expiresAt: Date.now() + 20 * 60 * 1000 });
+          streamUrlCache.set(key, { url, expiresAt: Date.now() + 20 * 60 * 1000 });
         }
         return url;
       } finally {
         controller.abort();
       }
     })().finally(() => {
-      if (pendingStreams.get(videoId)?.promise === promise) pendingStreams.delete(videoId);
+      if (pendingStreams.get(key)?.promise === promise) pendingStreams.delete(key);
     });
     entry = { promise, controller, waiters: 0 };
-    pendingStreams.set(videoId, entry);
+    pendingStreams.set(key, entry);
   }
 
   const activeEntry = entry;
@@ -1070,7 +1199,7 @@ export async function ytmusicGetPersonalizedHome(chipParams?: string, forceRefre
         (s.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs || s.title?.runs || [])
           .map((r: any) => r.text)
           .join('')
-          .trim() || 'Рекомендации YouTube Music';
+          .trim() || 'YouTube Music Recommendations';
       const shelfItems: Array<{
         id: string;
         title: string;

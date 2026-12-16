@@ -12,9 +12,11 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { spawn, execFile, ChildProcess } from 'child_process';
+import { execFile, ChildProcess } from 'child_process';
 import { ZeroDepWsServer, WsClient } from './wsServer';
 import { StatsStore } from './statsStore';
+import { ConnectLiveSync } from './connectLiveSync';
+import { spawnWithParentDeathSig } from './processCleanup';
 import {
   createClockSync,
   createQueueCrdt,
@@ -33,6 +35,7 @@ import type {
   ConnectInfoV2Response,
   ConnectServerStatus,
   DevicePlatform,
+  LivePlaybackPatch,
   PairedDeviceRecord,
   PairRequest,
   PairResponse,
@@ -46,11 +49,14 @@ import type {
   WsCommandMessage,
   WsDevicesUpdateMessage,
   WsErrorMessage,
+  WsLiveSyncUpdateMessage,
   WsPauseForHandoffMessage,
   WsPongMessage,
   WsQueueOpMessage,
   WsStateUpdateMessage,
   WsStatsSyncHintMessage,
+  WsHandoffMessage,
+  ConnectTrack,
   WsTransferRequestMessage,
   WsWelcomeMessage,
   WsWireMessage,
@@ -58,6 +64,7 @@ import type {
 
 const UDP_BEACON_PORT = 27482;
 const UDP_BEACON_INTERVAL_MS = 5000;
+const RECONNECT_GRACE_MS = 1500;
 const MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024; // 8 MB for stats sync batches
 
 interface ConnectConfigFile {
@@ -75,9 +82,11 @@ export interface ConnectServerHooks {
   onStatusChange?: (status: ConnectServerStatus) => void;
   onRemoteCommand?: (cmd: WsCommandMessage) => void;
   onPauseForHandoff?: (msg: WsPauseForHandoffMessage) => void;
+  localCopy?: (track: ConnectTrack, expected?: string) => Promise<{ id: string; hash: string } | undefined>;
   onAssumePlayback?: (msg: WsAssumePlaybackMessage) => void;
   onStatsUpdated?: () => void;
   onQueueOp?: (msg: WsQueueOpMessage) => void;
+  onLiveSync?: (msg: WsLiveSyncUpdateMessage) => void;
   resolveCacheFile?: (atid: string) => { filePath: string; mimeType?: string } | null;
   onRemotePlaybackState?: (remoteStates: Map<string, PlaybackState>, desktopState: PlaybackState) => void;
 }
@@ -90,6 +99,8 @@ interface PendingPairV2Session {
   clientPublicKeyHex?: string;
   expiresAtMs: number;
 }
+
+const MAX_LEASE_MS = 10_000;
 
 export class ConnectServer {
   private readonly userDataDir: string;
@@ -114,6 +125,8 @@ export class ConnectServer {
 
   private activeDeviceId: string | null = null;
   private desktopState: PlaybackState;
+  private readonly liveSync = new ConnectLiveSync(update => this.deliverLiveSync(update));
+  private reconnectTimers = new Map<string, NodeJS.Timeout>();
   private remoteStates = new Map<string, PlaybackState>();
   private connectedClients = new Map<
     string,
@@ -123,6 +136,8 @@ export class ConnectServer {
       deviceName: string;
       platform: DevicePlatform;
       lastSeenAtMs: number;
+      transactional?: boolean;
+      liveSequence?: number;
     }
   >();
 
@@ -291,6 +306,8 @@ export class ConnectServer {
   }
 
   public stop() {
+    this.rollback('Server stopped');
+    this.liveSync.stop();
     this.stopDiscovery();
     if (this.connectedClients.size > 0) {
       const lastSeenAtMs = Date.now();
@@ -312,9 +329,10 @@ export class ConnectServer {
       }
       this.httpServer = null;
     }
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+    this.reconnectTimers.clear();
     this.remoteStates.clear();
-    this.activeDeviceId = this.config.deviceId;
-    this.desktopState.isActive = true;
+    this.setActiveDevice(this.config.deviceId);
     this.running = false;
     this.emitStatus();
   }
@@ -322,7 +340,7 @@ export class ConnectServer {
   private startDiscovery() {
     // 1. mDNS via avahi-publish-service (if available)
     try {
-      this.avahiProc = spawn(
+      this.avahiProc = spawnWithParentDeathSig(
         'avahi-publish-service',
         [
           '-s',
@@ -334,7 +352,7 @@ export class ConnectServer {
           `name=${this.config.deviceName}`,
           'platform=desktop',
         ],
-        { stdio: 'ignore' }
+        { stdio: 'ignore', detached: false }
       );
       this.avahiProc.on('error', () => {
         this.avahiProc = null;
@@ -521,7 +539,7 @@ export class ConnectServer {
         sessionId,
         deviceId: body.deviceId,
         deviceName: body.deviceName,
-        platform: body.platform === 'desktop' ? 'desktop' : 'android',
+        platform: body.platform === 'desktop' || body.platform === 'rpi' ? body.platform : 'android',
         clientPublicKeyHex: body.clientPublicKeyHex,
         expiresAtMs,
       });
@@ -599,7 +617,7 @@ export class ConnectServer {
       const authToken = this.registerPairedDevice(
         body.deviceId,
         body.deviceName,
-        body.platform === 'desktop' ? 'desktop' : 'android',
+        body.platform === 'desktop' || body.platform === 'rpi' ? body.platform : 'android',
       );
 
       const resp: PairResponse = {
@@ -668,6 +686,22 @@ export class ConnectServer {
     this.sendJson(res, 404, { error: 'NOT_FOUND' });
   }
 
+  private pruneOfflineDuplicates(peer: PairedDeviceRecord): boolean {
+    const devices = this.config.pairedDevices;
+    this.config.pairedDevices = devices.filter((paired) => {
+      if (paired.deviceId === peer.deviceId || paired.deviceName !== peer.deviceName ||
+          paired.platform !== peer.platform) return true;
+      for (const conn of this.connectedClients.values()) {
+        if (conn.deviceId === paired.deviceId && this.isClientConnected(conn)) return true;
+      }
+      this.clearReconnectTimer(paired.deviceId);
+      this.remoteStates.delete(paired.deviceId);
+      if (this.activeDeviceId === paired.deviceId) this.setActiveDevice(this.config.deviceId);
+      return false;
+    });
+    return devices.length !== this.config.pairedDevices.length;
+  }
+
   private registerPairedDevice(
     deviceId: string,
     deviceName: string,
@@ -694,6 +728,7 @@ export class ConnectServer {
     } else {
       this.config.pairedDevices.push(record);
     }
+    this.pruneOfflineDuplicates(record);
     this.saveConfig();
     this.broadcastDevicesUpdate();
     this.emitStatus();
@@ -780,6 +815,7 @@ export class ConnectServer {
   private closeStaleConnectionsForDevice(deviceId: string, exceptClientId?: string) {
     for (const [otherClientId, other] of this.connectedClients.entries()) {
       if (other.deviceId === deviceId && otherClientId !== exceptClientId) {
+        this.cancelForDevice(deviceId);
         this.connectedClients.delete(otherClientId);
         other.client.close(1000, 'Replaced by newer connection');
       }
@@ -798,6 +834,8 @@ export class ConnectServer {
     // Replace any stale socket for the same deviceId immediately on connect
     // so rapid reconnects never leave duplicate or stale entries.
     this.closeStaleConnectionsForDevice(client.auth.deviceId, client.id);
+    this.clearReconnectTimer(client.auth.deviceId);
+    if (this.pruneOfflineDuplicates(client.auth)) this.saveConfig();
 
     // Wait for `hello` message to register device state
     this.connectedClients.set(client.id, {
@@ -812,9 +850,10 @@ export class ConnectServer {
   private handleWsDisconnect(client: WsClient<PairedDeviceRecord>) {
     const entry = this.connectedClients.get(client.id);
     if (!entry) return;
+    this.cancelForDevice(entry.deviceId);
     this.connectedClients.delete(client.id);
 
-    // If disconnected device was active, fall back activeDeviceId to desktop if no other client has same deviceId
+    // Keep playback ownership and state briefly so a reconnect can resume the session.
     const stillConnected = Array.from(this.connectedClients.values()).some(
       (c) => c.deviceId === entry.deviceId
     );
@@ -824,15 +863,34 @@ export class ConnectServer {
         paired.lastSeenAtMs = Date.now();
         this.saveConfig();
       }
-      this.remoteStates.delete(entry.deviceId);
-      if (this.activeDeviceId === entry.deviceId) {
-        this.activeDeviceId = this.config.deviceId;
-        this.desktopState.isActive = true;
+      if (this.remoteStates.has(entry.deviceId) || this.activeDeviceId === entry.deviceId) {
+        const timer = setTimeout(() => {
+          this.reconnectTimers.delete(entry.deviceId);
+          this.remoteStates.delete(entry.deviceId);
+          if (this.activeDeviceId === entry.deviceId) this.setActiveDevice(this.config.deviceId);
+          this.broadcastDevicesUpdate();
+          this.emitStatus();
+        }, RECONNECT_GRACE_MS);
+        this.reconnectTimers.set(entry.deviceId, timer.unref());
       }
     }
 
     this.broadcastDevicesUpdate();
     this.emitStatus();
+  }
+
+  private clearReconnectTimer(deviceId: string) {
+    const timer = this.reconnectTimers.get(deviceId);
+    if (timer) clearTimeout(timer);
+    this.reconnectTimers.delete(deviceId);
+  }
+
+  private setActiveDevice(deviceId: string) {
+    this.activeDeviceId = deviceId;
+    this.desktopState.isActive = deviceId === this.config.deviceId;
+    for (const [remoteId, state] of this.remoteStates) {
+      state.isActive = remoteId === deviceId;
+    }
   }
 
   private handleWsMessage(client: WsClient<PairedDeviceRecord>, msg: WsWireMessage) {
@@ -844,32 +902,56 @@ export class ConnectServer {
     const identity = { deviceId, deviceName, platform };
 
     switch (msg.type) {
+      case 'offline_plan': {
+        const state = this.remoteStates.get(deviceId);
+        if (state && msg.version === 1 && Array.isArray(msg.decisions) &&
+            msg.readyMs !== undefined && Number.isSafeInteger(msg.readyMs) && msg.readyMs >= 0) {
+          state.offlineReadyMinutes = Math.floor(msg.readyMs / 60000);
+          this.wsServer?.broadcastJson({ type: 'state_update', state });
+          this.emitStatus();
+        }
+        break;
+      }
+      case 'handoff':
+        this.receiveHandoff(client, msg);
+        break;
       case 'hello': {
+        entry.transactional = msg.capabilities?.transactionalHandoff === true;
         // Close any stale socket for the same deviceId
         this.closeStaleConnectionsForDevice(deviceId, client.id);
+        if (msg.capabilities?.liveSync === true) entry.liveSequence ??= 0;
 
         if (msg.state) {
+          const wasActive = this.activeDeviceId === deviceId;
           if (
-            msg.state.isPlaying &&
+            this.canClaim(deviceId) && msg.state.isPlaying &&
             (msg.state.isActive || !this.desktopState.isPlaying) &&
-            this.activeDeviceId !== deviceId
+            !wasActive
           ) {
             this.switchActiveDevice(deviceId, 'hello-active');
           }
-          this.remoteStates.set(deviceId, {
+          const previous = this.remoteStates.get(deviceId);
+          const normalizedState: PlaybackState = {
             ...msg.state,
             ...identity,
             isActive: this.activeDeviceId === deviceId,
-          });
+          };
+          this.remoteStates.set(deviceId, normalizedState);
+          if (entry.liveSequence === undefined && normalizedState.isActive) {
+            this.updateLegacyLiveState(normalizedState, wasActive ? previous : undefined);
+            this.liveSync.flush();
+          }
         }
 
         const welcome: WsWelcomeMessage = {
           type: 'welcome',
-          protocolVersion: 1,
+          protocolVersion: msg.protocolVersion === 2 || entry.transactional ? 2 : 1,
+          capabilities: this.getCapabilities(),
           serverTimeMs: Date.now(),
           activeDeviceId: this.activeDeviceId,
           devices: this.getDevicesList(),
           states: this.getAllStatesRecord(),
+          liveSync: entry.liveSequence !== undefined ? this.liveSync.snapshot() : undefined,
         };
         client.sendJson(welcome);
         this.broadcastDevicesUpdate();
@@ -908,10 +990,13 @@ export class ConnectServer {
       case 'state_update': {
         if (!msg.state) return;
 
+        this.checkSource(deviceId, msg.state);
+        const previous = this.remoteStates.get(deviceId);
+        const wasActive = this.activeDeviceId === deviceId;
         if (
-          msg.state.isPlaying &&
+          this.canClaim(deviceId) && msg.state.isPlaying &&
           (msg.state.isActive || !this.desktopState.isPlaying) &&
-          this.activeDeviceId !== deviceId
+          !wasActive
         ) {
           this.switchActiveDevice(deviceId, 'local-play');
           this.broadcastDevicesUpdate();
@@ -923,13 +1008,24 @@ export class ConnectServer {
           isActive: this.activeDeviceId === deviceId,
         };
         this.remoteStates.set(deviceId, normalizedState);
+        if (entry.liveSequence === undefined && normalizedState.isActive) {
+          this.updateLegacyLiveState(normalizedState, wasActive ? previous : undefined);
+        }
 
         const broadcast: WsStateUpdateMessage = {
           type: 'state_update',
-          state: normalizedState,
+          state: this.projectLiveState(normalizedState),
         };
         this.wsServer?.broadcastJson(broadcast, client.id);
         this.emitStatus();
+        break;
+      }
+
+      case 'live_sync': {
+        if (entry.liveSequence === undefined || !Number.isSafeInteger(msg.sequence) ||
+            msg.sequence <= entry.liveSequence) return;
+        entry.liveSequence = msg.sequence;
+        this.liveSync.update(deviceId, msg.patch);
         break;
       }
 
@@ -946,7 +1042,55 @@ export class ConnectServer {
     }
   }
 
+  public updateDesktopLiveSync(patch: LivePlaybackPatch): void {
+    this.liveSync.update(this.config.deviceId, patch);
+  }
+
+  public isDesktopActive(): boolean {
+    return this.activeDeviceId === this.config.deviceId;
+  }
+
+  private updateLegacyLiveState(state: PlaybackState, previous?: PlaybackState): void {
+    const patch: LivePlaybackPatch = {};
+    if (previous?.volume !== state.volume) patch.volume = state.volume;
+    if (previous?.currentIndex !== state.currentIndex ||
+        JSON.stringify(previous?.queue) !== JSON.stringify(state.queue)) {
+      patch.queue = { tracks: state.queue, currentIndex: state.currentIndex };
+    }
+    this.liveSync.update(state.deviceId, patch);
+  }
+
+  private deliverLiveSync(update: WsLiveSyncUpdateMessage): void {
+    const active = this.activeDeviceId && this.getStateForDevice(this.activeDeviceId);
+    const legacy: WsStateUpdateMessage | undefined = active && (update.patch.queue || update.patch.volume !== undefined)
+      ? { type: 'state_update', state: this.projectLiveState(active) } : undefined;
+    for (const entry of this.connectedClients.values()) {
+      if (entry.deviceId === update.originPeerId || !this.isClientConnected(entry)) continue;
+      if (entry.liveSequence !== undefined) {
+        entry.client.sendJson(update);
+      } else {
+        if (legacy) entry.client.sendJson(legacy);
+        if (entry.deviceId === this.activeDeviceId && update.patch.volume !== undefined) {
+          this.sendCommandFromDesktop(entry.deviceId, 'set_volume', update.patch.volume);
+        }
+      }
+    }
+    if (update.originPeerId !== this.config.deviceId) this.hooks.onLiveSync?.(update);
+  }
+
+  private projectLiveState(state: PlaybackState): PlaybackState {
+    if (!state.isActive) return state;
+    const { queue, volume } = this.liveSync.snapshot().patch;
+    return {
+      ...state,
+      queue: queue?.tracks ?? state.queue,
+      currentIndex: queue?.currentIndex ?? state.currentIndex,
+      volume: volume ?? state.volume,
+    };
+  }
+
   private switchActiveDevice(newActiveDeviceId: string, transferIdPrefix = 'auto') {
+    if (this.pendingTransfer && newActiveDeviceId !== this.pendingTransfer.source) this.rollback('Source changed');
     const prevActive = this.activeDeviceId;
     if (prevActive && prevActive !== newActiveDeviceId) {
       const pauseMsg: WsPauseForHandoffMessage = {
@@ -956,8 +1100,7 @@ export class ConnectServer {
       };
       this.deliverPauseForHandoff(prevActive, pauseMsg);
     }
-    this.activeDeviceId = newActiveDeviceId;
-    this.desktopState.isActive = newActiveDeviceId === this.config.deviceId;
+    this.setActiveDevice(newActiveDeviceId);
   }
 
   private deliverPauseForHandoff(targetDeviceId: string, msg: WsPauseForHandoffMessage) {
@@ -997,6 +1140,164 @@ export class ConnectServer {
     }
   }
 
+  private pendingTransfer?: {
+    id: string;
+    source: string;
+    target?: WsClient<PairedDeviceRecord>;
+    peer?: WsClient<PairedDeviceRecord>;
+    frame: WsHandoffMessage;
+    ready?: boolean;
+    dispatched?: boolean;
+    startTimer?: NodeJS.Timeout;
+    requester?: WsClient<PairedDeviceRecord>;
+    snapshot: PlaybackState;
+    deadline: number;
+    committed?: boolean;
+    timer: NodeJS.Timeout;
+    finish?: (result: { ok: boolean; error?: string }) => void;
+  };
+  private readonly recentTransfers = new Set<string>();
+  private readonly revokedUntil = new Map<string, number>();
+
+  private canClaim(device: string) {
+    return this.pendingTransfer?.frame.targetDeviceId !== device && (this.revokedUntil.get(device) ?? 0) <= Date.now();
+  }
+
+  private cancelForDevice(device: string) {
+    const tx = this.pendingTransfer;
+    if (tx && (tx.source === device || tx.frame.targetDeviceId === device)) this.rollback('Device disconnected');
+  }
+
+  private checkSource(device: string, state: Pick<PlaybackState, 'isPlaying' | 'currentTrack'>) {
+    const tx = this.pendingTransfer;
+    if (tx?.source === device && (tx.snapshot.currentTrack?.id !== state.currentTrack?.id ||
+        tx.snapshot.isPlaying !== state.isPlaying)) this.rollback('Source playback changed');
+  }
+
+  private rollback(message: string) {
+    const tx = this.pendingTransfer;
+    if (!tx) return;
+    this.pendingTransfer = undefined;
+    clearTimeout(tx.timer);
+    // Source never stopped. Seeking it back would discard progress or undo a user pause.
+    this.revokedUntil.set(tx.frame.targetDeviceId, Math.max(tx.deadline, Date.now() + 1000));
+    clearTimeout(tx.startTimer);
+    const rollback = { ...tx.frame, phase: 'rollback', snapshot: undefined };
+    tx.target?.sendJson(rollback);
+    if (tx.requester !== tx.target) tx.requester?.sendJson(rollback);
+    if (tx.dispatched) this.hooks.onPauseForHandoff?.({
+      type: 'pause_for_handoff', transferId: tx.id, newActiveDeviceId: tx.source,
+    });
+    tx.requester?.sendJson({ type: 'error', code: 'TRANSFER_FAILED', refId: tx.id, message });
+    tx.finish?.({ ok: false, error: message });
+  }
+
+  private beginLease(frame: WsHandoffMessage, snapshot: PlaybackState,
+    requester?: WsClient<PairedDeviceRecord>, target?: WsClient<PairedDeviceRecord>, external = false) {
+    this.recentTransfers.add(frame.transferId);
+    if (this.recentTransfers.size > 512) this.recentTransfers.delete(this.recentTransfers.values().next().value!);
+    this.pendingTransfer = {
+      id: frame.transferId, source: frame.fromDeviceId, frame, snapshot, requester, target,
+      peer: external ? requester : undefined, deadline: frame.expiresAtMs,
+      timer: setTimeout(() => this.rollback('Handoff expired'), frame.expiresAtMs - Date.now()),
+    };
+    if (!target) void this.prepareDesktop().catch(() => {
+      if (this.pendingTransfer?.frame === frame) this.rollback('Invalid playback snapshot');
+    });
+    else if (!target.sendJson(frame)) this.rollback('Prepare failed');
+    return !!this.pendingTransfer;
+  }
+
+  private async prepareDesktop() {
+    const tx = this.pendingTransfer!;
+    const { frame, snapshot } = tx;
+    let track = snapshot.currentTrack!;
+    if (track.source === 'local') {
+      if (typeof frame.contentHash !== 'string' || !/^[a-f0-9]{64}$/i.test(frame.contentHash))
+        return this.rollback('Invalid content hash');
+      const copy = await this.hooks.localCopy?.(track, frame.contentHash).catch(() => undefined);
+      if (tx !== this.pendingTransfer) return;
+      if (!copy || copy.hash !== frame.contentHash.toLowerCase()) return this.rollback('Local copy mismatch');
+      track = { ...track, id: copy.id };
+    }
+    const validIndex = snapshot.queue[snapshot.currentIndex]?.id === snapshot.currentTrack?.id;
+    const queue = validIndex ? [...snapshot.queue] : [track];
+    const currentIndex = validIndex ? snapshot.currentIndex : 0;
+    queue[currentIndex] = track;
+    tx.snapshot = { ...snapshot, currentTrack: track, queue, currentIndex };
+    if (!this.hooks.onAssumePlayback || Date.now() >= frame.startAtMs) return this.rollback('Desktop unavailable');
+    tx.ready = true;
+    if (tx.peer) {
+      if (!tx.peer.sendJson({ ...frame, phase: 'ready', snapshot: undefined })) this.rollback('Ready failed');
+    } else this.commitDesktop();
+  }
+
+  private commitDesktop() {
+    const tx = this.pendingTransfer!;
+    if (!tx.ready || tx.committed) return;
+    if (Date.now() >= tx.frame.startAtMs) return this.rollback('Late commit');
+    tx.committed = true;
+    tx.startTimer = setTimeout(() => {
+      if (this.pendingTransfer !== tx) return;
+      if (Date.now() >= tx.deadline) return this.rollback('Late start');
+      tx.dispatched = true;
+      this.hooks.onAssumePlayback?.({ type: 'assume_playback', transferId: tx.id,
+        sourceDeviceId: tx.source, snapshot: tx.snapshot, playImmediately: true });
+    }, tx.frame.startAtMs - Date.now());
+  }
+
+  private receiveHandoff(client: WsClient<PairedDeviceRecord>, msg: WsHandoffMessage) {
+    const tx = this.pendingTransfer;
+    const now = Date.now();
+    if (msg.phase === 'prepare') {
+      if (msg.fromDeviceId !== client.auth.deviceId || msg.targetDeviceId !== this.config.deviceId ||
+          typeof msg.transferId !== 'string' || !msg.transferId.trim() || tx?.id === msg.transferId) return;
+      const snapshot = msg.snapshot;
+      if (tx || this.activeDeviceId !== msg.fromDeviceId || this.recentTransfers.has(msg.transferId) ||
+          !snapshot?.currentTrack || !Array.isArray(snapshot.queue) ||
+          !Number.isSafeInteger(msg.startAtMs) || !Number.isSafeInteger(msg.expiresAtMs) ||
+          now >= msg.startAtMs || msg.startAtMs >= msg.expiresAtMs || msg.expiresAtMs - now > MAX_LEASE_MS) {
+        client.sendJson({ ...msg, phase: 'rollback', snapshot: undefined });
+        return;
+      }
+      this.beginLease(msg, snapshot, client, undefined, true);
+      return;
+    }
+    if (!tx || (tx.target !== client && tx.peer !== client) || tx.id !== msg.transferId ||
+        tx.source !== msg.fromDeviceId || tx.frame.targetDeviceId !== msg.targetDeviceId ||
+        tx.frame.startAtMs !== msg.startAtMs || tx.deadline !== msg.expiresAtMs) return;
+    if (now >= tx.deadline || msg.phase === 'rollback') return this.rollback('Handoff failed or expired');
+    if (tx.peer) {
+      if (msg.phase === 'commit') this.commitDesktop();
+      return;
+    }
+    if (msg.phase === 'ready' && !tx.committed) {
+      if (now >= msg.startAtMs || (tx.frame.contentHash && tx.frame.contentHash !== msg.contentHash))
+        return this.rollback('Late or mismatched ready');
+      tx.committed = true;
+      if (!client.sendJson({ ...tx.frame, phase: 'commit', snapshot: undefined })) this.rollback('Commit failed');
+    } else if (msg.phase === 'started' && tx.committed && now >= msg.startAtMs) this.completeLease();
+  }
+
+  private completeLease() {
+    const tx = this.pendingTransfer!;
+    const started = { ...tx.frame, phase: 'started', snapshot: undefined };
+    const peer = tx.target ?? tx.peer;
+    if (Date.now() >= tx.deadline || (peer && !peer.sendJson(started))) return this.rollback('Confirmation failed');
+    clearTimeout(tx.timer);
+    this.pendingTransfer = undefined;
+    const target = tx.frame.targetDeviceId;
+    this.revokedUntil.delete(target);
+    this.deliverPauseForHandoff(tx.source, { type: 'pause_for_handoff', transferId: tx.id, newActiveDeviceId: target });
+    this.setActiveDevice(target);
+    this.broadcastDevicesUpdate();
+    this.emitStatus();
+    if (tx.requester !== peer) tx.requester?.sendJson(started);
+    tx.finish?.({ ok: true });
+  }
+
+  private desktopHash?: { id: string; hash?: string; pending?: Promise<void> };
+
   public handleTransferRequest(
     req: WsTransferRequestMessage,
     senderClient?: WsClient<PairedDeviceRecord>
@@ -1011,6 +1312,8 @@ export class ConnectServer {
       senderClient?.sendJson(err);
       return { ok: false, error: message };
     };
+    if (!req.transferId || this.recentTransfers.has(req.transferId) || this.pendingTransfer)
+      return fail('TRANSFER_FAILED', 'Duplicate or concurrent transfer');
     const toDesktop = req.targetDeviceId === this.config.deviceId;
     const target = toDesktop ? undefined : this.findClientByDeviceId(req.targetDeviceId);
     if (!toDesktop && !target) {
@@ -1023,23 +1326,41 @@ export class ConnectServer {
     const sourceState = auth?.deviceId === oldActive && req.snapshot?.currentTrack
       ? { ...req.snapshot, deviceId: auth.deviceId, deviceName: auth.deviceName, platform: auth.platform }
       : this.getStateForDevice(oldActive);
-    if (!sourceState?.currentTrack) {
+    if (!sourceState?.currentTrack || !Array.isArray(sourceState.queue)) {
       return fail('TRANSFER_FAILED', 'No active track to transfer');
     }
-    if (sourceState.currentTrack.source === 'local') {
+    const transactional = req.playImmediately && (toDesktop
+      ? this.findClientByDeviceId(oldActive)?.transactional : target?.transactional);
+    const contentHash = sourceState.currentTrack.source === 'local'
+      ? oldActive === this.config.deviceId ? this.desktopHash?.hash : auth?.deviceId === oldActive ? req.contentHash : undefined
+      : undefined;
+    if (sourceState.currentTrack.source === 'local' &&
+        (!transactional || !/^[a-f0-9]{64}$/i.test(contentHash ?? ''))) {
       return fail('LOCAL_TRACK_UNSUPPORTED', 'Local files cannot be transferred across devices');
     }
 
-    const snapshot = { ...sourceState };
-    this.deliverPauseForHandoff(oldActive, {
+    if (senderClient && auth?.deviceId === oldActive && req.snapshot?.currentTrack &&
+        this.connectedClients.get(senderClient.id)?.liveSequence === undefined) {
+      this.updateLegacyLiveState(sourceState, this.remoteStates.get(oldActive));
+    }
+    this.liveSync.flush();
+    const snapshot = this.projectLiveState({ ...sourceState, isActive: true });
+    if (transactional) {
+      const now = Date.now();
+      const ok = this.beginLease({
+        type: 'handoff', phase: 'prepare', transferId: req.transferId, fromDeviceId: oldActive,
+        targetDeviceId: req.targetDeviceId, startAtMs: now + 4000, expiresAtMs: now + MAX_LEASE_MS - 1000,
+        snapshot, contentHash,
+      }, snapshot, senderClient, target?.client);
+      return ok ? { ok } : { ok, error: 'Prepare failed' };
+    }
+
+    // Explicit legacy transfer: deliver before pausing so a failed write preserves the source.
+    const pause: WsPauseForHandoffMessage = {
       type: 'pause_for_handoff',
       transferId: req.transferId,
       newActiveDeviceId: req.targetDeviceId,
-    });
-
-    this.activeDeviceId = req.targetDeviceId;
-    this.desktopState.isActive = req.targetDeviceId === this.config.deviceId;
-    this.broadcastDevicesUpdate();
+    };
 
     const assumeMsg: WsAssumePlaybackMessage = {
       type: 'assume_playback',
@@ -1053,25 +1374,36 @@ export class ConnectServer {
       this.hooks.onAssumePlayback?.(assumeMsg);
     } else if (target!.client.sendJson(assumeMsg) === false) {
       this.handleWsDisconnect(target!.client);
-      this.activeDeviceId = oldActive;
-      this.desktopState.isActive = oldActive === this.config.deviceId;
-      const prevState = this.getStateForDevice(oldActive);
-      if (prevState) {
-        prevState.isActive = true;
-      }
+      this.setActiveDevice(oldActive);
       this.broadcastDevicesUpdate();
       this.emitStatus();
       return fail('DEVICE_OFFLINE', 'Target device is offline');
     }
 
+    this.deliverPauseForHandoff(oldActive, pause);
+    this.setActiveDevice(req.targetDeviceId);
+    this.broadcastDevicesUpdate();
     this.emitStatus();
     return { ok: true };
   }
 
   public updateDesktopState(partial: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>) {
+    this.checkSource(this.config.deviceId, partial);
+    const track = partial.currentTrack;
+    if (track?.source !== 'local') this.desktopHash = undefined;
+    else if (this.desktopHash?.id !== track.id) {
+      const entry: NonNullable<ConnectServer['desktopHash']> = { id: track.id };
+      this.desktopHash = entry;
+      entry.pending = this.hooks.localCopy?.(track).then(copy => { entry.hash = copy?.hash; }).catch(() => {});
+    }
+    const tx = this.pendingTransfer;
+    if (tx?.dispatched && partial.isPlaying && track?.id === tx.snapshot.currentTrack?.id) this.completeLease();
+    this.liveSync.seed(this.config.deviceId, {
+      queue: { tracks: partial.queue, currentIndex: partial.currentIndex }, volume: partial.volume,
+    });
     const wasPlaying = this.desktopState.isPlaying;
     const isNowActive =
-      partial.isPlaying && !wasPlaying && this.activeDeviceId !== this.config.deviceId;
+      this.canClaim(this.config.deviceId) && partial.isPlaying && !wasPlaying && this.activeDeviceId !== this.config.deviceId;
 
     if (isNowActive) {
       this.switchActiveDevice(this.config.deviceId, 'desktop-play');
@@ -1088,7 +1420,7 @@ export class ConnectServer {
 
     const msg: WsStateUpdateMessage = {
       type: 'state_update',
-      state: this.desktopState,
+      state: this.projectLiveState(this.desktopState),
     };
     this.wsServer?.broadcastJson(msg);
     this.emitStatus();
@@ -1117,6 +1449,14 @@ export class ConnectServer {
       return { ok: false, error: 'DEVICE_OFFLINE' };
     }
     return { ok: true };
+  }
+
+  public async awaitDesktopTransfer(target: string, playImmediately: boolean) {
+    if (this.desktopHash?.pending) await this.desktopHash.pending;
+    const result = this.transferFromDesktop(target, playImmediately);
+    const tx = this.pendingTransfer;
+    if (!result.ok || !tx) return result;
+    return new Promise<typeof result>(resolve => { tx.finish = resolve; });
   }
 
   public transferFromDesktop(targetDeviceId: string, playImmediately = true): { ok: boolean; error?: string } {
@@ -1187,11 +1527,19 @@ export class ConnectServer {
 
   public getCapabilities(): ConnectCapabilities {
     return {
+      audioHandoff: true,
+      queueCrdt: this.queueCrdt !== null,
+      cacheTransfer: true,
+      noiseTransport: false,
+      spake2Pairing: false,
+      // Keep aliases consumed by earlier desktop builds.
       crdtQueue: this.queueCrdt !== null,
       noisePairing: this.noiseKeypair !== null,
       clipSync: true,
       scheduledHandoff: this.clockSync !== null,
       cacheServe: true,
+      liveSync: true,
+      transactionalHandoff: true,
     };
   }
 
@@ -1294,6 +1642,7 @@ export class ConnectServer {
   }
 
   public unpairDevice(deviceId: string) {
+    this.clearReconnectTimer(deviceId);
     this.remoteStates.delete(deviceId);
     this.config.pairedDevices = this.config.pairedDevices.filter((d) => d.deviceId !== deviceId);
     for (const [cid, conn] of this.connectedClients.entries()) {
@@ -1303,8 +1652,7 @@ export class ConnectServer {
       }
     }
     if (this.activeDeviceId === deviceId) {
-      this.activeDeviceId = this.config.deviceId;
-      this.desktopState.isActive = true;
+      this.setActiveDevice(this.config.deviceId);
     }
     this.saveConfig();
     this.broadcastDevicesUpdate();
@@ -1363,12 +1711,15 @@ export class ConnectServer {
 
     for (const paired of this.config.pairedDevices) {
       if (seen.has(paired.deviceId)) continue;
+      // Hide legacy duplicates even if both peers were online before one disconnected.
+      if (list.some((dev) => dev.isOnline && dev.deviceId !== this.config.deviceId &&
+          dev.deviceName === paired.deviceName && dev.platform === paired.platform)) continue;
       list.push({
         deviceId: paired.deviceId,
         deviceName: paired.deviceName,
         platform: paired.platform,
         isOnline: false,
-        isActive: false,
+        isActive: this.activeDeviceId === paired.deviceId,
         lastSeenAtMs: paired.lastSeenAtMs ?? paired.pairedAtMs,
       });
     }
@@ -1378,10 +1729,10 @@ export class ConnectServer {
 
   private getAllStatesRecord(): Record<string, PlaybackState> {
     const record: Record<string, PlaybackState> = {
-      [this.config.deviceId]: this.desktopState,
+      [this.config.deviceId]: this.projectLiveState(this.desktopState),
     };
     for (const [devId, st] of this.remoteStates.entries()) {
-      record[devId] = st;
+      record[devId] = this.projectLiveState(st);
     }
     return record;
   }

@@ -16,7 +16,7 @@ export type TrackSource =
   | 'jiosaavn'
   | 'apple';
 export type RepeatMode = 'off' | 'one' | 'all';
-export type DevicePlatform = 'desktop' | 'android';
+export type DevicePlatform = 'desktop' | 'android' | 'rpi';
 
 export interface ConnectInfoResponse {
   protocolVersion: 1;
@@ -48,11 +48,17 @@ export interface ConnectTrack {
   artist: string;
   album?: string | null;
   thumbnailUrl?: string | null;
+  videoId?: string;
+  spotifyId?: string;
+  isrc?: string;
+  spotifyUri?: string;
   durationMs: number;
   source: TrackSource;
+  resolvedSource?: TrackSource;
 }
 
 export interface PlaybackState {
+  offlineReadyMinutes?: number | null;
   deviceId: string;
   deviceName: string;
   platform: DevicePlatform;
@@ -79,20 +85,49 @@ export interface ConnectDeviceInfo {
 
 export interface WsHelloMessage {
   type: 'hello';
-  protocolVersion: 1;
+  protocolVersion: 1 | 2;
   deviceId: string;
   deviceName: string;
   platform: DevicePlatform;
   state: PlaybackState;
+  capabilities?: { liveSync?: boolean; transactionalHandoff?: boolean };
+}
+
+export interface LiveLyricsSync {
+  trackId: string;
+  offsetMs: number;
+  tempoRatio: number;
+  tempoMode: 'none' | 'level1' | 'level2' | 'manual';
+}
+
+export interface LivePlaybackPatch {
+  queue?: { tracks: ConnectTrack[]; currentIndex: number };
+  lyrics?: LiveLyricsSync;
+  volume?: number;
+}
+
+export interface WsLiveSyncMessage {
+  type: 'live_sync';
+  sequence: number;
+  patch: LivePlaybackPatch;
+}
+
+export interface WsLiveSyncUpdateMessage {
+  type: 'live_sync_update';
+  revision: number;
+  originPeerId: string;
+  patch: LivePlaybackPatch;
 }
 
 export interface WsWelcomeMessage {
   type: 'welcome';
-  protocolVersion: 1;
+  protocolVersion: 1 | 2;
+  capabilities: ConnectCapabilities;
   serverTimeMs: number;
   activeDeviceId: string | null;
   devices: ConnectDeviceInfo[];
   states: Record<string, PlaybackState>;
+  liveSync?: { revision: number; patch: LivePlaybackPatch };
 }
 
 export interface WsPingMessage {
@@ -144,6 +179,7 @@ export interface WsCommandMessage {
 
 export interface WsTransferRequestMessage {
   type: 'transfer_request' | 'handoff_to_device';
+  contentHash?: string | null;
   transferId: string;
   fromDeviceId: string;
   targetDeviceId: string;
@@ -196,7 +232,33 @@ export interface WsErrorMessage {
   refId?: string | null;
 }
 
+export interface WsHandoffMessage {
+  type: 'handoff';
+  phase: 'prepare' | 'ready' | 'commit' | 'started' | 'rollback';
+  transferId: string;
+  fromDeviceId: string;
+  targetDeviceId: string;
+  startAtMs: number;
+  expiresAtMs: number;
+  snapshot?: PlaybackState | null;
+  contentHash?: string | null;
+}
+
+export interface WsOfflinePlan {
+  type: 'offline_plan';
+  version: number;
+  targetMinutes: number;
+  byteCap: number;
+  durationMs?: number;
+  readyMs?: number;
+  bytes?: number;
+  downloadBytes?: number;
+  decisions: unknown[];
+}
+
 export type WsWireMessage =
+  | WsHandoffMessage
+  | WsOfflinePlan
   | WsHelloMessage
   | WsWelcomeMessage
   | WsPingMessage
@@ -210,6 +272,8 @@ export type WsWireMessage =
   | WsStatsSyncHintMessage
   | WsQueueOpMessage
   | WsQueueStateMessage
+  | WsLiveSyncMessage
+  | WsLiveSyncUpdateMessage
   | WsErrorMessage;
 
 export interface ConnectStatsSongMeta {
@@ -333,11 +397,18 @@ export interface ConnectEndpoint {
 }
 
 export interface ConnectCapabilities {
+  audioHandoff: boolean;
+  queueCrdt: boolean;
+  cacheTransfer: boolean;
+  noiseTransport: boolean;
+  spake2Pairing: boolean;
   crdtQueue: boolean;
   noisePairing: boolean;
   clipSync: boolean;
   scheduledHandoff: boolean;
   cacheServe: boolean;
+  liveSync?: boolean;
+  transactionalHandoff?: boolean;
 }
 
 export interface ConnectInfoV2Response {
@@ -382,4 +453,20 @@ export interface PairV2FinishResponse {
   serverDeviceName: string;
   serverPlatform: DevicePlatform;
   serverFingerprint: string;
+}
+
+export type LocalSnapshot = Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>;
+export type LocalUpdate = { revision: number } & (LocalSnapshot | Pick<LocalSnapshot, 'positionMs' | 'updatedAtMs'>);
+
+export function computeEffectivePositionMs(
+  state: PlaybackState | null | undefined,
+  nowLocalMs = Date.now(),
+  clockOffsetMs = 0
+): number {
+  if (!state) return 0;
+  if (!state.isPlaying) return Math.max(0, state.positionMs);
+  const nowInSenderClock = nowLocalMs + clockOffsetMs;
+  const elapsed = Math.max(0, nowInSenderClock - state.updatedAtMs);
+  const maxDur = state.currentTrack?.durationMs || Number.MAX_SAFE_INTEGER;
+  return Math.min(maxDur, Math.max(0, state.positionMs + elapsed));
 }

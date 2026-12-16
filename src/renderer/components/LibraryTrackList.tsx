@@ -65,9 +65,10 @@ export default memo(function LibraryTrackList({ tracks, onEditTags }: Props) {
     >
       {indices.map(index => {
         const track = tracks[index];
+        if (!track) return null;
         return (
           <div
-            key={`${track.id}-${index}`}
+            key={`${track.id || index}-${index}`}
             data-library-row={index}
             className="absolute inset-x-0 flex items-center gap-2 group"
             style={{ top: index * rowStep }}
@@ -78,7 +79,7 @@ export default memo(function LibraryTrackList({ tracks, onEditTags }: Props) {
             {onEditTags && track.path && (
               <button
                 onClick={() => onEditTags(track)}
-                title="Редактор тегов ID3 / FLAC"
+                title="ID3 / FLAC Tag Editor"
                 className="p-2 rounded-xl bg-surface-container hover:bg-primary/15 text-on-surface-variant hover:text-primary transition-colors opacity-70 group-hover:opacity-100"
               >
                 <Tag size={14} />

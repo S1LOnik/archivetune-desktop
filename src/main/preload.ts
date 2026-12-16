@@ -30,7 +30,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   desktop: {
     updatePlaybackMode: (mode: unknown) => ipcRenderer.send('desktop:updatePlaybackMode', mode),
     onPlaybackMode: (cb: (mode: unknown) => void) => subscribe('desktop:playbackMode', cb),
-    updateLyrics: (trackId: string, lines: unknown[]) => ipcRenderer.send('desktop:updateLyrics', trackId, lines),
+    updateLyrics: (trackId: string, lines: unknown[], alignment?: unknown) =>
+      ipcRenderer.send('desktop:updateLyrics', trackId, lines, alignment),
     updatePosition: (position: number, seeked = false, trackId?: string) => ipcRenderer.send('desktop:updatePosition', position, seeked, trackId),
     updatePresence: (trackInfo: unknown) => ipcRenderer.invoke('desktop:updatePresence', trackInfo),
     listenBrainzNowPlaying: (trackInfo: unknown) =>
@@ -39,9 +40,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('desktop:listenBrainzScrobble', trackInfo),
     toggleLocalApi: (enabled: boolean) => ipcRenderer.invoke('desktop:toggleLocalApi', enabled),
     readArtworkThumbnail: (imageUrl: string) => ipcRenderer.invoke('desktop:readArtworkThumbnail', imageUrl),
+    getWallpaperTheme: () => ipcRenderer.invoke('desktop:getWallpaperTheme'),
+    onWallpaperThemeChanged: (cb: (palette: unknown) => void) =>
+      subscribe('desktop:wallpaperThemeChanged', cb),
     setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('desktop:setCloseToTray', enabled),
     setWaybarExport: (enabled: boolean) => ipcRenderer.invoke('desktop:setWaybarExport', enabled),
-    setActiveLyric: (line: string) => ipcRenderer.send('desktop:setActiveLyric', line),
+    getLyricsDemand: (): Promise<boolean> => ipcRenderer.invoke('desktop:getLyricsDemand'),
+    onLyricsDemand: (cb: (active: boolean) => void) => {
+      const listener = (_event: unknown, active: boolean) => cb(active);
+      ipcRenderer.on('desktop:lyricsDemand', listener);
+      return () => ipcRenderer.removeListener('desktop:lyricsDemand', listener);
+    },
     getWaybarPath: () => ipcRenderer.invoke('desktop:getWaybarPath'),
   },
 
@@ -67,10 +76,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     resetStats: () => ipcRenderer.invoke('db:resetStats'),
     exportBackup: () => ipcRenderer.invoke('db:exportBackup'),
     importBackup: () => ipcRenderer.invoke('db:importBackup'),
+    getLyricsAlignment: (trackId: string) => ipcRenderer.invoke('db:getLyricsAlignment', trackId),
+    saveLyricsAlignment: (record: unknown) => ipcRenderer.invoke('db:saveLyricsAlignment', record),
+    deleteLyricsAlignment: (trackId: string) => ipcRenderer.invoke('db:deleteLyricsAlignment', trackId),
   },
 
   // Dual-Deck mpv Audio Player, Smart Automix, SponsorBlock & DSP
   playbackCache: {
+    isPinned: (id: string) => ipcRenderer.invoke('cache:isPinned', id),
+    pinMix: (id: string, tracks: string[]) => ipcRenderer.invoke('cache:pinMix', id, tracks),
+    previewTrip: (request: unknown) => ipcRenderer.invoke('cache:previewTrip', request),
     info: () => ipcRenderer.invoke('cache:info'),
     configure: (limitMB: number) => ipcRenderer.invoke('cache:configure', limitMB),
     clear: () => ipcRenderer.invoke('cache:clear'),
@@ -80,6 +95,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     find: (id: string) => ipcRenderer.invoke('offline:find', id),
     save: (track: unknown) => ipcRenderer.invoke('offline:save', track),
     remove: (id: string) => ipcRenderer.invoke('offline:remove', id),
+    auditStatus: () => ipcRenderer.invoke('offline:auditStatus'),
+    auditDownloadsBatch: (paths: string[], maxParallel?: number, options?: { force?: boolean }) =>
+      ipcRenderer.invoke('offline:auditDownloadsBatch', paths, maxParallel, options),
+    startAudit: () => ipcRenderer.invoke('offline:startAudit'),
+    cancelAudit: () => ipcRenderer.invoke('offline:cancelAudit'),
+  },
+  sonic: {
+    list: () => ipcRenderer.invoke('sonic:list'),
+    plan: (start: string, end: string, minutes: number) => ipcRenderer.invoke('sonic:plan', start, end, minutes),
+  },
+  smartDjBackground: {
+    preAnalyze: (ids: string[]) => ipcRenderer.invoke('smartDjBackground:preAnalyze', ids),
+    setPaused: (paused: boolean) => ipcRenderer.invoke('smartDjBackground:setPaused', paused),
+    status: () => ipcRenderer.invoke('smartDjBackground:status'),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke('smartDjBackground:setEnabled', enabled),
   },
   player: {
     play: (url: string, meta: object) => ipcRenderer.invoke('player:play', url, meta),
@@ -174,6 +204,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     joinRoom: (url: string, displayName: string, code: string) =>
       ipcRenderer.invoke('together:joinRoom', url, displayName, code),
     leaveRoom: () => ipcRenderer.invoke('together:leaveRoom'),
+    ready: (revision: number) => ipcRenderer.invoke('together:ready', revision),
     syncHostState: (update: object) => ipcRenderer.invoke('together:syncHostState', update),
     sendChat: (text: string, senderName?: string) =>
       ipcRenderer.invoke('together:sendChat', text, senderName),
@@ -267,6 +298,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Local library
   library: {
+    health: (tracks: import('../shared/libraryHealth').HealthTrack[]) => ipcRenderer.invoke('library:health', tracks),
     scan: (dir: string) => ipcRenderer.invoke('library:scan', dir),
     addDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
     addFiles: () => ipcRenderer.invoke('dialog:openFiles'),
@@ -275,9 +307,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Multi-Provider Lyrics & Motion Canvas
   lyrics: {
-    get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string) =>
-      ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId),
+    get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string, isrc?: string, preview?: (result: unknown) => void) => {
+      const id = preview ? crypto.randomUUID() : undefined;
+      const unsubscribe = preview && subscribe('lyrics:preview:' + id, preview);
+      return ipcRenderer.invoke('lyrics:get', title, artist, duration, trackId, spotifyId, isrc, id).finally(unsubscribe);
+    },
+    importArchive: () => ipcRenderer.invoke('lyrics:importArchive'),
+    exportArchive: () => ipcRenderer.invoke('lyrics:exportArchive'),
     searchCandidates: (query: string) => ipcRenderer.invoke('lyrics:searchCandidates', query),
+    setOverlayOpen: (open: boolean) => ipcRenderer.send('lyrics:setOverlayOpen', open),
+    updateAlignment: (
+      trackId: string,
+      patch: { tempoRatio?: number; offsetMs?: number; alignmentSource?: string },
+    ) => ipcRenderer.invoke('lyrics:updateAlignment', trackId, patch),
+    resetAlignment: (trackId: string) => ipcRenderer.invoke('lyrics:resetAlignment', trackId),
+    realign: (trackId?: string, force = true) => ipcRenderer.invoke('lyrics:realign', trackId, force),
+    onAlignmentUpdated: (cb: (payload: unknown) => void) => subscribe('lyrics:alignmentUpdated', cb),
+    onUpdated: (cb: (payload: unknown) => void) => subscribe('lyrics:updated', cb),
   },
   canvas: {
     get: (track: { id: string; title: string; artist: string }) =>
@@ -298,7 +344,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateSettings: (patch: object) => ipcRenderer.invoke('connect:updateSettings', patch),
     regeneratePin: () => ipcRenderer.invoke('connect:regeneratePin'),
     unpairDevice: (deviceId: string) => ipcRenderer.invoke('connect:unpairDevice', deviceId),
-    updateLocalState: (state: object) => ipcRenderer.send('connect:updateLocalState', state),
+    updateLocalState: (state: object) => ipcRenderer.invoke('connect:updateLocalState', state),
+    updateLiveSync: (patch: object) => ipcRenderer.send('connect:updateLiveSync', patch),
     sendCommand: (targetDeviceId: string, action: string, value?: unknown, track?: object | null) =>
       ipcRenderer.invoke('connect:sendCommand', targetDeviceId, action, value, track),
     transferPlayback: (targetDeviceId: string, playImmediately = true) =>
