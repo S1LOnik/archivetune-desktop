@@ -6,7 +6,7 @@
 import { driftCorrection } from './roomClock';
 import { observeStream, streamQuality } from './streamQuality';
 import { ipcMain, BrowserWindow, app } from 'electron';
-import { spawn, execFile, ChildProcess } from 'child_process';
+import { execFile, ChildProcess } from 'child_process';
 import net from 'net';
 import path from 'path';
 import fs from 'fs';
@@ -28,7 +28,12 @@ import { resolveUniversalStream, cancelPlaybackResolution, cancelPrebufferResolu
 import { STREAM_USER_AGENT, ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
-import { isChildProcessAlive, killChildProcessesSync, unlinkPidSockets } from './processCleanup';
+import {
+  isChildProcessAlive,
+  killChildProcessesSync,
+  spawnWithParentDeathSig,
+  unlinkPidSockets,
+} from './processCleanup';
 import { downloadedAudio, downloadExtension, saveResolvedAudio } from './downloadRouting';
 import type { DownloadFormat } from '../shared/downloadAudio';
 import type { SmartStreamResolution } from './providers';
@@ -599,7 +604,7 @@ class DualDeckMpvPlayer {
     const af = this.buildAudioFilterString(deck.bassCut);
     if (af) args.push(`--af=${af}`);
 
-    const proc = spawn('mpv', args, { stdio: 'ignore', detached: false });
+    const proc = spawnWithParentDeathSig('mpv', args, { stdio: 'ignore', detached: false });
     deck.proc = proc;
     const clearProcess = () => {
       if (deck.proc !== proc) return;

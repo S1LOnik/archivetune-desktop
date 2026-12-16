@@ -7,13 +7,15 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const processCleanupPath = require.resolve('../dist/main/processCleanup.js');
 const {
   defaultIsPidAlive,
   isChildProcessAlive,
   killChildProcessesSync,
   unlinkPidSockets,
   cleanupStaleMpvSockets,
-} = require('../dist/main/processCleanup.js');
+  resolveSpawnWithParentDeathSig,
+} = require(processCleanupPath);
 
 function waitForExit(proc, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
@@ -198,3 +200,128 @@ test('real child process is terminated by SIGTERM and SIGKILL fallback, and stal
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('resolveSpawnWithParentDeathSig wraps on Linux when setpriv is available and falls back otherwise', () => {
+  const originalArgs = ['--idle', '--no-video'];
+
+  const linuxWrapped = resolveSpawnWithParentDeathSig('mpv', originalArgs, {
+    platform: 'linux',
+    setprivPath: '/usr/bin/setpriv',
+  });
+  assert.deepEqual(linuxWrapped, {
+    command: '/usr/bin/setpriv',
+    args: ['--pdeathsig', 'KILL', '--', 'mpv', '--idle', '--no-video'],
+  });
+  assert.deepEqual(originalArgs, ['--idle', '--no-video']);
+
+  const missingSetpriv = resolveSpawnWithParentDeathSig('mpv', originalArgs, {
+    platform: 'linux',
+    setprivPath: null,
+  });
+  assert.deepEqual(missingSetpriv, {
+    command: 'mpv',
+    args: ['--idle', '--no-video'],
+  });
+
+  const macFallback = resolveSpawnWithParentDeathSig('mpv', originalArgs, {
+    platform: 'darwin',
+    setprivPath: '/usr/bin/setpriv',
+  });
+  assert.deepEqual(macFallback, {
+    command: 'mpv',
+    args: ['--idle', '--no-video'],
+  });
+
+  const winFallback = resolveSpawnWithParentDeathSig('mpv', originalArgs, {
+    platform: 'win32',
+    setprivPath: '/usr/bin/setpriv',
+  });
+  assert.deepEqual(winFallback, {
+    command: 'mpv',
+    args: ['--idle', '--no-video'],
+  });
+});
+
+test(
+  'Linux PR_SET_PDEATHSIG kills child sleep process immediately when intermediate parent receives SIGKILL',
+  { skip: process.platform !== 'linux' || !fs.existsSync('/usr/bin/setpriv') },
+  async () => {
+    const parentScript = `
+      const { spawn } = require('node:child_process');
+      const { resolveSpawnWithParentDeathSig } = require(process.argv[1]);
+      const resolved = resolveSpawnWithParentDeathSig('sleep', ['30']);
+      const child = spawn(resolved.command, resolved.args, { stdio: 'ignore', detached: false });
+      process.stdout.write(String(child.pid) + '\\n');
+      setInterval(() => {}, 1000);
+    `;
+
+    const parent = spawn(process.execPath, ['-e', parentScript, processCleanupPath], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: false,
+    });
+
+    let childPid = 0;
+    try {
+      childPid = await new Promise((resolve, reject) => {
+        let stdout = '';
+        let stderr = '';
+        const timer = setTimeout(() => {
+          reject(new Error(`Timed out waiting for child PID from parent (stderr: ${stderr})`));
+        }, 3000);
+
+        parent.stdout.on('data', (chunk) => {
+          stdout += chunk.toString('utf8');
+          const newlineIdx = stdout.indexOf('\n');
+          if (newlineIdx !== -1) {
+            const parsed = Number.parseInt(stdout.slice(0, newlineIdx).trim(), 10);
+            if (Number.isInteger(parsed) && parsed > 0) {
+              clearTimeout(timer);
+              resolve(parsed);
+            }
+          }
+        });
+
+        parent.stderr.on('data', (chunk) => {
+          stderr += chunk.toString('utf8');
+        });
+
+        parent.once('exit', (code, signal) => {
+          clearTimeout(timer);
+          reject(
+            new Error(
+              `Intermediate parent exited prematurely (code=${code}, signal=${signal}, stderr=${stderr})`,
+            ),
+          );
+        });
+      });
+
+      assert.equal(defaultIsPidAlive(childPid), true);
+
+      // Kill intermediate parent with SIGKILL; kernel must kill child via PR_SET_PDEATHSIG
+      parent.kill('SIGKILL');
+      const parentExit = await waitForExit(parent);
+      assert.equal(parentExit.signal, 'SIGKILL');
+
+      const deadline = Date.now() + 1000;
+      while (defaultIsPidAlive(childPid) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(
+        defaultIsPidAlive(childPid),
+        false,
+        `Expected child sleep PID ${childPid} to die automatically after parent SIGKILL`,
+      );
+    } finally {
+      if (isChildProcessAlive(parent)) {
+        parent.kill('SIGKILL');
+      }
+      if (childPid > 0 && defaultIsPidAlive(childPid)) {
+        try {
+          process.kill(childPid, 'SIGKILL');
+        } catch {
+          /* Ignore ESRCH. */
+        }
+      }
+    }
+  },
+);

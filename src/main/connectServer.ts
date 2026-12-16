@@ -12,10 +12,11 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { spawn, execFile, ChildProcess } from 'child_process';
+import { execFile, ChildProcess } from 'child_process';
 import { ZeroDepWsServer, WsClient } from './wsServer';
 import { StatsStore } from './statsStore';
 import { ConnectLiveSync } from './connectLiveSync';
+import { spawnWithParentDeathSig } from './processCleanup';
 import {
   createClockSync,
   createQueueCrdt,
@@ -339,7 +340,7 @@ export class ConnectServer {
   private startDiscovery() {
     // 1. mDNS via avahi-publish-service (if available)
     try {
-      this.avahiProc = spawn(
+      this.avahiProc = spawnWithParentDeathSig(
         'avahi-publish-service',
         [
           '-s',
@@ -351,7 +352,7 @@ export class ConnectServer {
           `name=${this.config.deviceName}`,
           'platform=desktop',
         ],
-        { stdio: 'ignore' }
+        { stdio: 'ignore', detached: false }
       );
       this.avahiProc.on('error', () => {
         this.avahiProc = null;

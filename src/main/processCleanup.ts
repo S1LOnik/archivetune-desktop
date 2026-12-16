@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -153,4 +154,81 @@ export function cleanupStaleMpvSockets(
   }
 
   return result;
+}
+
+const SETPRIV_CANDIDATES = ['/usr/bin/setpriv', '/bin/setpriv'] as const;
+let cachedSetprivPath: string | null | undefined;
+
+export interface ParentDeathSigOptions {
+  platform?: NodeJS.Platform;
+  setprivPath?: string | null;
+}
+
+export interface ResolvedSpawnCommand {
+  command: string;
+  args: string[];
+}
+
+/**
+ * Returns the cached path to `setpriv` on Linux, or `null` if unavailable.
+ */
+export function getDefaultSetprivPath(): string | null {
+  if (cachedSetprivPath !== undefined) return cachedSetprivPath;
+  for (const candidate of SETPRIV_CANDIDATES) {
+    try {
+      if (fs.existsSync(candidate)) {
+        cachedSetprivPath = candidate;
+        return cachedSetprivPath;
+      }
+    } catch {
+      /* Ignore fs errors and try next candidate. */
+    }
+  }
+  cachedSetprivPath = null;
+  return null;
+}
+
+/**
+ * Resolves a command and arguments to enable Linux kernel parent-death
+ * protection (`PR_SET_PDEATHSIG` -> `SIGKILL`) via `setpriv` when available.
+ * `setpriv` sets `PR_SET_PDEATHSIG` and `execve()`s the target directly so no
+ * extra wrapper process remains running.
+ */
+export function resolveSpawnWithParentDeathSig(
+  command: string,
+  args: readonly string[],
+  options: ParentDeathSigOptions = {},
+): ResolvedSpawnCommand {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'linux') {
+    return { command, args: [...args] };
+  }
+
+  const setprivPath =
+    options.setprivPath !== undefined ? options.setprivPath : getDefaultSetprivPath();
+  if (!setprivPath) {
+    return { command, args: [...args] };
+  }
+
+  return {
+    command: setprivPath,
+    args: ['--pdeathsig', 'KILL', '--', command, ...args],
+  };
+}
+
+/**
+ * Spawns a child process with Linux `PR_SET_PDEATHSIG` protection when
+ * available and always enforces `detached: false`.
+ */
+export function spawnWithParentDeathSig(
+  command: string,
+  args: readonly string[],
+  spawnOptions: SpawnOptions = {},
+  resolveOptions?: ParentDeathSigOptions,
+): ChildProcess {
+  const resolved = resolveSpawnWithParentDeathSig(command, args, resolveOptions);
+  return spawn(resolved.command, resolved.args, {
+    ...spawnOptions,
+    detached: false,
+  });
 }

@@ -1,10 +1,11 @@
 import { app, ipcMain } from 'electron';
-import { spawn, ChildProcess } from 'child_process';
+import { ChildProcess } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
 import { resetPlaybackAuth } from './spotifyPlaybackAuth';
 import { getDb, updateSettings } from './db';
+import { spawnWithParentDeathSig } from './processCleanup';
 
 let child: ChildProcess | null = null;
 let requestId = 0;
@@ -55,7 +56,11 @@ function start(): ChildProcess | null {
     lastError = 'The Rust Spotify audio engine is missing from this build.';
     return null;
   }
-  const proc = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: false });
+  const proc = spawnWithParentDeathSig(binary, [], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true,
+    detached: false,
+  });
   child = proc;
   const ended = () => {
     if (child !== proc) return;
