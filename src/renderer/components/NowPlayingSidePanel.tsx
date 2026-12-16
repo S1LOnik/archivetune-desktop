@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   NOW_PLAYING_PANEL_WIDTH,
+  computeCenteredScrollTop,
   resolveShellLayout,
 } from '../../shared/desktopShellLayout';
 import { resolvePlaybackDuration } from '../../shared/playerHelpers';
@@ -213,15 +214,28 @@ export default function NowPlayingSidePanel() {
     }
   }, [displayTrack?.id]);
 
+  const scrollLyricLineToCenter = (lineEl: HTMLElement | null, behavior: ScrollBehavior) => {
+    const container = lyricsContainerRef.current;
+    if (!container || !lineEl) return;
+    const containerRect = container.getBoundingClientRect();
+    const lineRect = lineEl.getBoundingClientRect();
+    const targetTop = computeCenteredScrollTop({
+      containerTop: containerRect.top,
+      containerHeight: container.clientHeight || containerRect.height,
+      containerScrollTop: container.scrollTop,
+      containerScrollHeight: container.scrollHeight,
+      itemTop: lineRect.top,
+      itemHeight: lineRect.height,
+    });
+    container.scrollTo({ top: targetTop, behavior });
+  };
+
   useEffect(() => {
     if (!panelOpen || activeTab !== 'lyrics' || activeLineIndex < 0) return;
     if (Date.now() < manualScrollUntilRef.current) return;
     const lineEl = lineRefs.current[activeLineIndex];
     if (!lineEl) return;
-    lineEl.scrollIntoView({
-      behavior: reducedMotion ? 'auto' : 'smooth',
-      block: 'center',
-    });
+    scrollLyricLineToCenter(lineEl, reducedMotion ? 'auto' : 'smooth');
   }, [activeLineIndex, activeTab, panelOpen, reducedMotion]);
 
   const handleLyricsUserScroll = () => {
@@ -234,15 +248,23 @@ export default function NowPlayingSidePanel() {
   const handleResyncLyrics = () => {
     manualScrollUntilRef.current = 0;
     setUserScrolledLyrics(false);
-    if (activeLineIndex >= 0 && lineRefs.current[activeLineIndex]) {
-      lineRefs.current[activeLineIndex]?.scrollIntoView({
-        behavior: reducedMotion ? 'auto' : 'smooth',
-        block: 'center',
-      });
+    if (activeLineIndex >= 0) {
+      scrollLyricLineToCenter(
+        lineRefs.current[activeLineIndex] ?? null,
+        reducedMotion ? 'auto' : 'smooth'
+      );
     }
   };
 
-  const handleSeekToLine = (lineTimeSec: number) => {
+  const handleSeekToLine = (lineTimeSec: number, lineIndex?: number) => {
+    manualScrollUntilRef.current = 0;
+    setUserScrolledLyrics(false);
+    if (typeof lineIndex === 'number') {
+      scrollLyricLineToCenter(
+        lineRefs.current[lineIndex] ?? null,
+        reducedMotion ? 'auto' : 'smooth'
+      );
+    }
     const targetSec = Math.max(0, lineTimeSec - (lyricsOffset || 0) / 1000);
     if (isRemoteControl && activeDevice) {
       setRemotePosSec(targetSec);
@@ -304,7 +326,7 @@ export default function NowPlayingSidePanel() {
           animate={{ width: NOW_PLAYING_PANEL_WIDTH, opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}
           transition={widthTransition}
-          className="now-playing-side-panel shrink-0 h-full overflow-hidden select-none"
+          className="now-playing-side-panel shrink-0 h-full overflow-clip select-none"
         >
           <motion.div
             initial={reducedMotion ? false : { x: 18, opacity: 0 }}
@@ -529,7 +551,7 @@ export default function NowPlayingSidePanel() {
             {/* Tab Content Area */}
             <div className="flex-1 min-h-0 flex flex-col px-4 pb-3">
               {activeTab === 'lyrics' && (
-                <div className="relative flex-1 min-h-0 flex flex-col rounded-2xl bg-surface-container/70 border border-outline-variant/30 overflow-hidden">
+                <div className="relative flex-1 min-h-0 flex flex-col rounded-2xl bg-surface-container/70 border border-outline-variant/30 overflow-clip">
                   {userScrolledLyrics && synced.length > 0 && (
                     <div className="absolute bottom-2.5 inset-x-0 flex justify-center z-10 pointer-events-none">
                       <button
@@ -558,6 +580,31 @@ export default function NowPlayingSidePanel() {
                         {synced.map((line, index) => {
                           const isCurrent = index === activeLineIndex;
                           const isPast = activeLineIndex >= 0 && index < activeLineIndex;
+                          const distance =
+                            activeLineIndex >= 0 ? Math.abs(index - activeLineIndex) : 0;
+
+                          let inactiveStateClass =
+                            'blur-none opacity-80 text-on-surface-variant hover:opacity-100';
+                          if (!isCurrent) {
+                            if (userScrolledLyrics || activeLineIndex < 0) {
+                              inactiveStateClass =
+                                'blur-none opacity-90 text-on-surface-variant hover:text-on-surface hover:opacity-100';
+                            } else if (distance === 1) {
+                              inactiveStateClass =
+                                'blur-[0.75px] opacity-70 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                            } else if (distance === 2) {
+                              inactiveStateClass =
+                                'blur-[1.25px] opacity-55 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                            } else {
+                              inactiveStateClass =
+                                'blur-[1.75px] opacity-40 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                            }
+                          }
+
+                          const transitionClass = reducedMotion
+                            ? ''
+                            : 'transition-[opacity,filter,color,font-size,background-color] duration-300 ease-out';
+
                           return (
                             <button
                               key={`${index}-${line.time}`}
@@ -565,16 +612,20 @@ export default function NowPlayingSidePanel() {
                                 lineRefs.current[index] = el;
                               }}
                               type="button"
-                              onClick={() => handleSeekToLine(line.time)}
-                              className={`w-full text-left rounded-xl px-2 py-1.5 transition-all duration-200 block ${
+                              onClick={() => handleSeekToLine(line.time, index)}
+                              className={`w-full text-left rounded-xl px-2.5 py-2 block ${transitionClass} ${
                                 isCurrent
-                                  ? 'bg-primary/12 text-on-surface font-bold scale-[1.01] origin-left'
-                                  : isPast
-                                    ? 'text-on-surface-variant/55 hover:text-on-surface-variant hover:bg-surface-container-high/40 font-medium'
-                                    : 'text-on-surface-variant/85 hover:text-on-surface hover:bg-surface-container-high/40 font-medium'
+                                  ? 'bg-primary/12 text-on-surface blur-none opacity-100'
+                                  : `hover:bg-surface-container-high/45 ${inactiveStateClass}`
                               }`}
                             >
-                              <span className="text-[13px] leading-relaxed block">
+                              <span
+                                className={`block ${transitionClass} ${
+                                  isCurrent
+                                    ? 'text-[19px] leading-snug font-bold tracking-[-0.01em]'
+                                    : 'text-[14.5px] leading-snug font-semibold'
+                                }`}
+                              >
                                 {lyricsWordByWord && line.words && line.words.length > 0
                                   ? line.words.map((word, wIdx) => {
                                       const wordActive =
@@ -592,7 +643,9 @@ export default function NowPlayingSidePanel() {
                                               ? 'text-primary font-extrabold'
                                               : wordPassed
                                                 ? 'text-on-surface'
-                                                : 'text-on-surface-variant/75'
+                                                : isCurrent
+                                                  ? 'text-on-surface/70'
+                                                  : 'text-on-surface-variant/80'
                                           }`}
                                         >
                                           {word.text}{' '}
@@ -657,7 +710,7 @@ export default function NowPlayingSidePanel() {
               )}
 
               {activeTab === 'upnext' && (
-                <div className="flex-1 min-h-0 flex flex-col rounded-2xl bg-surface-container/70 border border-outline-variant/30 overflow-hidden">
+                <div className="flex-1 min-h-0 flex flex-col rounded-2xl bg-surface-container/70 border border-outline-variant/30 overflow-clip">
                   <div className="px-3.5 py-2.5 border-b border-outline-variant/25 flex items-center justify-between shrink-0">
                     <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
                       Next in Queue ({upcomingTracks.length})

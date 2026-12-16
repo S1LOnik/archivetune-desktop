@@ -242,3 +242,46 @@ export function applyNowPlayingPanelToggle(
     outcome: 'insufficient-width',
   };
 }
+
+export interface CenteredScrollTopParams {
+  containerTop: number;
+  containerHeight: number;
+  containerScrollTop: number;
+  containerScrollHeight: number;
+  itemTop: number;
+  itemHeight: number;
+  biasRatio?: number;
+}
+
+/**
+ * Computes the clamped `scrollTop` for a scrollable container so that `item`
+ * sits at `biasRatio` (default 0.42, slightly above dead-center) within the viewport.
+ */
+export function computeCenteredScrollTop({
+  containerTop,
+  containerHeight,
+  containerScrollTop,
+  containerScrollHeight,
+  itemTop,
+  itemHeight,
+  biasRatio = 0.42,
+}: CenteredScrollTopParams): number {
+  if (
+    !Number.isFinite(containerTop) ||
+    !Number.isFinite(containerHeight) ||
+    !Number.isFinite(containerScrollTop) ||
+    !Number.isFinite(containerScrollHeight) ||
+    !Number.isFinite(itemTop) ||
+    !Number.isFinite(itemHeight) ||
+    containerHeight <= 0
+  ) {
+    return 0;
+  }
+
+  const ratio = Number.isFinite(biasRatio) ? biasRatio : 0.42;
+  const maxScroll = Math.max(0, containerScrollHeight - containerHeight);
+  const rawTarget =
+    containerScrollTop + (itemTop - containerTop) + itemHeight / 2 - containerHeight * ratio;
+
+  return Math.min(maxScroll, Math.max(0, rawTarget));
+}

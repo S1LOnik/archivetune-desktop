@@ -12,6 +12,7 @@ import {
   applyPlaybackAutoOpen,
   applySidebarToggle,
   canFitNowPlayingPanel,
+  computeCenteredScrollTop,
   resolveShellLayout,
 } from '../dist/shared/desktopShellLayout.js';
 
@@ -162,5 +163,54 @@ describe('desktopShellLayout', () => {
     assert.equal(toggled.outcome, 'opened');
     assert.equal(toggled.state.queueDrawerOpen, false);
     assert.equal(resolveShellLayout(toggled.state).nowPlayingPanelOpen, true);
+  });
+
+  it('computes centered scrollTop with biasRatio and clamps to [0, maxScroll]', () => {
+    // Default biasRatio = 0.42: item center at 320 (220 from containerTop 100),
+    // target viewport offset = 400 * 0.42 = 168 => scrollTop = 220 - 168 = 52
+    const biased = computeCenteredScrollTop({
+      containerTop: 100,
+      containerHeight: 400,
+      containerScrollTop: 0,
+      containerScrollHeight: 1200,
+      itemTop: 300,
+      itemHeight: 40,
+    });
+    assert.equal(Math.round(biased), 52);
+
+    // Explicit biasRatio = 0.5 (dead center)
+    const centered = computeCenteredScrollTop({
+      containerTop: 100,
+      containerHeight: 400,
+      containerScrollTop: 150,
+      containerScrollHeight: 1200,
+      itemTop: 360,
+      itemHeight: 40,
+      biasRatio: 0.5,
+    });
+    // 150 + (360 - 100) + 20 - 200 = 230
+    assert.equal(centered, 230);
+
+    // Clamps to 0 when item is near the top
+    const clampedTop = computeCenteredScrollTop({
+      containerTop: 100,
+      containerHeight: 400,
+      containerScrollTop: 0,
+      containerScrollHeight: 1200,
+      itemTop: 120,
+      itemHeight: 40,
+    });
+    assert.equal(clampedTop, 0);
+
+    // Clamps to maxScroll (1200 - 400 = 800) when item is near the bottom
+    const clampedBottom = computeCenteredScrollTop({
+      containerTop: 100,
+      containerHeight: 400,
+      containerScrollTop: 700,
+      containerScrollHeight: 1200,
+      itemTop: 450,
+      itemHeight: 40,
+    });
+    assert.equal(clampedBottom, 800);
   });
 });
