@@ -33,6 +33,7 @@ import { Track, useLibraryStore, useUIStore, usePlayerStore, useAccountsStore } 
 import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
 import { useConnectStore } from '../store/connectStore';
+import { useCardGlowStyle } from '../lib/color';
 import { ensureWasmLoaded } from '../lib/wasmVisualizer';
 import {
   generateMixesForYouPages,
@@ -88,57 +89,77 @@ interface DesktopWidgetGridProps {
   onPlayTile: (index: number) => void;
 }
 
+const DesktopWidgetTile = React.memo(function DesktopWidgetTile({
+  track,
+  index,
+  onPlayTile,
+}: {
+  track: Track;
+  index: number;
+  onPlayTile: (index: number) => void;
+}) {
+  const glowStyle = useCardGlowStyle(track.thumbnail);
+  const isSp = track.source === 'spotify' || track.id.startsWith('spotify:');
+
+  return (
+    <button
+      type="button"
+      onClick={() => onPlayTile(index)}
+      onContextMenu={(event) => openTrackContextMenu(event, track)}
+      title={`${track.title} — ${track.artist}`}
+      style={glowStyle}
+      data-has-glow={glowStyle ? 'true' : undefined}
+      className="home-widget-tile group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
+    >
+      <div className="home-widget-artwork relative aspect-square rounded-lg overflow-hidden bg-surface-container-highest">
+        {track.thumbnail ? (
+          <img
+            loading="lazy"
+            decoding="async"
+            src={track.thumbnail}
+            alt=""
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-2xl text-primary">♪</div>
+        )}
+        <span
+          className={`absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded uppercase backdrop-blur-md ${
+            isSp
+              ? 'bg-[#1DB954]/85 text-black'
+              : 'bg-black/70 text-red-300'
+          }`}
+        >
+          {isSp ? 'SP' : 'YT'}
+        </span>
+        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+          <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
+            <Play size={16} fill="currentColor" />
+          </div>
+        </div>
+      </div>
+      <div className="home-widget-tile-label mt-1.5 min-w-0">
+        <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
+        <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
+      </div>
+    </button>
+  );
+});
+
 function DesktopWidgetGrid({ tracks, columns, rows, keyPrefix, onPlayTile }: DesktopWidgetGridProps) {
   return (
     <div
-      className={`home-widget-grid grid w-full gap-2 sm:gap-3 ${WIDGET_GRID_COLUMNS[columns]}`}
+      className={`home-widget-grid overflow-visible grid w-full gap-2 sm:gap-3 ${WIDGET_GRID_COLUMNS[columns]}`}
       style={{ '--home-widget-rows': rows } as React.CSSProperties}
     >
-      {tracks.map((track, i) => {
-        const isSp = track.source === 'spotify' || track.id.startsWith('spotify:');
-        return (
-          <button
-            type="button"
-            key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
-            onClick={() => onPlayTile(i)}
-            onContextMenu={(event) => openTrackContextMenu(event, track)}
-            title={`${track.title} — ${track.artist}`}
-            className="home-widget-tile group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
-          >
-            <div className="home-widget-artwork relative aspect-square rounded-lg overflow-hidden bg-surface-container-highest">
-              {track.thumbnail ? (
-                <img
-                  loading="lazy"
-                  decoding="async"
-                  src={track.thumbnail}
-                  alt=""
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-2xl text-primary">♪</div>
-              )}
-              <span
-                className={`absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded uppercase backdrop-blur-md ${
-                  isSp
-                    ? 'bg-[#1DB954]/85 text-black'
-                    : 'bg-black/70 text-red-300'
-                }`}
-              >
-                {isSp ? 'SP' : 'YT'}
-              </span>
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
-                <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
-                  <Play size={16} fill="currentColor" />
-                </div>
-              </div>
-            </div>
-            <div className="home-widget-tile-label mt-1.5 min-w-0">
-              <p className="text-xs font-semibold text-on-surface truncate">{track.title}</p>
-              <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
-            </div>
-          </button>
-        );
-      })}
+      {tracks.map((track, i) => (
+        <DesktopWidgetTile
+          key={`${keyPrefix}-${track.source}-${track.id}-${i}`}
+          track={track}
+          index={i}
+          onPlayTile={onPlayTile}
+        />
+      ))}
     </div>
   );
 }

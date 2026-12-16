@@ -3,6 +3,96 @@ import { Loader2, Music2, Play } from 'lucide-react';
 import { usePlayerStore, type Track } from '../store';
 import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
+import { useCardGlowStyle } from '../lib/color';
+import {
+  createRafSelectionTracker,
+  normalizeWheelDelta,
+  resolveWheelGlideSpeed,
+  stepWheelGlide,
+  type SelectionTracker,
+} from '../../shared/featuredCarouselScroll';
+
+interface FeaturedCardProps {
+  track: Track;
+  virtualIndex: number;
+  realIndex: number;
+  isCurrent: boolean;
+  isLoading: boolean;
+  onPreview: (trackId: string | undefined, source: Track['source'] | undefined) => void;
+  onClearPreview: () => void;
+  onSelectCard: (virtualIndex: number, realIndex: number) => boolean;
+}
+
+const FeaturedCard = React.memo(function FeaturedCard({
+  track,
+  virtualIndex,
+  realIndex,
+  isCurrent,
+  isLoading,
+  onPreview,
+  onClearPreview,
+  onSelectCard,
+}: FeaturedCardProps) {
+  const glowStyle = useCardGlowStyle(track.thumbnail);
+  const isSpotify = track.source === 'spotify' || track.id.startsWith('spotify:');
+
+  return (
+    <button
+      type="button"
+      data-feature-index={virtualIndex}
+      data-track-id={track.id}
+      data-source={track.source}
+      data-has-glow={glowStyle ? 'true' : undefined}
+      style={glowStyle}
+      aria-busy={isLoading || undefined}
+      aria-current={isCurrent ? 'true' : undefined}
+      tabIndex={isCurrent ? 0 : -1}
+      aria-label={`Play ${track.title}, ${track.artist}`}
+      onMouseEnter={() => onPreview(track.id, track.source)}
+      onMouseLeave={onClearPreview}
+      onContextMenu={(event) => {
+        onClearPreview();
+        openTrackContextMenu(event, track);
+      }}
+      onClick={(event) => {
+        if (!onSelectCard(virtualIndex, realIndex)) {
+          event.preventDefault();
+        }
+      }}
+      className="featured-track"
+    >
+      {track.thumbnail ? (
+        <img
+          src={track.thumbnail}
+          alt=""
+          draggable={false}
+          decoding="async"
+          loading="eager"
+        />
+      ) : (
+        <span className="featured-placeholder">
+          <Music2 size={36} />
+        </span>
+      )}
+      <span className="featured-shade" />
+
+      {/* Visible source badge with moderate frosted glass */}
+      {isSpotify ? (
+        <span className="featured-source-badge featured-source-spotify">Spotify</span>
+      ) : (
+        <span className="featured-source-badge featured-source-yt">YouTube</span>
+      )}
+
+      <span className="featured-play">
+        {isLoading ? <Loader2 size={19} className="animate-spin playback-spinner" /> : <Play size={19} fill="currentColor" />}
+      </span>
+      <span className="featured-copy">
+        <span className="featured-title">{track.title}</span>
+        <span className="featured-artist">{track.artist}</span>
+      </span>
+    </button>
+  );
+});
 
 interface Props {
   tracks: Track[];
@@ -62,8 +152,23 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
     positions: Array<{ x: number; time: number }>;
   } | null>(null);
   const dragged = useRef(false);
-  const wheelTimer = useRef<number>();
-  const lastWheel = useRef<{ time: number; velocity: number } | null>(null);
+  const wheelGlide = useRef<{
+    active: boolean;
+    pos: number;
+    target: number;
+    speed: number;
+    lastEventTime: number;
+    raf: number | null;
+    idleTimer: number | undefined;
+  }>({
+    active: false,
+    pos: 0,
+    target: 0,
+    speed: 20,
+    lastEventTime: 0,
+    raf: null,
+    idleTimer: undefined,
+  });
   const previewTimer = useRef<number>();
   const previewPending = useRef(false);
 
@@ -119,6 +224,17 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       cancelAnimationFrame(animRaf.current);
       animRaf.current = null;
     }
+  }, []);
+
+  const stopWheelGlide = useCallback(() => {
+    const glide = wheelGlide.current;
+    glide.active = false;
+    if (glide.raf !== null) {
+      cancelAnimationFrame(glide.raf);
+      glide.raf = null;
+    }
+    window.clearTimeout(glide.idleTimer);
+    glide.idleTimer = undefined;
   }, []);
 
   // Seamless cyclic boundary wrapping (returns scroll shift amount in px)
@@ -179,10 +295,10 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
   }, [findNearestVirtualToScroll]);
 
   // Smoothly scale central card slightly larger and scale neighboring cards based on distance
-  const updateCardScales = useCallback(() => {
+  const updateCardScales = useCallback((knownScroll?: number) => {
     const list = rail.current;
     if (!list || list.children.length === 0) return;
-    const scroll = list.scrollLeft;
+    const scroll = knownScroll ?? list.scrollLeft;
     if (scroll === lastPaintedScroll.current) return;
     lastPaintedScroll.current = scroll;
     const { width, step, firstCenter } = geometry.current;
@@ -210,6 +326,33 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
     scaledCards.current = nextScaled;
   }, [reducedMotion]);
 
+  const applySelectionIndices = useCallback(
+    (real: number, virtualIndex: number) => {
+      if (count === 0) return;
+      requestedVirtual.current = virtualIndex;
+      selectedTrackId.current = tracksRef.current[real]?.id;
+      setSelectedVirtual((previous) => (previous === virtualIndex ? previous : virtualIndex));
+      setSelectedReal((previous) => (previous === real ? previous : real));
+    },
+    [count]
+  );
+
+  const applySelectionRef = useRef(applySelectionIndices);
+  applySelectionRef.current = applySelectionIndices;
+
+  const selectionTrackerRef = useRef<SelectionTracker | null>(null);
+  if (!selectionTrackerRef.current) {
+    selectionTrackerRef.current = createRafSelectionTracker((real, virtualIndex) => {
+      applySelectionRef.current(real, virtualIndex);
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      selectionTrackerRef.current?.dispose();
+    };
+  }, []);
+
   const applyInput = useCallback(() => {
     if (inputRaf.current !== null) cancelAnimationFrame(inputRaf.current);
     inputRaf.current = null;
@@ -219,8 +362,10 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
     if (!list || position === null) return;
     const shift = wrapBoundary(position);
     if (gesture.current) gesture.current.startScrollLeft += shift;
-    updateCardScales();
-  }, [updateCardScales, wrapBoundary]);
+    const resolvedPos = position + shift;
+    updateCardScales(resolvedPos);
+    selectionTrackerRef.current?.schedule(findNearestVirtualToScroll(resolvedPos), count);
+  }, [count, findNearestVirtualToScroll, updateCardScales, wrapBoundary]);
 
   const queueInput = useCallback((position: number) => {
     pendingScroll.current = position;
@@ -230,11 +375,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
   const updateSelectionByVirtual = useCallback(
     (virtualIndex: number) => {
       if (count === 0) return;
-      const real = ((virtualIndex % count) + count) % count;
-      setSelectedVirtual((previous) => previous === virtualIndex ? previous : virtualIndex);
-      requestedVirtual.current = virtualIndex;
-      selectedTrackId.current = tracksRef.current[real]?.id;
-      setSelectedReal(real);
+      selectionTrackerRef.current?.syncNow(virtualIndex, count);
     },
     [count]
   );
@@ -253,10 +394,11 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       if (reducedMotion) {
         delete list.dataset.scrolling;
         if (list.children[targetVirtual]) {
-          list.scrollLeft = scrollAt(targetVirtual);
-          wrapBoundary();
-          updateCardScales();
-          updateSelectionByVirtual(nearestVirtualIndex());
+          const targetPos = scrollAt(targetVirtual);
+          const shift = wrapBoundary(targetPos);
+          const settledPos = targetPos + shift;
+          updateCardScales(settledPos);
+          updateSelectionByVirtual(findNearestVirtualToScroll(settledPos));
         }
         return;
       }
@@ -291,7 +433,8 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
         position += shift;
         targetScroll += shift;
 
-        updateCardScales();
+        updateCardScales(position);
+        selectionTrackerRef.current?.schedule(findNearestVirtualToScroll(position), count);
 
         if (Math.abs(targetScroll - position) < 0.65 && Math.abs(velocity) < 0.3) settledFrames++;
         else settledFrames = 0;
@@ -299,11 +442,11 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
         // Keep the spring responsive during long keyboard bursts and wheel flicks.
         // The time limit also prevents scroll rounding from leaving the animation stuck.
         if (settledFrames >= 3 || now - startedAt >= 1400) {
-          curList.scrollLeft = targetScroll;
-          wrapBoundary();
-          updateCardScales();
+          const finalShift = wrapBoundary(targetScroll);
+          const settledPos = targetScroll + finalShift;
+          updateCardScales(settledPos);
           delete curList.dataset.scrolling;
-          updateSelectionByVirtual(nearestVirtualIndex());
+          updateSelectionByVirtual(findNearestVirtualToScroll(settledPos));
           animRaf.current = null;
         } else {
           animRaf.current = requestAnimationFrame(tick);
@@ -312,7 +455,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
 
       animRaf.current = requestAnimationFrame(tick);
     },
-    [reducedMotion, stiffness, damping, nearestVirtualIndex, scrollAt, stopAnimation, updateCardScales, updateSelectionByVirtual, wrapBoundary]
+    [count, findNearestVirtualToScroll, reducedMotion, stiffness, damping, scrollAt, stopAnimation, updateCardScales, updateSelectionByVirtual, wrapBoundary]
   );
 
   // Smooth momentum deceleration transitioning seamlessly into the spring snap
@@ -334,19 +477,22 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       const maxVelocity = 30;
       velocity = Math.max(-maxVelocity, Math.min(maxVelocity, velocity));
 
+      let position = list.scrollLeft;
       let lastFrame = performance.now();
       const tick = (now: number) => {
         if (!rail.current) return;
-        const curList = rail.current;
         const dt = Math.min(2, Math.max(0.25, (now - lastFrame) / 16.667));
         lastFrame = now;
         velocity *= Math.pow(friction, dt);
-        wrapBoundary(curList.scrollLeft + velocity * dt);
-        updateCardScales();
+        const nextPos = position + velocity * dt;
+        const shift = wrapBoundary(nextPos);
+        position = nextPos + shift;
+        updateCardScales(position);
+        selectionTrackerRef.current?.schedule(findNearestVirtualToScroll(position), count);
 
         // When momentum decelerates to a gentle speed, hand over to spring snap
         if (Math.abs(velocity) <= 1.8) {
-          const predictedScroll = curList.scrollLeft + velocity * (friction / (1 - friction));
+          const predictedScroll = position + velocity * (friction / (1 - friction));
           const targetVirtual = findNearestVirtualToScroll(predictedScroll);
           startSpringSnap(velocity, targetVirtual);
         } else {
@@ -356,7 +502,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
 
       animRaf.current = requestAnimationFrame(tick);
     },
-    [findNearestVirtualToScroll, friction, reducedMotion, startSpringSnap, stopAnimation, updateCardScales, wrapBoundary]
+    [count, findNearestVirtualToScroll, friction, reducedMotion, startSpringSnap, stopAnimation, updateCardScales, wrapBoundary]
   );
 
   // Scroll to a specific virtual card with optional spring animation
@@ -367,17 +513,20 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       requestedVirtual.current = null;
       const target = Math.max(0, Math.min(virtualIndex, list.children.length - 1));
       if (!smooth || reducedMotion) {
+        stopWheelGlide();
         stopAnimation();
         delete list.dataset.scrolling;
-        list.scrollLeft = scrollAt(target);
-        wrapBoundary();
-        updateSelectionByVirtual(nearestVirtualIndex());
-        updateCardScales();
+        const targetPos = scrollAt(target);
+        const shift = wrapBoundary(targetPos);
+        const settledPos = targetPos + shift;
+        updateSelectionByVirtual(findNearestVirtualToScroll(settledPos));
+        updateCardScales(settledPos);
       } else {
+        stopWheelGlide();
         startSpringSnap(0, target);
       }
     },
-    [reducedMotion, scrollAt, startSpringSnap, stopAnimation, updateCardScales, updateSelectionByVirtual, wrapBoundary]
+    [findNearestVirtualToScroll, reducedMotion, scrollAt, startSpringSnap, stopAnimation, stopWheelGlide, updateCardScales, updateSelectionByVirtual, wrapBoundary]
   );
 
   // Preserve selected track across data updates
@@ -416,24 +565,77 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       event.preventDefault();
       requestedVirtual.current = null;
       stopAnimation();
+      if (inputRaf.current !== null) {
+        cancelAnimationFrame(inputRaf.current);
+        inputRaf.current = null;
+      }
+
+      const delta = normalizeWheelDelta(event.deltaX, event.deltaY, event.deltaMode, geometry.current.width);
+      if (delta === 0) return;
+
       if (list.dataset.scrolling !== 'wheel') list.dataset.scrolling = 'wheel';
 
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? geometry.current.width : 1;
-      const delta = (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) * unit;
+      const glide = wheelGlide.current;
       const now = performance.now();
-      const elapsed = lastWheel.current ? Math.max(1, now - lastWheel.current.time) : 0;
-      const velocity = elapsed ? delta / elapsed : 0;
-      lastWheel.current = { time: now, velocity };
-      queueInput((pendingScroll.current ?? list.scrollLeft) + delta);
+      const elapsed = glide.lastEventTime > 0 ? now - glide.lastEventTime : 0;
+      glide.lastEventTime = now;
 
-      window.clearTimeout(wheelTimer.current);
-      wheelTimer.current = window.setTimeout(() => {
-        applyInput();
-        const wheelVelocity = lastWheel.current?.velocity || 0;
-        lastWheel.current = null;
-        if (Math.abs(wheelVelocity) > 0.0005) startMomentum(-wheelVelocity);
-        else startSpringSnap(0);
-      }, 90);
+      if (!glide.active) {
+        const startPos = pendingScroll.current ?? list.scrollLeft;
+        pendingScroll.current = null;
+        glide.active = true;
+        glide.pos = startPos;
+        glide.target = startPos;
+      }
+
+      let nextTarget = glide.target + delta;
+      if (!isCyclic) {
+        nextTarget = Math.max(0, Math.min(geometry.current.maxScroll, nextTarget));
+      }
+      glide.target = nextTarget;
+      glide.speed = resolveWheelGlideSpeed(event.deltaX, event.deltaMode, delta, elapsed);
+
+      if (reducedMotion) {
+        const shift = wrapBoundary(glide.target);
+        glide.pos = glide.target + shift;
+        glide.target = glide.pos;
+        updateCardScales(glide.pos);
+        selectionTrackerRef.current?.schedule(findNearestVirtualToScroll(glide.pos), count);
+      } else if (glide.raf === null) {
+        let lastFrame = now;
+        const tick = (frameNow: number) => {
+          const curList = rail.current;
+          if (!curList || !glide.active) {
+            glide.raf = null;
+            return;
+          }
+          const dtMs = frameNow - lastFrame;
+          lastFrame = frameNow;
+          const stepResult = stepWheelGlide(glide.pos, glide.target, dtMs, glide.speed);
+          const shift = wrapBoundary(stepResult.position);
+          glide.pos = stepResult.position + shift;
+          glide.target += shift;
+          updateCardScales(glide.pos);
+          selectionTrackerRef.current?.schedule(findNearestVirtualToScroll(glide.pos), count);
+
+          if (stepResult.settled) {
+            glide.raf = null;
+          } else {
+            glide.raf = requestAnimationFrame(tick);
+          }
+        };
+        glide.raf = requestAnimationFrame(tick);
+      }
+
+      window.clearTimeout(glide.idleTimer);
+      const idleDelay = glide.speed >= 40 ? 110 : 170;
+      glide.idleTimer = window.setTimeout(() => {
+        const remaining = glide.target - glide.pos;
+        const handoffVelocity = Math.max(-22, Math.min(22, (remaining * glide.speed) / 60));
+        const targetVirtual = findNearestVirtualToScroll(glide.target);
+        stopWheelGlide();
+        startSpringSnap(handoffVelocity, targetVirtual);
+      }, idleDelay);
     };
 
     const onPointerMove = (clientX: number, clientY: number) => {
@@ -515,8 +717,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       window.removeEventListener('touchend', onPointerRelease);
       window.removeEventListener('touchcancel', onPointerRelease);
       window.removeEventListener('blur', onPointerRelease);
-      window.clearTimeout(wheelTimer.current);
-      lastWheel.current = null;
+      stopWheelGlide();
       stopAnimation();
       if (inputRaf.current !== null) cancelAnimationFrame(inputRaf.current);
       inputRaf.current = null;
@@ -527,15 +728,18 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       }
       delete list.dataset.scrolling;
     };
-  }, [applyInput, count, queueInput, startMomentum, startSpringSnap, stopAnimation]);
+  }, [applyInput, count, findNearestVirtualToScroll, isCyclic, queueInput, reducedMotion, startMomentum, startSpringSnap, stopAnimation, stopWheelGlide, updateCardScales, wrapBoundary]);
 
   const onScroll = () => {
     if (rail.current?.dataset.scrolling || scrollRaf.current !== null) return;
     scrollRaf.current = requestAnimationFrame(() => {
       scrollRaf.current = null;
-      if (rail.current?.dataset.scrolling) return;
+      const list = rail.current;
+      if (!list || list.dataset.scrolling) return;
       wrapBoundary();
-      updateCardScales();
+      const pos = list.scrollLeft;
+      updateCardScales(pos);
+      selectionTrackerRef.current?.schedule(findNearestVirtualToScroll(pos), count);
     });
   };
 
@@ -553,6 +757,20 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
     scrollToVirtual(nextVirtual, true);
     requestedVirtual.current = nextVirtual;
   };
+
+  const handleSelectCard = useCallback(
+    (virtualIndex: number, realIndex: number): boolean => {
+      if (dragged.current) return false;
+      clearPreview();
+      const list = rail.current;
+      const offset = list ? scrollAt(virtualIndex) - list.scrollLeft : 0;
+      if (Math.abs(offset) > 1) scrollToVirtual(virtualIndex, true);
+      else updateSelectionByVirtual(virtualIndex);
+      onPlay(realIndex);
+      return true;
+    },
+    [clearPreview, onPlay, scrollAt, scrollToVirtual, updateSelectionByVirtual]
+  );
 
   if (!tracks.length) return null;
 
@@ -586,8 +804,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
           if (event.button !== 0 || !rail.current) return;
           applyInput();
           requestedVirtual.current = null;
-          window.clearTimeout(wheelTimer.current);
-          lastWheel.current = null;
+          stopWheelGlide();
           stopAnimation();
           dragged.current = false;
           const now = performance.now();
@@ -602,8 +819,7 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
           if (!rail.current || event.touches.length === 0) return;
           applyInput();
           requestedVirtual.current = null;
-          window.clearTimeout(wheelTimer.current);
-          lastWheel.current = null;
+          stopWheelGlide();
           stopAnimation();
           dragged.current = false;
           const touch = event.touches[0];
@@ -635,70 +851,21 @@ export default React.memo(function FeaturedCarousel({ tracks, onPlay, source }: 
       >
         {virtualTracks.map((track, virtualIndex) => {
           const realIndex = count > 0 ? virtualIndex % count : 0;
-          const isLoading = virtualIndex === selectedVirtual && loadingTrackId === track.id;
-          const isSpotify = track.source === 'spotify' || track.id.startsWith('spotify:');
+          const isCurrent = virtualIndex === selectedVirtual;
+          const isLoading = isCurrent && loadingTrackId === track.id;
 
           return (
-            <button
-              type="button"
+            <FeaturedCard
               key={`${track.id}-${virtualIndex}`}
-              data-feature-index={virtualIndex}
-              data-track-id={track.id}
-              data-source={track.source}
-              aria-busy={isLoading || undefined}
-              aria-current={virtualIndex === selectedVirtual ? 'true' : undefined}
-              tabIndex={virtualIndex === selectedVirtual ? 0 : -1}
-              aria-label={`Play ${track.title}, ${track.artist}`}
-              onMouseEnter={() => schedulePreview(track.id, track.source)}
-              onMouseLeave={clearPreview}
-              onContextMenu={(event) => {
-                clearPreview();
-                openTrackContextMenu(event, track);
-              }}
-              onClick={(event) => {
-                if (dragged.current) {
-                  event.preventDefault();
-                  return;
-                }
-                clearPreview();
-                const list = rail.current;
-                const offset = list ? scrollAt(virtualIndex) - list.scrollLeft : 0;
-                if (Math.abs(offset) > 1) scrollToVirtual(virtualIndex, true);
-                else updateSelectionByVirtual(virtualIndex);
-                onPlay(realIndex);
-              }}
-              className="featured-track"
-            >
-              {track.thumbnail ? (
-                <img
-                  src={track.thumbnail}
-                  alt=""
-                  draggable={false}
-                  decoding="async"
-                  loading={Math.abs(virtualIndex - selectedVirtual) > 4 ? 'lazy' : 'eager'}
-                />
-              ) : (
-                <span className="featured-placeholder">
-                  <Music2 size={36} />
-                </span>
-              )}
-              <span className="featured-shade" />
-
-              {/* Visible source badge with moderate frosted glass */}
-              {isSpotify ? (
-                <span className="featured-source-badge featured-source-spotify">Spotify</span>
-              ) : (
-                <span className="featured-source-badge featured-source-yt">YouTube</span>
-              )}
-
-              <span className="featured-play">
-                {isLoading ? <Loader2 size={19} className="animate-spin playback-spinner" /> : <Play size={19} fill="currentColor" />}
-              </span>
-              <span className="featured-copy">
-                <span className="featured-title">{track.title}</span>
-                <span className="featured-artist">{track.artist}</span>
-              </span>
-            </button>
+              track={track}
+              virtualIndex={virtualIndex}
+              realIndex={realIndex}
+              isCurrent={isCurrent}
+              isLoading={isLoading}
+              onPreview={schedulePreview}
+              onClearPreview={clearPreview}
+              onSelectCard={handleSelectCard}
+            />
           );
         })}
       </div>
