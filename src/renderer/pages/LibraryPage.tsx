@@ -37,6 +37,15 @@ import {
   Track,
   PlaylistItem,
 } from '../store';
+import {
+  filterLibraryPlaylists,
+  filterLibraryTracks,
+  getPlaylistSourceLabel,
+  getPlaylistTrackCount,
+  sanitizeArray,
+  sanitizePlaylists,
+  sanitizeTracks,
+} from '../lib/libraryResilience';
 import { usePlayer } from '../lib/usePlayer';
 import TrackRow from '../components/TrackRow';
 import LibraryTrackList from '../components/LibraryTrackList';
@@ -55,12 +64,20 @@ type MainTab =
 
 export default function LibraryPage() {
   const navigate = useNavigate();
-  const { tracks, savedTracks, directories, scanning, addDirectory, setTracks, setScanning } = useLibraryStore();
   const {
-    likedSongs,
-    playlists,
-    history,
-    blockedArtists,
+    tracks: rawTracks,
+    savedTracks: rawSavedTracks,
+    directories: rawDirectories,
+    scanning,
+    addDirectory,
+    setTracks,
+    setScanning,
+  } = useLibraryStore();
+  const {
+    likedSongs: rawLikedSongs,
+    playlists: rawPlaylists,
+    history: rawHistory,
+    blockedArtists: rawBlockedArtists,
     savePlaylist,
     deletePlaylist,
     toggleBlockArtist,
@@ -75,6 +92,13 @@ export default function LibraryPage() {
     toggleBlockArtist: state.toggleBlockArtist,
     upsertLikedSongs: state.upsertLikedSongs,
   })));
+  const tracks = useMemo(() => sanitizeTracks(rawTracks), [rawTracks]);
+  const savedTracks = useMemo(() => sanitizeTracks(rawSavedTracks), [rawSavedTracks]);
+  const directories = useMemo(() => sanitizeArray(rawDirectories), [rawDirectories]);
+  const likedSongs = useMemo(() => sanitizeTracks(rawLikedSongs), [rawLikedSongs]);
+  const playlists = useMemo(() => sanitizePlaylists(rawPlaylists), [rawPlaylists]);
+  const history = useMemo(() => sanitizeTracks(rawHistory), [rawHistory]);
+  const blockedArtists = useMemo(() => sanitizeArray(rawBlockedArtists), [rawBlockedArtists]);
   const { spotifyConnected, ytmConnected, scConnected, syncingAll, syncAllPlatforms } = useAccountsStore();
   const { setTagEditorTrack, pushToast } = useUIStore();
   const { playFromQueue } = usePlayer();
@@ -120,8 +144,9 @@ export default function LibraryPage() {
   const [scLoading, setScLoading] = useState(false);
 
   const healthTracks = useMemo(() => [
-    ...likedSongs, ...tracks, ...savedTracks, ...playlists.flatMap(p => p.tracks ?? []),
-    ...spTracks, ...ytmTracks, ...scTracks, ...(spSelectedPlTracks?.tracks ?? []),
+    ...likedSongs, ...tracks, ...savedTracks, ...playlists.flatMap((p) => p.tracks ?? []),
+    ...sanitizeTracks(spTracks), ...sanitizeTracks(ytmTracks), ...sanitizeTracks(scTracks),
+    ...sanitizeTracks(spSelectedPlTracks?.tracks),
   ], [likedSongs, tracks, savedTracks, playlists, spTracks, ytmTracks, scTracks, spSelectedPlTracks]);
 
   const scanDirectory = useCallback(
@@ -350,16 +375,7 @@ export default function LibraryPage() {
   }, [activeTab, spSubTab, ytmSubTab, scSubTab, scGenre, loadSpotifyTab, loadYtmTab, loadSoundCloudTab]);
 
   const filterTracks = useCallback(
-    (list: Track[]) => {
-      if (!filterQuery.trim()) return list;
-      const q = filterQuery.toLowerCase();
-      return list.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.artist.toLowerCase().includes(q) ||
-          (t.album || '').toLowerCase().includes(q)
-      );
-    },
+    (list: Track[]) => filterLibraryTracks(list, filterQuery),
     [filterQuery]
   );
 
@@ -370,14 +386,14 @@ export default function LibraryPage() {
 
   // Lazy-load remote tracks when a synced Spotify or YouTube Music playlist is opened in Unified Playlists
   useEffect(() => {
-    if (!selectedPlaylist || selectedPlaylist.tracks.length > 0) return;
+    if (!selectedPlaylist || (selectedPlaylist.tracks?.length ?? 0) > 0) return;
     let cancelled = false;
     const fetchRemotePlaylistTracks = async () => {
       if (selectedPlaylist.source === 'spotify') {
         setSelectedPlaylistLoading(true);
         try {
-          const rawId = selectedPlaylist.externalId || selectedPlaylist.id.replace(/^sp_pl_/, '');
-          const loaded = (await window.electronAPI?.spotify?.getPlaylistTracks(rawId)) ?? [];
+          const rawId = selectedPlaylist.externalId || (selectedPlaylist.id || '').replace(/^sp_pl_/, '');
+          const loaded = sanitizeTracks((await window.electronAPI?.spotify?.getPlaylistTracks(rawId)) ?? []);
           if (!cancelled && loaded.length > 0) {
             savePlaylist({
               ...selectedPlaylist,
@@ -392,13 +408,14 @@ export default function LibraryPage() {
       } else if (selectedPlaylist.source === 'youtube') {
         setSelectedPlaylistLoading(true);
         try {
-          const rawId = selectedPlaylist.externalId || selectedPlaylist.id.replace(/^yt_pl_/, '');
+          const rawId = selectedPlaylist.externalId || (selectedPlaylist.id || '').replace(/^yt_pl_/, '');
           const plData = await window.electronAPI?.ytmusic?.getPlaylist(rawId);
-          if (!cancelled && plData?.tracks && plData.tracks.length > 0) {
+          const loaded = sanitizeTracks(plData?.tracks);
+          if (!cancelled && loaded.length > 0) {
             savePlaylist({
               ...selectedPlaylist,
-              tracks: plData.tracks,
-              trackCount: plData.tracks.length,
+              tracks: loaded,
+              trackCount: loaded.length,
               updatedAt: Date.now(),
             });
           }
@@ -411,7 +428,7 @@ export default function LibraryPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPlaylist?.id, selectedPlaylist?.tracks.length]);
+  }, [selectedPlaylist?.id, selectedPlaylist?.tracks?.length]);
 
   const allTags = useMemo(() => {
     const s = new Set<string>();
@@ -421,20 +438,10 @@ export default function LibraryPage() {
     return Array.from(s);
   }, [playlists]);
 
-  const filteredPlaylists = useMemo(() => {
-    let list = playlists;
-    if (playlistSourceFilter !== 'all') {
-      list = list.filter((p) => p.source === playlistSourceFilter);
-    }
-    if (selectedTag !== 'all') {
-      list = list.filter((p) => p.tags?.includes(selectedTag));
-    }
-    if (filterQuery.trim()) {
-      const q = filterQuery.toLowerCase();
-      list = list.filter((p) => p.name.toLowerCase().includes(q));
-    }
-    return list;
-  }, [playlists, playlistSourceFilter, selectedTag, filterQuery]);
+  const filteredPlaylists = useMemo(
+    () => filterLibraryPlaylists(playlists, playlistSourceFilter, selectedTag, filterQuery),
+    [playlists, playlistSourceFilter, selectedTag, filterQuery]
+  );
 
   const activeTrackList = useMemo(() => {
     if (activeTab === 'liked') {
@@ -489,7 +496,10 @@ export default function LibraryPage() {
         setImportUrlValue('');
         setShowImportUrl(false);
         setSelectedPlaylistId(res.playlist.id);
-        pushToast(`Imported "${res.playlist.name}" (${trackCount(res.playlist.tracks.length)})`, 'success');
+        pushToast(
+          `Imported "${res.playlist.name || 'Playlist'}" (${trackCount(getPlaylistTrackCount(res.playlist))})`,
+          'success'
+        );
       } else {
         pushToast(res?.error || 'Failed to import playlist', 'error');
       }
@@ -883,12 +893,12 @@ export default function LibraryPage() {
                   </button>
                   <h2 className="text-lg font-black text-on-surface">{selectedPlaylist.name}</h2>
                   <p className="text-xs text-on-surface-variant">
-                    {trackCount(selectedPlaylist.tracks.length)} • Source: {selectedPlaylist.source}
+                    {trackCount(selectedPlaylist.tracks?.length ?? 0)} • Source: {getPlaylistSourceLabel(selectedPlaylist)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => handlePlayList(selectedPlaylist.tracks)}
+                    onClick={() => handlePlayList(selectedPlaylist.tracks ?? [])}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
                   >
                     <Play size={14} fill="currentColor" /> Play
@@ -921,7 +931,7 @@ export default function LibraryPage() {
               {selectedPlaylistLoading ? (
                 <div className="py-12 text-center text-sm text-on-surface-variant flex items-center justify-center gap-2">
                   <Loader2 size={18} className="animate-spin text-primary" />
-                  <span>Loading playlist tracks from {selectedPlaylist.source.toUpperCase()}…</span>
+                  <span>Loading playlist tracks from {getPlaylistSourceLabel(selectedPlaylist, 'remote').toUpperCase()}…</span>
                 </div>
               ) : (
                 <LibraryTrackList key={selectedPlaylist.id} tracks={activeTrackList} />
@@ -946,7 +956,7 @@ export default function LibraryPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-on-surface truncate">{pl.name}</p>
                       <p className="text-[11px] text-on-surface-variant">
-                        {trackCount(pl.tracks.length || pl.trackCount || 0)} • {pl.source.toUpperCase()}
+                        {trackCount(getPlaylistTrackCount(pl))} • {getPlaylistSourceLabel(pl).toUpperCase()}
                       </p>
                       {pl.tags && pl.tags.length > 0 && (
                         <div className="flex gap-1 mt-1 flex-wrap">
@@ -1113,14 +1123,14 @@ export default function LibraryPage() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                    {spPlaylists.map((pl: any) => (
+                    {sanitizeArray(spPlaylists).map((pl: any, idx: number) => (
                       <button
-                        key={pl.id}
+                        key={pl.id || idx}
                         onClick={async () => {
                           setSpLoading(true);
                           try {
-                            const pts = (await window.electronAPI?.spotify?.getPlaylistTracks(pl.id)) ?? [];
-                            setSpSelectedPlTracks({ title: pl.name, tracks: pts });
+                            const pts = sanitizeTracks((await window.electronAPI?.spotify?.getPlaylistTracks(pl.id)) ?? []);
+                            setSpSelectedPlTracks({ title: pl.name || 'Playlist', tracks: pts });
                           } finally {
                             setSpLoading(false);
                           }
@@ -1142,10 +1152,10 @@ export default function LibraryPage() {
                 )
               ) : spSubTab === 'albums' ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                  {spAlbums.map((alb: any) => (
+                  {sanitizeArray(spAlbums).map((alb: any, idx: number) => (
                     <div
-                      key={alb.id}
-                      onClick={() => navigate(`/album/${encodeURIComponent(`${alb.artist} ${alb.title}`)}`)}
+                      key={alb.id || idx}
+                      onClick={() => navigate(`/album/${encodeURIComponent(`${alb.artist || ''} ${alb.title || ''}`.trim())}`)}
                       className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer space-y-2"
                     >
                       <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest flex items-center justify-center">
@@ -1162,10 +1172,10 @@ export default function LibraryPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-                  {spArtists.map((art: any) => (
+                  {sanitizeArray(spArtists).map((art: any, idx: number) => (
                     <div
-                      key={art.id}
-                      onClick={() => navigate(`/artist/${encodeURIComponent(art.name)}`)}
+                      key={art.id || idx}
+                      onClick={() => navigate(`/artist/${encodeURIComponent(art.name || 'Unknown Artist')}`)}
                       className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer text-center space-y-2"
                     >
                       <div className="w-16 h-16 mx-auto rounded-full overflow-hidden bg-surface-container-highest flex items-center justify-center">

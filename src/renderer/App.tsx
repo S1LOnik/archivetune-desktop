@@ -1,6 +1,6 @@
 import type { LyricsFetchResult } from './types/electron';
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInterfaceMotion } from './lib/useInterfaceMotion';
@@ -20,16 +20,17 @@ import ToastContainer from './components/ToastContainer';
 import HomePage from './pages/HomePage';
 import NowPlayingOverlay from './components/NowPlayingOverlay';
 import ModalErrorBoundary from './components/ModalErrorBoundary';
-const ExplorePage = lazy(() => import('./pages/ExplorePage'));
-const AlbumPage = lazy(() => import('./pages/AlbumPage'));
-const ArtistPage = lazy(() => import('./pages/ArtistPage'));
-const PlaylistDetailPage = lazy(() => import('./pages/PlaylistDetailPage'));
-const SearchPage = lazy(() => import('./pages/SearchPage'));
-const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage'));
-const LibraryPage = lazy(() => import('./pages/LibraryPage'));
-const TogetherPage = lazy(() => import('./pages/TogetherPage'));
-const StatsPage = lazy(() => import('./pages/StatsPage'));
-const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+import RouteErrorBoundary from './components/RouteErrorBoundary';
+import ExplorePage from './pages/ExplorePage';
+import AlbumPage from './pages/AlbumPage';
+import ArtistPage from './pages/ArtistPage';
+import PlaylistDetailPage from './pages/PlaylistDetailPage';
+import SearchPage from './pages/SearchPage';
+import IntegrationsPage from './pages/IntegrationsPage';
+import LibraryPage from './pages/LibraryPage';
+import TogetherPage from './pages/TogetherPage';
+import StatsPage from './pages/StatsPage';
+import SettingsPage from './pages/SettingsPage';
 import {
   useUIStore,
   usePlayerStore,
@@ -56,6 +57,7 @@ function AppAmbientLight() {
 
 function AppContent() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { reducedMotion, panelTransition } = useInterfaceMotion();
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [location.pathname]);
@@ -250,7 +252,7 @@ function AppContent() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.14 } }}
           >
-            <Suspense fallback={<div className="p-6 text-on-surface-variant" role="status">Loading…</div>}>
+            <RouteErrorBoundary resetKey={location.pathname} onGoHome={() => navigate('/')}>
             <Routes location={location}>
               <Route path="/" element={<HomePage />} />
               <Route path="/home" element={<HomePage />} />
@@ -267,7 +269,7 @@ function AppContent() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-            </Suspense>
+            </RouteErrorBoundary>
           </motion.div>
         </main>
 

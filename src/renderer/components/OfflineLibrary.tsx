@@ -14,12 +14,16 @@ export default function OfflineLibrary({ query }: { query: string }) {
   const [filter, setFilter] = useState<AcousticAuditFilter>('All');
   const { playTrack } = usePlayer();
   const load = useCallback(async () => {
-    try { setEntries(await window.electronAPI.offline.list()); setError(''); }
+    try {
+      const listFn = window.electronAPI?.offline?.list;
+      setEntries(listFn ? await listFn() : []);
+      setError('');
+    }
     catch { setError('Failed to open saved music'); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const visible = entries.filter(e => matchesAcousticAuditFilter(filter, e.acousticVerdict)
-    && `${e.track.title} ${e.track.artist}`.toLowerCase().includes(query.toLowerCase()));
+  const visible = entries.filter(e => matchesAcousticAuditFilter(filter, e?.acousticVerdict)
+    && `${e?.track?.title ?? ''} ${e?.track?.artist ?? ''}`.toLowerCase().includes((query || '').toLowerCase()));
   const local = (e: Entry): Track => ({ ...e.track, source: 'local', path: e.filePath });
   const play = (index: number) => {
     const tracks = visible.map(local);
@@ -27,12 +31,14 @@ export default function OfflineLibrary({ query }: { query: string }) {
     void playTrack(tracks[index]);
   };
   const remove = async (entry: Entry) => {
+    const removeFn = window.electronAPI?.offline?.remove;
+    if (!removeFn || !entry?.track?.id) return;
     setBusy(entry.track.id);
     try {
-      const result = await window.electronAPI.offline.remove(entry.track.id);
-      if (!result.ok) throw new Error(result.error);
+      const result = await removeFn(entry.track.id);
+      if (!result?.ok) throw new Error(result?.error || 'Failed to remove track');
       await load();
-    } catch (error: any) { useUIStore.getState().pushToast(error.message, 'error'); }
+    } catch (error: any) { useUIStore.getState().pushToast(error?.message || 'Remove failed', 'error'); }
     finally { setBusy(null); }
   };
   return <section className="space-y-5">

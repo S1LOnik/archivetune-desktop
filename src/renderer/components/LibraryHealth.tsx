@@ -10,23 +10,28 @@ export default function LibraryHealth({ tracks }: { tracks: HealthTrack[] }) {
   const [starting, setStarting] = useState(false);
   const [job, setJob] = useState<SmartDjBackgroundStatus>();
   const [error, setError] = useState('');
-  const queue = window.electronAPI.smartDjBackground;
+  const queue = window.electronAPI?.smartDjBackground;
 
   useEffect(() => {
     if (!open) return;
     let active = true;
     setError('');
     setReport(undefined);
-    const metadata = tracks.map(({ id, source, title, artist, duration, isrc, spotifyUri }) =>
+    const healthApi = window.electronAPI?.library?.health;
+    if (!healthApi) {
+      setError('Library health scanner unavailable.');
+      return;
+    }
+    const metadata = (tracks ?? []).filter(Boolean).map(({ id, source, title, artist, duration, isrc, spotifyUri }) =>
       ({ id, source, title, artist, duration, isrc, spotifyUri }));
-    window.electronAPI.library.health(metadata).then(result => {
+    healthApi(metadata).then(result => {
       if (active) setReport(result);
     }).catch(() => { if (active) setError('Could not scan this library.'); });
     return () => { active = false; };
   }, [open, tracks, revision]);
 
   useEffect(() => {
-    if (!job) return;
+    if (!job || !queue) return;
     let active = true;
     const timer = setInterval(async () => {
       try {
@@ -45,7 +50,7 @@ export default function LibraryHealth({ tracks }: { tracks: HealthTrack[] }) {
   }, [job, queue]);
 
   const start = async () => {
-    if (!report || starting || job) return;
+    if (!report || starting || job || !queue) return;
     setStarting(true);
     setError('');
     try {
@@ -86,10 +91,12 @@ export default function LibraryHealth({ tracks }: { tracks: HealthTrack[] }) {
           {!!report.duplicates.length && <details>
             <summary className="cursor-pointer text-primary">Review matches</summary>
             <ul className="mt-2 max-h-48 overflow-auto space-y-2">
-              {report.duplicates.map(group => <li key={group[0].source + ':' + group[0].id}>
-                <strong>{group[0].artist} — {group[0].title}</strong> · {group.map(t =>
-                  t.source === 'youtube' ? 'YouTube Music' : t.source === 'soundcloud' ? 'SoundCloud'
-                    : t.source[0].toUpperCase() + t.source.slice(1)).join(' / ')}
+              {report.duplicates.map(group => <li key={(group[0]?.source || 'local') + ':' + (group[0]?.id || '0')}>
+                <strong>{group[0]?.artist || 'Unknown Artist'} — {group[0]?.title || 'Unknown Title'}</strong> · {group.map(t => {
+                  const src = t?.source || 'local';
+                  return src === 'youtube' ? 'YouTube Music' : src === 'soundcloud' ? 'SoundCloud'
+                    : src[0].toUpperCase() + src.slice(1);
+                }).join(' / ')}
               </li>)}
             </ul>
           </details>}

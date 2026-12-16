@@ -65,9 +65,10 @@ export default memo(function LibraryTrackList({ tracks, onEditTags }: Props) {
     >
       {indices.map(index => {
         const track = tracks[index];
+        if (!track) return null;
         return (
           <div
-            key={`${track.id}-${index}`}
+            key={`${track.id || index}-${index}`}
             data-library-row={index}
             className="absolute inset-x-0 flex items-center gap-2 group"
             style={{ top: index * rowStep }}
