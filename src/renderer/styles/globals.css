@@ -60,18 +60,10 @@ html, body, #root {
   height: 100%;
   overflow: hidden;
   font-family: 'Google Sans', 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background-color: var(--md-surface);
+  background-color: transparent;
   color: var(--md-on-surface);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-/* Subtle ambient backdrop for obsidian glass aesthetics */
-body {
-  background:
-    radial-gradient(ellipse 60% 40% at 20% 10%, var(--player-bg-tint, rgba(var(--md-primary-rgb), 0.05)) 0%, transparent 60%),
-    radial-gradient(ellipse 50% 50% at 85% 85%, var(--player-glow-accent, rgba(var(--md-primary-rgb), 0.04)) 0%, transparent 60%),
-    var(--md-surface);
 }
 
 /* ===== Scrollbar (sleek, minimal M3 Expressive) ===== */
@@ -152,12 +144,65 @@ button {
 }
 
 /* ===== App Layout Polish ===== */
+:root {
+  --pane-gap: clamp(5px, 0.7vw, 10px);
+  --pane-opacity: 89%;
+  --dock-opacity: 94%;
+  --overlay-opacity: 98%;
+  --glass-edge: color-mix(in srgb, var(--md-outline) 34%, transparent);
+}
 html[data-glass-effect="full"] {
   --app-glass-radius: 24px;
+  --pane-opacity: 83%;
+  --dock-opacity: 91%;
 }
-html[data-glass-effect="off"] :is(.app-sidebar, .player-bar, .library-tabs, .featured-source-badge, [class*="backdrop-blur"]) {
+html[data-glass-effect="off"] {
+  --pane-opacity: 100%;
+  --dock-opacity: 100%;
+  --overlay-opacity: 100%;
+}
+html[data-glass-effect="off"] .app-shell {
+  background: var(--md-surface);
+}
+html[data-glass-effect="off"] :is(.library-tabs, .featured-source-badge, [class*="backdrop-blur"], [role="tooltip"]) {
   backdrop-filter: none;
 }
+
+.app-shell {
+  padding: var(--pane-gap);
+  gap: var(--pane-gap);
+}
+.app-panes {
+  gap: var(--pane-gap);
+}
+
+/* Hyprland blurs the desktop beneath the window. Keep foreground content sharp. */
+:is(.app-sidebar, .app-content, .now-playing-side-panel, .queue-drawer, .player-bar) {
+  border-radius: 14px;
+  background-color: color-mix(in srgb, var(--md-surface-container-low) var(--pane-opacity), transparent);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), 0 3px 8px rgb(0 0 0 / 12%);
+}
+.app-content {
+  background-color: color-mix(in srgb, var(--md-surface) var(--pane-opacity), transparent);
+}
+.player-bar {
+  padding: 10px 16px;
+  background-color: color-mix(in srgb, var(--md-surface-container) var(--dock-opacity), transparent);
+  background-image: linear-gradient(110deg, color-mix(in srgb, var(--md-primary) 6%, transparent), transparent 50%);
+}
+
+/* These can overlap artwork or text, including when portalled to body. */
+:is(.glass-overlay, dialog, .search-suggestions, [role="tooltip"]) {
+  border: 1px solid var(--glass-edge);
+  border-radius: 14px;
+  background-color: color-mix(in srgb, var(--md-surface-container-high) var(--overlay-opacity), transparent);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%);
+}
+[role="tooltip"] {
+  background-color: var(--md-surface-container-highest);
+  border-radius: 12px;
+}
+
 html[data-compact-tracks] .track-row {
   padding-block: 3px;
 }
@@ -168,10 +213,6 @@ html[data-compact-tracks] .track-row > .w-10.h-10 {
 
 .app-sidebar {
   width: 240px;
-  background: color-mix(in srgb, var(--md-surface-container-low) 94%, transparent);
-  border-inline-end: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
-  backdrop-filter: blur(var(--app-glass-radius, 12px));
-  -webkit-backdrop-filter: blur(var(--app-glass-radius, 12px));
   padding: 16px 10px 12px;
   transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: width;
@@ -230,7 +271,7 @@ html[data-compact-tracks] .track-row > .w-10.h-10 {
   transition-duration: 0.08s;
 }
 .app-content {
-  background: radial-gradient(ellipse at top right, color-mix(in srgb, var(--md-primary) 6%, transparent), transparent 36rem);
+  background-image: radial-gradient(ellipse at top right, color-mix(in srgb, var(--md-primary) 6%, transparent), transparent 36rem);
 }
 
 .app-ambient,
@@ -365,24 +406,6 @@ html[data-reduced-motion] .playback-spinner { animation-duration: 5s !important;
 }
 .color-picker::-webkit-color-swatch-wrapper { padding: 0; }
 .color-picker::-webkit-color-swatch { border: 0; border-radius: 50%; }
-.search-suggestions {
-  border: 1px solid var(--md-outline-variant);
-}
-html[data-glass-effect="off"] :is(.app-sidebar, .player-bar) {
-  background: var(--md-surface-container-low);
-}
-
-.player-bar {
-  margin: 6px 14px 10px;
-  border-radius: 20px;
-  padding: 10px 16px;
-  background: color-mix(in srgb, var(--md-surface-container-low) 94%, transparent);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
-  backdrop-filter: blur(var(--app-glass-radius, 12px));
-  -webkit-backdrop-filter: blur(var(--app-glass-radius, 12px));
-  box-shadow: 0 8px 24px rgb(0 0 0 / .14);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -771,16 +794,12 @@ html[data-reduced-motion] *::after {
 
 /* ===== Now Playing Side Panel & Spinning Vinyl Disc ===== */
 .now-playing-side-panel {
-  background:
+  background-image:
     radial-gradient(
       140% 55% at 50% 0%,
       color-mix(in srgb, var(--player-glow-accent, var(--md-primary)) 16%, transparent),
       transparent 68%
-    ),
-    color-mix(in srgb, var(--md-surface-container-low) 95%, transparent);
-  border-inline-start: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
-  backdrop-filter: blur(var(--app-glass-radius, 14px));
-  -webkit-backdrop-filter: blur(var(--app-glass-radius, 14px));
+    );
 }
 
 .now-playing-vinyl-glow {

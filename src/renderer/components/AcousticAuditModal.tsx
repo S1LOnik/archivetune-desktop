@@ -93,7 +93,7 @@ export default function AcousticAuditModal() {
       onClick={() => setAuditTarget(null)}
     >
       <div
-        className="w-full max-w-lg max-h-full overflow-y-auto bg-surface-container rounded-3xl shadow-2xl p-6 space-y-4"
+        className="glass-overlay w-full max-w-lg max-h-full overflow-y-auto p-6 space-y-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="audit-title"

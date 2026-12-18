@@ -169,7 +169,7 @@ function BatchAuditDialog({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-3xl bg-surface-container p-6 shadow-2xl border border-white/10 space-y-5 max-h-[85vh] overflow-y-auto"
+        className="glass-overlay w-full max-w-2xl p-6 space-y-5 max-h-[85vh] overflow-y-auto"
         onClick={event => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">

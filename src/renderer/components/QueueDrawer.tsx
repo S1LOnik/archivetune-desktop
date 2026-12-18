@@ -70,7 +70,7 @@ export default function QueueDrawer() {
           animate={{ opacity: 1, x: 0 }}
           exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 28 }}
           transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.16 } }}
-          className="w-80 flex-shrink-0 bg-surface-container/95 backdrop-blur-xl flex flex-col h-full border-l border-outline-variant/40"
+          className="queue-drawer w-80 flex-shrink-0 flex flex-col h-full overflow-clip"
         >
           <div className="px-4 py-3   flex items-center justify-between">
             <div className="flex items-center gap-2">

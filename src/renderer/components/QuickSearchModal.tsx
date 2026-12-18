@@ -143,7 +143,7 @@ export default function QuickSearchModal() {
       onClick={() => setShowQuickSearch(false)}
     >
       <div
-        className="w-full max-w-2xl bg-surface-container rounded-2xl border border-outline-variant/40 shadow-2xl overflow-hidden"
+        className="glass-overlay w-full max-w-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >

@@ -235,12 +235,12 @@ function AppContent() {
   }, [thumbnail, seedColor, themeColorSource, setActiveArtColor]);
 
   return (
-    <div className="app-shell relative isolate flex flex-col h-full bg-surface text-on-surface overflow-hidden select-none">
+    <div className="app-shell relative isolate flex flex-col h-full text-on-surface overflow-hidden select-none">
       <AppAmbientLight />
       {/* Custom Titlebar */}
       <TitleBar />
 
-      <div ref={shellBodyRef} className="flex flex-1 overflow-hidden">
+      <div ref={shellBodyRef} className="app-panes flex flex-1 overflow-hidden">
         {/* Left Sidebar */}
         <Sidebar />
 

@@ -3,7 +3,20 @@ export type ThemeColorSource = 'wallpaper' | 'song' | 'manual';
 export const DEFAULT_THEME_COLOR_SOURCE: ThemeColorSource = 'song';
 export const DEFAULT_THEME_ACCENT_COLOR = '#cbb9f5';
 
+const materialRoles = [
+  'primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer',
+  'secondary', 'onSecondary', 'secondaryContainer', 'onSecondaryContainer',
+  'tertiary', 'onTertiary', 'tertiaryContainer', 'onTertiaryContainer',
+  'surface', 'surfaceDim', 'surfaceBright', 'surfaceContainerLowest',
+  'surfaceContainerLow', 'surfaceContainer', 'surfaceContainerHigh', 'surfaceContainerHighest',
+  'surfaceVariant', 'onSurface', 'onSurfaceVariant', 'outline', 'outlineVariant', 'error', 'onError',
+] as const;
+
 export interface WallpaperPalette {
+  material?: {
+    mode: 'dark' | 'light';
+    colors: Partial<Record<typeof materialRoles[number], string>>;
+  };
   seedColor: string;
   gradientColors: string[];
   source: 'caelestia' | 'pywal' | 'default';
@@ -115,11 +128,17 @@ export function parseCaelestiaScheme(rawJson: string): WallpaperPalette | null {
       colours.primaryContainer,
     ]);
 
-    return {
-      seedColor,
-      gradientColors,
-      source: 'caelestia',
-    };
+    const palette: WallpaperPalette = { seedColor, gradientColors, source: 'caelestia' };
+    // Only import roles with a known polarity. Older schemes still work as seeds.
+    if (parsed.mode === 'dark' || parsed.mode === 'light') {
+      const colors: NonNullable<WallpaperPalette['material']>['colors'] = {};
+      for (const role of materialRoles) {
+        const color = normalizeHexColor(colours[role]);
+        if (color) colors[role] = color;
+      }
+      palette.material = { mode: parsed.mode, colors };
+    }
+    return palette;
   } catch {
     return null;
   }

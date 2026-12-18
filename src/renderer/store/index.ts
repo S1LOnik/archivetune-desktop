@@ -1049,6 +1049,7 @@ interface UIState {
   dynamicColorFromArt: boolean;
   activeArtColor: string | null;
   activeArtGradientColors: string[];
+  wallpaperMaterial: WallpaperPalette['material'];
   wallpaperColor: string | null;
   wallpaperGradientColors: string[];
   wallpaperPaletteSource: WallpaperPalette['source'] | null;
@@ -1151,9 +1152,12 @@ export function applyThemeCssVars(
   seedHex: string,
   gradientColors: string[] = [],
   animateArtwork = false,
+  material?: WallpaperPalette['material'],
 ) {
   const root = document.documentElement;
   const scheme = generateMaterialYouScheme(seedHex, theme, gradientColors);
+  // Keep the generated tones for AMOLED and opposite-polarity desktops.
+  if (material?.mode === theme) Object.assign(scheme, material.colors);
   const rgb = hexToRgb(scheme.primary);
   const colors = {
     '--md-primary': scheme.primary,
@@ -1212,6 +1216,7 @@ export const useUIStore = create<UIState>((set, get) => {
       | 'seedColor'
       | 'activeArtColor'
       | 'activeArtGradientColors'
+      | 'wallpaperMaterial'
       | 'wallpaperColor'
       | 'wallpaperGradientColors'
     >,
@@ -1225,7 +1230,10 @@ export const useUIStore = create<UIState>((set, get) => {
       wallpaperColor: state.wallpaperColor,
       wallpaperGradientColors: state.wallpaperGradientColors,
     });
-    applyThemeCssVars(state.theme, resolved.color, resolved.gradients, animate ?? resolved.animate);
+    applyThemeCssVars(
+      state.theme, resolved.color, resolved.gradients, animate ?? resolved.animate,
+      state.themeColorSource === 'wallpaper' ? state.wallpaperMaterial : undefined,
+    );
   };
 
   const initialHomeLayout = loadHomeLayout();
@@ -1245,6 +1253,7 @@ export const useUIStore = create<UIState>((set, get) => {
   dynamicColorFromArt: true,
   activeArtColor: null,
   activeArtGradientColors: [],
+  wallpaperMaterial: undefined,
   wallpaperColor: null,
   wallpaperGradientColors: [],
   wallpaperPaletteSource: null,
@@ -1332,9 +1341,9 @@ export const useUIStore = create<UIState>((set, get) => {
     const wallpaperColor = palette?.seedColor ?? null;
     const wallpaperGradientColors = palette?.gradientColors ?? [];
     const wallpaperPaletteSource = palette?.source ?? null;
-    set({ wallpaperColor, wallpaperGradientColors, wallpaperPaletteSource });
+    set({ wallpaperColor, wallpaperGradientColors, wallpaperPaletteSource, wallpaperMaterial: palette?.material });
     if (get().themeColorSource !== 'wallpaper') return;
-    applyResolvedTheme({ ...get(), wallpaperColor, wallpaperGradientColors }, true);
+    applyResolvedTheme(get(), true);
   },
 
   setUiScale: (uiScale, persist = true) => {

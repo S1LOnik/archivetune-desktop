@@ -13,7 +13,7 @@ import {
   resolveEffectiveThemeColor,
   resolveThemeColorSource,
 } from '../dist/shared/themeColorSource.js';
-import { readWallpaperPalette } from '../dist/main/wallpaperTheme.js';
+import { readWallpaperPalette, WallpaperThemeWatcher } from '../dist/main/wallpaperTheme.js';
 import { searchSettings } from '../dist/shared/settingsSearch.js';
 
 test('resolveThemeColorSource preserves backward compatibility with dynamicColorFromArt', () => {
@@ -171,4 +171,39 @@ test('resolveEffectiveThemeColor switches cleanly across wallpaper, song, and ma
 test('settings search indexes wallpaper theme color source', () => {
   const result = searchSettings('wallpaper');
   assert.equal(result.matchedGroups.has('daily_appearance'), true);
+});
+
+test('Caelestia reloads surface-only replacements and clears roles on removal', { timeout: 5000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archivetune-glass-'));
+  const caelestiaPath = path.join(dir, 'scheme.json');
+  const replace = (surface) => {
+    const staging = path.join(dir, 'staging');
+    fs.writeFileSync(staging, JSON.stringify({
+      mode: 'dark',
+      colours: { primary: 'D8BAFA', surface, onSurface: 'invalid', unknown: 'eee' },
+    }));
+    fs.renameSync(staging, caelestiaPath);
+  };
+  replace('151218');
+  let notify;
+  const nextChange = () => new Promise((resolve) => { notify = resolve; });
+  const watcher = new WallpaperThemeWatcher({
+    caelestiaPath, pywalPath: path.join(dir, 'missing.json'),
+    debounceMs: 10, pollIntervalMs: 50, onChange: (palette) => notify(palette),
+  });
+  t.after(() => {
+    watcher.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.deepEqual(watcher.start().material, {
+    mode: 'dark', colors: { primary: '#d8bafa', surface: '#151218' },
+  });
+  const changed = nextChange();
+  replace('211e24');
+  assert.equal((await changed).material.colors.surface, '#211e24');
+  const removed = nextChange();
+  fs.unlinkSync(caelestiaPath);
+  assert.deepEqual(await removed, {
+    source: 'default', seedColor: DEFAULT_THEME_ACCENT_COLOR, gradientColors: [],
+  });
 });
