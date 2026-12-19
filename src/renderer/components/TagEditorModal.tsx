@@ -88,7 +88,7 @@ export default function TagEditorModal() {
       onClick={() => setTagEditorTrack(null)}
     >
       <div
-        className="glass-overlay w-full max-w-lg p-6 space-y-4"
+        className="glass-overlay w-full max-w-lg max-h-full overflow-y-auto p-6 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
