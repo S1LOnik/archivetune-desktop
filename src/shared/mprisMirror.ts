@@ -40,7 +40,7 @@ export interface MprisMirrorSnapshot {
 }
 
 export interface MprisMirrorTarget {
-  updateTrack: (track: MprisTrack | null) => void;
+  updateTrack: (track: MprisTrack | null, isPlaying: boolean, positionSec: number) => void;
   updatePlayback: (isPlaying: boolean, positionSec: number, durationSec?: number) => void;
   emitSeeked: (positionSec: number) => void;
 }
@@ -169,7 +169,7 @@ export function applyMprisMirrorState(
   const trackChanged = !prev || !tracksEqual(prev.track, next.track);
 
   if (trackChanged) {
-    mpris?.updateTrack(next.track);
+    mpris?.updateTrack(next.track, next.isPlaying, next.positionSec);
     mpris?.updatePlayback(next.isPlaying, next.positionSec, next.durationSec);
   } else {
     const elapsedSec = prev.isPlaying ? Math.max(0, (nowMs - prev.nowMs) / 1000) : 0;

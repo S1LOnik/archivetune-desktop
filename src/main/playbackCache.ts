@@ -6,7 +6,7 @@ import { getDb, pinMix, updateSettings, PersistedTrack } from './db';
 import { getWarmedStreamCache, type TrackKeyInput, type WarmedStreamEntry, type WarmedStreamResult } from './warmedStreamCache';
 
 export class PlaybackCache {
-  private controller?: AbortController;
+  private controllers = new Set<AbortController>();
   private timer?: ReturnType<typeof setTimeout>;
   private revision = 0;
   constructor(private library: OfflineLibrary, private limit: () => number,
@@ -42,7 +42,11 @@ export class PlaybackCache {
     return { bytes: entries.reduce((n,e) => n + e.bytes, 0), count: entries.length, limitMB: this.limit() / 1024 / 1024 };
   }
   *analysisEntries() {
-    if (this.limit() > 0) yield* this.library.analysisEntries();
+    if (this.limit() > 0) return yield* this.library.analysisEntries();
+    const pins = this.pins();
+    for (const entry of this.library.analysisEntries()) {
+      if (pins.has(entry.track.id)) yield entry;
+    }
   }
   list() {
     const pins = this.pins();
@@ -52,12 +56,12 @@ export class PlaybackCache {
     ++this.revision;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
-    this.controller?.abort();
+    for (const controller of this.controllers) controller.abort();
   }
   async store(track: PersistedTrack, url: string, headers?: Record<string,string>): Promise<void> {
     const revision = this.revision;
     if (this.limit() <= 0 || this.library.find(track.id)) return;
-    const controller = new AbortController(); this.controller = controller;
+    const controller = new AbortController(); this.controllers.add(controller);
     try {
       const entry = await this.library.save(track, url, headers, controller.signal);
       if (this.pins().has(track.id)) { this.trim(); return; }
@@ -67,7 +71,7 @@ export class PlaybackCache {
         return;
       }
       this.trim();
-    } finally { if (this.controller === controller) this.controller = undefined; }
+    } finally { this.controllers.delete(controller); }
   }
   schedule(track: PersistedTrack, url: string, headers?: Record<string,string>): void {
     this.cancel();

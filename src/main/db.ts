@@ -537,6 +537,17 @@ function getSqlitePath(): string {
   return path.join(getDataDir(), 'archivetune.db');
 }
 
+function restoreSettings(settings?: Partial<AppSettings>): AppSettings {
+  const themeColorSource = resolveThemeColorSource(settings ?? {});
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    themeColorSource,
+    dynamicColorFromArt: themeColorSource === 'song',
+    ...migrateSourceSettings(settings ?? {}),
+  };
+}
+
 export function getDb(): DatabaseSchema {
   if (dbCache) return dbCache;
   const jsonPath = getDbJsonPath();
@@ -553,17 +564,10 @@ export function getDb(): DatabaseSchema {
     }
     if (fs.existsSync(jsonPath)) {
       const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
-      const resolvedThemeColorSource = resolveThemeColorSource(raw.settings);
       dbCache = {
         ...DEFAULT_DB,
         ...raw,
-        settings: {
-          ...DEFAULT_SETTINGS,
-          ...(raw.settings || {}),
-          themeColorSource: resolvedThemeColorSource,
-          dynamicColorFromArt: resolvedThemeColorSource === 'song',
-          ...migrateSourceSettings(raw.settings ?? {}),
-        },
+        settings: restoreSettings(raw.settings),
         stats: {
           ...DEFAULT_STATS,
           ...(raw.stats || {}),
@@ -1062,7 +1066,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       filters: [{ name: 'ArchiveTune Backup JSON', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(result.filePath, JSON.stringify(publicState(), null, 2), 'utf-8');
+    await fs.promises.writeFile(result.filePath, JSON.stringify(publicState(), null, 2), 'utf-8');
     return { ok: true, filePath: result.filePath };
   });
 
@@ -1074,19 +1078,16 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
     });
     if (result.canceled || result.filePaths.length === 0) return { ok: false, canceled: true };
     try {
-      const parsed = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf-8'));
-      if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
+      const parsed = JSON.parse(await fs.promises.readFile(result.filePaths[0], 'utf-8'));
+      if (!parsed || typeof parsed !== 'object' || !parsed.settings ||
+          typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)) {
         return { ok: false, error: 'Invalid backup file schema' };
       }
       const cur = getDb();
       dbCache = {
         ...cur,
         ...parsed,
-        settings: {
-          ...DEFAULT_SETTINGS, ...parsed.settings, musicCredentials: cur.settings.musicCredentials,
-          ...migrateSourceSettings(parsed.settings),
-          themeColorSource: resolveThemeColorSource(parsed.settings),
-        },
+        settings: { ...restoreSettings(parsed.settings), musicCredentials: cur.settings.musicCredentials },
       };
       saveDbImmediate();
       return { ok: true, state: publicState() };

@@ -302,17 +302,19 @@ app.whenReady().then(async () => {
         thumbnail: meta.thumbnail,
         duration: meta.duration || 0,
       };
+      const status = playerInstance.getStatus();
       latestLocalTrack = track;
-      latestLocalPlayback = { isPlaying: true, positionSec: 0, durationSec: track.duration };
+      latestLocalPlayback = { isPlaying: status.isPlaying, positionSec: status.position, durationSec: track.duration };
       syncMprisFromState();
       updateWaybarTrack(track);
-      trayService?.updateTrack(track, true);
+      trayService?.updateTrack(track, status.isPlaying);
       notifyLyricsTrackReady(meta.id);
     },
     onTrackStop: () => {
       latestLocalTrack = null;
       latestLocalPlayback = { isPlaying: false, positionSec: 0, durationSec: 0 };
       syncMprisFromState();
+      trayService?.updateTrack(null, false);
       updateWaybarTrack(null);
       notifyLyricsTrackReady();
     },

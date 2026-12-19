@@ -1,3 +1,4 @@
+import { concurrencyLimit, sharePending } from './asyncWork';
 import { app, ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -43,7 +44,14 @@ export class OfflineLibrary {
     for (const name of fs.readdirSync(root)) {
       if (/^[a-f0-9]{64}\.part\.mka$/.test(name)) fs.rmSync(path.join(root, name), { force: true });
     }
-    try { this.entries = JSON.parse(fs.readFileSync(path.join(root, 'index.json'), 'utf8')); } catch { /* first run */ }
+    try {
+      const index = JSON.parse(fs.readFileSync(path.join(root, 'index.json'), 'utf8'));
+      for (const [key, entry] of Object.entries<OfflineEntry>(index)) {
+        if (typeof entry?.track?.id !== 'string' || this.key(entry.track.id) !== key ||
+            entry.filePath !== path.join(root, key + '.mka') || !Number.isFinite(entry.bytes) || entry.bytes <= 0) continue;
+        this.entries[key] = entry;
+      }
+    } catch { /* first run */ }
   }
   private key(id: string): string { return crypto.createHash('sha256').update(id).digest('hex'); }
   private persist(): void {
@@ -64,6 +72,15 @@ export class OfflineLibrary {
   }
   list(): OfflineEntry[] {
     return Object.values(this.entries).filter(e => this.find(e.track.id)).sort((a,b) => b.savedAt - a.savedAt);
+  }
+  async listAsync(): Promise<OfflineEntry[]> {
+    const entries = await fs.promises.readdir(this.root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const files = new Set(entries.filter(file => file.isFile()).map(file => file.name));
+    return Object.values(this.entries).filter(entry => files.has(path.basename(entry.filePath)))
+      .sort((a, b) => b.savedAt - a.savedAt);
   }
   recordAcousticVerdicts(updates: Map<OfflineEntry, AcousticAuditVerdict | OfflineAcousticAuditSnapshot>): void {
     const previous = new Map<OfflineEntry, Pick<OfflineEntry, 'acousticVerdict' | 'acousticCutoffHz' | 'acousticSampleRate' | 'acousticBitDepth' | 'acousticIdentity'>>();
@@ -176,21 +193,26 @@ export const getOfflineLibrary = () => instance ??= new OfflineLibrary(path.join
 
 export function setupOfflineIPC(resolve: (track: PersistedTrack, excludedSources: string[]) => Promise<SmartStreamResolution>): void {
   ipcMain.handle('offline:find', (_event, id: string) => getOfflineLibrary().find(id));
-  ipcMain.handle('offline:list', () => getOfflineLibrary().list());
+  ipcMain.handle('offline:list', () => getOfflineLibrary().listAsync());
   ipcMain.handle('offline:remove', (_event, id: string) => {
     try { getOfflineLibrary().remove(id); return { ok: true }; } catch (error: any) { return { ok: false, error: error.message }; }
   });
+  const download = sharePending<OfflineEntry>();
+  const slot = concurrencyLimit(3);
   ipcMain.handle('offline:save', async (_event, track: PersistedTrack) => {
     try {
-      const library = getOfflineLibrary();
-      const existing = library.find(track.id);
-      if (existing) return { ok: true, entry: existing };
-      const saved = await saveResolvedAudio(
-        excluded => resolve(track, excluded),
-        (url, headers, stream) => library.save(track, url, headers, undefined, downloadedAudio(stream, 'mka', stream.codec)),
-      );
-      if (!saved) throw new Error('No audio stream available');
-      return { ok: true, entry: saved.value };
+      const entry = await download(track.id, () => slot(async () => {
+        const library = getOfflineLibrary();
+        const existing = library.find(track.id);
+        if (existing) return existing;
+        const saved = await saveResolvedAudio(
+          excluded => resolve(track, excluded),
+          (url, headers, stream) => library.save(track, url, headers, undefined, downloadedAudio(stream, 'mka', stream.codec)),
+        );
+        if (!saved) throw new Error('No audio stream available');
+        return saved.value;
+      }));
+      return { ok: true, entry };
     } catch (error: any) { return { ok: false, error: error.message }; }
   });
 }

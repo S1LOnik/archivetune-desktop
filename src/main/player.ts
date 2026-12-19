@@ -13,7 +13,8 @@ import fs from 'fs';
 import os from 'os';
 import https from 'https';
 import { promisify } from 'util';
-import { shouldEmitPlayerEnded } from '../shared/playerHelpers';
+import { isMusicSource } from '../shared/musicSources';
+import { extractValidYouTubeVideoId, shouldEmitPlayerEnded } from '../shared/playerHelpers';
 import {
   normalizationFilter, sampleRamps,
   AutoMixAnalysis,
@@ -91,6 +92,11 @@ interface TrackPlayMeta {
   strictSource?: boolean;
   startSec?: number;
   autoPlay?: boolean;
+}
+
+function playingVideoId(meta: TrackPlayMeta) {
+  if (meta.source && meta.source !== 'youtube') return undefined;
+  return extractValidYouTubeVideoId(meta.resolvedVideoId) ?? extractValidYouTubeVideoId(meta.id);
 }
 
 interface NextQueueTrackData {
@@ -226,13 +232,14 @@ class DualDeckMpvPlayer {
     try {
       const resolveOpts = {
         id: meta.id, title: meta.title, artist: meta.artist, album: meta.album,
+        videoId: playingVideoId(meta),
         duration: meta.duration, source: meta.originalSource || meta.source || 'youtube',
         spotifyUri: meta.spotifyUri, isrc: meta.isrc,
       };
-      let refreshYouTube = meta.source === 'youtube' && (resolveOpts.source === 'youtube' || resolveOpts.source === 'spotify') &&
+      let refreshYouTube = meta.source === 'youtube' && (resolveOpts.source === 'youtube' || resolveOpts.source === 'spotify' || isMusicSource(resolveOpts.source)) &&
         !this.failedSources.has('youtube');
       if (refreshYouTube) {
-        ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''), this.getActiveDeck().currentUrl ?? undefined);
+        ytmusicInvalidateStreamCache(playingVideoId(meta) ?? meta.id, this.getActiveDeck().currentUrl ?? undefined);
       } else {
         this.failedSources.add(meta.source || 'youtube');
       }
@@ -629,11 +636,14 @@ class DualDeckMpvPlayer {
     }
   }
 
-  private async loadSponsorBlockSegments(videoId: string): Promise<void> {
+  private sponsorRevision = 0;
+  private async loadSponsorBlockSegments(meta: TrackPlayMeta): Promise<void> {
+    const revision = ++this.sponsorRevision;
+    const videoId = playingVideoId(meta);
     this.sponsorSegments = [];
     this.lastSkippedSponsorEnd = -1;
     const settings = getDb().settings;
-    if (!settings.sponsorBlockEnabled || !videoId || videoId.includes(':') || videoId.startsWith('local-')) return;
+    if (!settings.sponsorBlockEnabled || !videoId) return;
 
     const cats = JSON.stringify(settings.sponsorBlockCategories || ['sponsor', 'intro', 'outro', 'music_offtopic']);
     const url = `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${encodeURIComponent(cats)}`;
@@ -643,6 +653,7 @@ class DualDeckMpvPlayer {
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
         try {
+          if (revision !== this.sponsorRevision || meta !== this.activeMeta) return;
           const arr = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
           if (Array.isArray(arr)) {
             this.sponsorSegments = arr
@@ -712,6 +723,7 @@ class DualDeckMpvPlayer {
       active.bassCut = false;
       active.lowpassHz = undefined;
       this.activeMeta = meta;
+      this.sponsorSegments = [];
 
       // Pipeline deck properties without sequential awaiting
       void this.sendDeckCommand(active, ['set_property', 'volume', this.mpvVolume()]);
@@ -726,7 +738,7 @@ class DualDeckMpvPlayer {
         active.pendingSeekPosition = null;
       }
       // Explicitly set pause state immediately after loadfile so network streams start/pause cleanly
-      await this.sendDeckCommand(active, ['set_property', 'pause', !autoPlay]);
+      await this.sendDeckCommand(active, ['set_property', 'pause', active.paused]);
       if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
 
       // Emit an immediate initial progress snapshot instead of waiting 250ms for the first poll tick
@@ -765,15 +777,17 @@ class DualDeckMpvPlayer {
             });
         }, 3000);
       }
-      this.loadSponsorBlockSegments(meta.id).catch(() => {});
+      this.loadSponsorBlockSegments(meta).catch(() => {});
       this.startProgressUpdates();
       return { ok: true };
     } catch (err: any) {
-      getWarmedStreamCache().delete({ id: meta.id, source: meta.source });
       if (revision === this.playbackRevision) {
+        const cache = getWarmedStreamCache();
+        const key = { id: meta.id, source: meta.originalSource || meta.source };
+        if (cache.get(key)?.result.streamUrl === url) cache.delete(key);
         const failedDeck = this.getActiveDeck();
         failedDeck.paused = true;
-        if (meta.source === 'youtube') ytmusicInvalidateStreamCache(meta.id.replace(/^youtube:/, ''), url);
+        if (meta.source === 'youtube') ytmusicInvalidateStreamCache(playingVideoId(meta) ?? meta.id, url);
         failedDeck.currentUrl = null;
         failedDeck.currentTrackId = null;
       }
@@ -894,6 +908,7 @@ class DualDeckMpvPlayer {
       return;
     }
     deck.paused = true;
+    this.publishProgress(deck);
     const endedTrackId = deck.currentTrackId;
     const revision = this.playbackRevision;
     if (this.sleepAfterTrack) {
@@ -918,6 +933,12 @@ class DualDeckMpvPlayer {
       this.observations.set(deck, state);
     }
     return state;
+  }
+
+  private publishProgress(deck: DeckInstance): void {
+    if (deck.currentTrackId) playerHooks.onProgressUpdate?.({
+      position: deck.position, duration: deck.duration, isPlaying: !deck.paused,
+    });
   }
 
   private startProgressUpdates(): void {
@@ -997,11 +1018,7 @@ class DualDeckMpvPlayer {
             automixing: this.isAutomixing,
           });
         }
-        playerHooks.onProgressUpdate?.({
-          position: deck.position,
-          duration: deck.duration,
-          isPlaying: !deck.paused,
-        });
+        this.publishProgress(deck);
 
         // Check Automix / Crossfade trigger
         const effectiveFadeSec = this.currentPlan ? this.currentPlan.fadeMs / 1000 : this.crossfadeDurationSec;
@@ -1144,7 +1161,7 @@ class DualDeckMpvPlayer {
     this.nextPrepared = null;
     this.nextAnalysis = null;
     this.currentPlan = null;
-    this.loadSponsorBlockSegments(inData.meta.id).catch(() => {});
+    this.loadSponsorBlockSegments(this.activeMeta).catch(() => {});
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('player:automixTransition', {
@@ -1187,19 +1204,22 @@ class DualDeckMpvPlayer {
   }
 
   public async pause(): Promise<void> {
-    ++this.playbackRevision;
+    const d = this.getActiveDeck();
+    // An accepted load must finish installing metadata and progress polling, even when paused.
+    if (!d.pendingLoad) ++this.playbackRevision;
     ++this.prebufferRevision;
     this.cancelAnalysis(false);
     cancelPrebufferResolution();
     this.cancelAutomix();
-    const d = this.getActiveDeck();
     d.paused = true;
+    this.publishProgress(d);
     await this.sendDeckCommand(d, ['set_property', 'pause', true]);
   }
 
   public async resume(): Promise<void> {
     const d = this.getActiveDeck();
     d.paused = false;
+    this.publishProgress(d);
     await this.sendDeckCommand(d, ['set_property', 'pause', false]);
   }
 
@@ -1229,9 +1249,11 @@ class DualDeckMpvPlayer {
   }
 
   public async seek(sec: number): Promise<void> {
+    if (!Number.isFinite(sec)) return;
     this.cancelAutomix();
     const d = this.getActiveDeck();
     d.position = Math.max(0, sec);
+    playerHooks.onSeek?.(d.position);
     if (d.pendingLoad) {
       d.pendingSeekPosition = d.position;
       return;
@@ -1518,11 +1540,7 @@ export function setupPlayerIPC(win?: BrowserWindow, hooks: PlayerHooks = {}): vo
   ipcMain.handle('player:pause', () => playerInstance.pause());
   ipcMain.handle('player:resume', () => playerInstance.resume());
   ipcMain.handle('player:stop', () => playerInstance.stop());
-  ipcMain.handle('player:seek', async (_e, sec: number) => {
-    const res = await playerInstance.seek(sec);
-    playerHooks.onSeek?.(sec);
-    return res;
-  });
+  ipcMain.handle('player:seek', (_e, sec: number) => playerInstance.seek(sec));
   ipcMain.handle('player:setVolume', async (_e, vol: number) => {
     const res = await playerInstance.setVolume(vol);
     playerHooks.onVolumeChange?.(vol);

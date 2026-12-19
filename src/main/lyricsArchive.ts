@@ -1,3 +1,4 @@
+import { concurrencyLimit } from './asyncWork';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -410,7 +411,17 @@ function decodeShard(value: unknown): Shard | null {
   return shard;
 }
 
+// Do not evict queued or running requests. Trim as they settle, including misses.
+function trimRemote<T>(cache: Map<string, CachedRemoteEntry<T>>) {
+  if (cache.size <= 96) return;
+  for (const [key, entry] of cache) {
+    if (entry.expiresAt !== Infinity) cache.delete(key);
+    if (cache.size <= 96) break;
+  }
+}
+
 export class LyricsArchive {
+  private requestSlot = concurrencyLimit(8);
   private records = new Map<string, LyricsArchiveRecord>();
   private byKey: Shard = new Map();
   private shards = new Map<string, CachedRemoteEntry<Shard>>();
@@ -504,12 +515,12 @@ export class LyricsArchive {
     const trackMatch = CANONICAL_TRACK_PATH_RE.exec(pathname);
     const isTrackFile = Boolean(trackMatch);
     const positiveTtl = isTrackFile ? TRACK_REMOTE_TTL_MS : MUTABLE_REMOTE_TTL_MS;
-    const options = !fetchOpts?.bypassCache && cached?.etag ? { ifNoneMatch: cached.etag } : undefined;
+    const options = !fetchOpts?.bypassCache && cached?.lastValue && cached.etag ? { ifNoneMatch: cached.etag } : undefined;
     const entry: CachedRemoteEntry<unknown> = {
       expiresAt: Infinity,
       etag: cached?.etag,
       lastValue: cached?.lastValue,
-      contents: Promise.resolve().then(() => this.request(url, options)).then(async response => {
+      contents: this.requestSlot(() => this.request(url, options)).then(async response => {
         const parsed = await normalizeFetchResult(response);
         if (parsed.notModified && cached?.lastValue != null) {
           entry.etag = parsed.etag ?? cached.etag;
@@ -567,11 +578,9 @@ export class LyricsArchive {
     void entry.contents.then(value => {
       entry.lastValue = value;
       entry.expiresAt = this.now() + (value ? positiveTtl : NEGATIVE_REMOTE_TTL_MS);
+      trimRemote(this.canonical);
     });
-    if (this.canonical.size >= 96) {
-      const oldest = this.canonical.keys().next().value;
-      if (oldest) this.canonical.delete(oldest);
-    }
+    this.canonical.delete(url);
     this.canonical.set(url, entry);
     return entry.contents;
   }
@@ -669,7 +678,7 @@ export class LyricsArchive {
         try {
           const options = cached?.sourceUrl === url && cached.etag && cached.lastValue
             ? { ifNoneMatch: cached.etag } : undefined;
-          const parsed = await normalizeFetchResult(await this.request(url, options));
+          const parsed = await normalizeFetchResult(await this.requestSlot(() => this.request(url, options)));
           if (parsed.notModified && cached?.lastValue) {
             entry.sourceUrl = url;
             entry.etag = parsed.etag ?? cached.etag;
@@ -693,11 +702,9 @@ export class LyricsArchive {
     void entry.contents.then(shardContents => {
       entry.lastValue = shardContents;
       entry.expiresAt = this.now() + (shardContents ? MUTABLE_REMOTE_TTL_MS : NEGATIVE_REMOTE_TTL_MS);
+      trimRemote(this.shards);
     });
-    if (this.shards.size >= 96) {
-      const oldest = this.shards.keys().next().value;
-      if (oldest) this.shards.delete(oldest);
-    }
+    this.shards.delete(cacheKey);
     this.shards.set(cacheKey, entry);
     return entry.contents;
   }
