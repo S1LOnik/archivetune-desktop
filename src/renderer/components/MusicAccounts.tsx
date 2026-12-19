@@ -53,32 +53,32 @@ export default function MusicAccounts() {
           const ready = id === 'apple' || configured;
           const token = tokens[id] || '';
           return (
-            <fieldset key={id} disabled={saving || !status} className="min-w-0 p-4 rounded-2xl bg-surface-container-high space-y-3 text-xs">
+            <fieldset key={id} disabled={saving || !status} className="min-w-0 p-4 glass-pane text-on-surface space-y-3 text-xs">
               <div className="flex items-center flex-wrap gap-2">
                 <strong>{label}</strong>
-                <span className={`rounded-full py-1 px-2 ${ready ? 'text-emerald-300 bg-emerald-500/10' : 'text-amber-300 bg-amber-500/10'}`}>
+                <span className={`rounded-full py-1 px-2 ${ready ? 'text-primary bg-primary/15' : 'text-tertiary bg-tertiary/15'}`}>
                   {ready ? 'Ready' : 'Token required'}
                 </span>
                 <label className="ml-auto flex gap-2 items-center">
-                  <input type="checkbox" checked={enabled[id] !== false} onChange={e => toggle(id, e.target.checked)} />
+                  <input type="checkbox" className="accent-primary" checked={enabled[id] !== false} onChange={e => toggle(id, e.target.checked)} />
                   Enabled
                 </label>
               </div>
               {id === 'apple' && (
                 <label className="flex items-center gap-2">Storefront
-                  <select className="rounded-lg p-2 bg-surface" value={status?.storefront.toUpperCase() || 'US'}
+                  <select className="rounded-lg p-2 bg-surface/60 text-on-surface border border-outline/30 focus-visible:outline-primary" value={status?.storefront.toUpperCase() || 'US'}
                     onChange={e => void save(id, undefined, e.target.value)}>
                     {countries.map(code => <option key={code} value={code}>{names.of(code)}</option>)}
                   </select>
                 </label>
               )}
               <div className="flex items-center gap-2">
-                <input type="password" autoComplete="off" className="min-w-0 flex-1 p-2 rounded-lg bg-surface"
+                <input type="password" autoComplete="off" className="min-w-0 flex-1 p-2 rounded-lg bg-surface/60 text-on-surface border border-outline/30 focus-visible:outline-primary"
                   aria-label={label + ' ' + credential} placeholder={configured ? 'Replace ' + credential : credential}
                   value={token} onChange={e => setTokens({ ...tokens, [id]: e.target.value })} />
-                <button type="button" className="text-primary disabled:opacity-40" disabled={!token.trim()}
+                <button type="button" className="rounded-md p-2 text-primary hover:bg-primary/10 disabled:opacity-40" disabled={!token.trim()}
                   onClick={() => void save(id, token)}>Save</button>
-                {configured && <button type="button" onClick={() => void save(id, '')}>Remove</button>}
+                {configured && <button type="button" className="rounded-md p-2 hover:bg-error/10 text-error" onClick={() => void save(id, '')}>Remove</button>}
               </div>
               {id === 'yandex' && <p className="text-on-surface-variant">Direct audio requires YANDEX_MUSIC_SIGNING_SALT in the app environment.</p>}
               {id === 'apple' && <p className="text-on-surface-variant">Public catalog and previews. Music User Token requires an Apple Music developer token.</p>}

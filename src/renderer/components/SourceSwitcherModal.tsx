@@ -8,20 +8,6 @@ import { usePlayer } from '../lib/usePlayer';
 import { rankSourceCandidates } from '../../shared/sourceCandidates';
 import type { MultiTrackCandidate, AudioSourceId } from '../types/electron';
 
-const SOURCE_COLORS: Record<string, string> = {
-  tidal: 'bg-cyan-500/20 text-cyan-300 ',
-  qobuz: 'bg-indigo-500/20 text-indigo-300 ',
-  deezer: 'bg-purple-500/20 text-purple-300 ',
-  jiosaavn: 'bg-emerald-500/20 text-emerald-300 ',
-  youtube: 'bg-red-500/20 text-red-300 ',
-  soundcloud: 'bg-orange-500/20 text-orange-300 ',
-  yandex: 'bg-yellow-500/20 text-yellow-300',
-  vk: 'bg-blue-500/20 text-blue-300',
-  zvuk: 'bg-teal-500/20 text-teal-300',
-  apple: 'bg-pink-500/20 text-pink-300 ',
-  spotify: 'bg-green-500/20 text-green-300 ',
-};
-
 function fmtDur(sec: number) {
   if (!sec) return '--:--';
   const m = Math.floor(sec / 60);
@@ -50,8 +36,6 @@ export default function SourceSwitcherModal() {
     refetchInterval: 5000,
   });
 
-  const [candidates, setCandidates] = useState<MultiTrackCandidate[]>([]);
-  const [loading, setLoading] = useState(false);
   const [threshold, setThreshold] = useState<number>(88);
 
   useEffect(() => {
@@ -62,30 +46,18 @@ export default function SourceSwitcherModal() {
     });
   }, []);
 
-  const loadCandidates = async () => {
-    if (!sourceSwitcherTrack || !window.electronAPI?.providers?.findAlternatives) return;
-    setLoading(true);
-    try {
-      const list = await window.electronAPI.providers.findAlternatives({
-        id: sourceSwitcherTrack.id,
-        source: sourceSwitcherTrack.source,
-        title: sourceSwitcherTrack.title,
-        artist: sourceSwitcherTrack.artist,
-        album: sourceSwitcherTrack.album,
-        isrc: sourceSwitcherTrack.isrc,
-        duration: sourceSwitcherTrack.duration,
-      });
-      setCandidates(list || []);
-    } catch {
-      setCandidates([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (sourceSwitcherTrack) void loadCandidates();
-  }, [sourceSwitcherTrack?.id]);
+  const { data: candidates = [], isFetching: loading, refetch } = useQuery({
+    queryKey: ['sourceAlternatives', sourceSwitcherTrack?.source, sourceSwitcherTrack?.id, enabledSources, status],
+    enabled: Boolean(sourceSwitcherTrack),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      if (!sourceSwitcherTrack) return [];
+      const { id, source, title, artist, album, isrc, duration } = sourceSwitcherTrack;
+      return window.electronAPI.providers.findAlternatives({ id, source, title, artist, album, isrc, duration });
+    },
+  });
 
   if (!sourceSwitcherTrack) return null;
 
@@ -129,14 +101,14 @@ export default function SourceSwitcherModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[110] bg-black/70 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-[110] bg-surface/70 backdrop-blur-md flex items-center justify-center p-4"
       onClick={() => setSourceSwitcherTrack(null)}
     >
       <div
         className="glass-overlay w-full max-w-2xl overflow-hidden flex flex-col max-h-[82vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4   flex items-center justify-between">
+        <div className="px-6 py-4 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <Sparkles size={17} className="text-primary" />
@@ -148,9 +120,9 @@ export default function SourceSwitcherModal() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={loadCandidates}
+              onClick={() => void refetch()}
               disabled={loading}
-              className="p-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant"
+              className="p-2 rounded-xl bg-surface/50 hover:bg-primary/10 text-on-surface-variant"
               title="Refresh search"
             >
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
@@ -158,7 +130,7 @@ export default function SourceSwitcherModal() {
             <button
               aria-label="Close source switcher"
               onClick={() => setSourceSwitcherTrack(null)}
-              className="p-2 rounded-xl hover:bg-surface-container-high text-on-surface-variant"
+              className="p-2 rounded-xl hover:bg-surface/50 text-on-surface-variant"
             >
               <X size={16} />
             </button>
@@ -166,16 +138,16 @@ export default function SourceSwitcherModal() {
         </div>
 
         {/* Smart Auto-Switch Bar + Instant force-source buttons */}
-        <div className="px-6 py-3 bg-surface-container-high/70   flex flex-col gap-2.5">
+        <div className="mx-4 rounded-2xl px-3 py-3 bg-surface/40 flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2">
               <button
                 aria-pressed={autoUpgradeLossless}
                 onClick={() => setAutoUpgradeLossless(!autoUpgradeLossless)}
-                className={`px-3 py-1 rounded-xl text-xs font-bold  transition ${
+                className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
                   autoUpgradeLossless
-                    ? 'bg-emerald-500/20 text-emerald-300 '
-                    : 'bg-surface-container text-on-surface-variant '
+                    ? 'bg-primary/15 text-primary'
+                    : 'bg-surface/50 text-on-surface-variant'
                 }`}
               >
                 {autoUpgradeLossless ? 'Auto-select enabled' : 'Auto-select disabled'}
@@ -203,7 +175,7 @@ export default function SourceSwitcherModal() {
             {!loading && recommended && (
               <button
                 onClick={() => void handleSelectCandidate(recommended)}
-                className="px-3 py-1 rounded-xl text-xs font-bold bg-primary text-on-primary hover:opacity-90 transition flex items-center gap-1.5"
+                className="px-3 py-1 rounded-xl text-xs font-bold bg-primary/20 text-primary hover:bg-primary/30 transition flex items-center gap-1.5"
               >
                 <Sparkles size={12} />
                 Recommended ({recommended.source.toUpperCase()} • {recommended.qualityLabel})
@@ -223,9 +195,7 @@ export default function SourceSwitcherModal() {
                   if (keepCurrentAudio(src)) return;
                   void playTrack(sourceSwitcherTrack, src);
                 }}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold  transition hover:brightness-110 ${
-                  SOURCE_COLORS[src] || 'bg-surface-container text-on-surface '
-                }`}
+                className="px-2.5 py-1 rounded-full text-[11px] font-semibold transition bg-primary/10 text-primary hover:bg-primary/20"
               >
                 {src.toUpperCase()}
                 {src === 'spotify' && (native?.needsLogin ? ' • Sign in again for native audio' : native && !native.enabled ? ' • Not enabled' : '')}
@@ -255,9 +225,9 @@ export default function SourceSwitcherModal() {
                 <button
                   key={`${cand.source}:${cand.id}`}
                   onClick={() => void handleSelectCandidate(cand)}
-                  className="w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-surface-container-high/60 hover:bg-surface-container-highest   transition group"
+                  className="w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-surface/50 hover:bg-primary/10 transition group"
                 >
-                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-surface-container flex-shrink-0">
+                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-surface/50 flex-shrink-0">
                     {cand.thumbnail ? (
                       <img src={cand.thumbnail} alt="" className="w-full h-full object-cover" />
                     ) : (
@@ -267,9 +237,7 @@ export default function SourceSwitcherModal() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold  ${
-                          SOURCE_COLORS[cand.source] || 'bg-surface-container text-on-surface'
-                        }`}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-secondary/15 text-secondary"
                       >
                         {cand.source.toUpperCase()}
                       </span>
@@ -277,7 +245,7 @@ export default function SourceSwitcherModal() {
                         {cand.title}
                       </span>
                       {cand.lossless && !unverified(cand) && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-primary/15 text-primary">
                           LOSSLESS
                         </span>
                       )}
@@ -291,10 +259,10 @@ export default function SourceSwitcherModal() {
                     <span
                       className={`text-xs font-bold px-2 py-0.5 rounded-lg ${
                         scorePct >= 85
-                          ? 'bg-emerald-500/15 text-emerald-300'
+                          ? 'bg-primary/15 text-primary'
                           : scorePct >= 65
-                          ? 'bg-amber-500/15 text-amber-300'
-                          : 'bg-surface-container text-on-surface-variant'
+                          ? 'bg-tertiary/15 text-tertiary'
+                          : 'bg-surface/50 text-on-surface-variant'
                       }`}
                     >
                       {scorePct}% match

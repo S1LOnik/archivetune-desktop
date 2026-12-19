@@ -1,8 +1,10 @@
 # ArchiveTune Desktop
 
-Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16). Current release: **v16.7.7**. Built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16). Current release: **v16.8.0**. Built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
 
-The v16.7.7 release adds desktop UI polish, improved Now Playing and sidebar layouts, ambient card glow, resilient library/lyrics handling, and smoother playback synchronization.
+Version 16.8.0 adds Apple Music, Yandex Music, VK Music and Zvuk alongside YouTube and Spotify. Library scans and lyrics requests share work, and delayed playback responses are ignored after a source switch.
+
+On Linux, choose **Wallpaper** as the theme color source to follow Caelestia’s `~/.local/state/caelestia/scheme.json` live. The floating SDR glass panels, account controls and source switcher update without restarting.
 
 ## Key Features Ported from the ArchiveTune Mobile App
 

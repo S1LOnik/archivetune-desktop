@@ -177,7 +177,7 @@ html[data-glass-effect="off"] :is(.library-tabs, .featured-source-badge, [class*
 }
 
 /* Hyprland blurs the desktop beneath the window. Keep foreground content sharp. */
-:is(.app-sidebar, .app-content, .now-playing-side-panel, .queue-drawer, .player-bar) {
+:is(.glass-pane, .app-sidebar, .app-content, .now-playing-side-panel, .queue-drawer, .player-bar) {
   border-radius: 14px;
   background-color: color-mix(in srgb, var(--md-surface-container-low) var(--pane-opacity), transparent);
   box-shadow: inset 0 0 0 1px var(--glass-edge), 0 3px 8px rgb(0 0 0 / 12%);
