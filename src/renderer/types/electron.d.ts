@@ -1,5 +1,6 @@
 import type { LyricsProvider } from '../../shared/lyricsPriority';
 import type { DownloadAuditResult } from '../../shared/downloadAudit';
+import type { MusicSource, MusicStatus } from '../../shared/musicSources';
 import type { DownloadFormat, DownloadedAudio } from '../../shared/downloadAudio';
 import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
@@ -30,6 +31,9 @@ export type AudioSourceId =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple'
   | 'youtube'
   | 'soundcloud'
@@ -462,6 +466,12 @@ declare global {
         getSuggested: (videoId: string) => Promise<Track[]>;
       };
       providers: {
+        musicStatus: () => Promise<MusicStatus>;
+        configureMusic: (id: MusicSource, token?: string, country?: string) => Promise<MusicStatus>;
+        appleEntities: (query: string) => Promise<{
+          artists: { id: string; name: string; thumbnail?: string }[];
+          albums: { id: string; title: string; artist: string; thumbnail?: string }[];
+        }>;
         searchMulti: (query: string, source?: string) => Promise<MultiTrackCandidate[]>;
         resolveUniversal: (track: object, forceSource?: AudioSourceId, options?: { priority?: 'playback' | 'prebuffer' }) => Promise<SmartStreamResolution>;
         findAlternatives: (track: object) => Promise<MultiTrackCandidate[]>;

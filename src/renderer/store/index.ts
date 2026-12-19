@@ -1,3 +1,4 @@
+import { defaultSourceOrder } from '../../shared/musicSources';
 import type { LyricsProvider } from '../../shared/lyricsPriority';
 import type { DownloadFormat } from '../../shared/downloadAudio';
 import {
@@ -61,23 +62,14 @@ export interface ContextMenuState {
   track: Track;
 }
 
-const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
-  'tidal',
-  'qobuz',
-  'deezer',
-  'jiosaavn',
-  'youtube',
-  'soundcloud',
-  'apple',
-  'spotify',
-];
+const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [...defaultSourceOrder];
 
 const DEFAULT_ENABLED_SOURCES: Record<AudioSourceId, boolean> = {
   tidal: true,
   qobuz: true,
   deezer: true,
   jiosaavn: true,
-  apple: true,
+  yandex: true, vk: true, zvuk: true, apple: true,
   youtube: true,
   soundcloud: true,
   spotify: true,

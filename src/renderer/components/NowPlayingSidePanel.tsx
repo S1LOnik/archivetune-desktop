@@ -49,6 +49,12 @@ function formatSourceLabel(source?: string): string {
       return 'Deezer';
     case 'jiosaavn':
       return 'JioSaavn';
+    case 'vk':
+      return 'VK Music';
+    case 'yandex':
+      return 'Yandex Music';
+    case 'zvuk':
+      return 'Zvuk';
     case 'apple':
       return 'Apple Music';
     case 'youtube':

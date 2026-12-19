@@ -87,7 +87,7 @@ export default function AlbumPage() {
                   name: album.title,
                   description: album.artist,
                   thumbnail: album.thumbnail,
-                  source: 'youtube',
+                  source: id?.startsWith('apple:') ? 'imported' : 'youtube',
                   tags: ['Album'],
                   trackCount: album.tracks.length,
                   tracks: album.tracks,

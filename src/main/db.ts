@@ -1,3 +1,4 @@
+import { defaultSourceOrder } from '../shared/musicSources';
 import type { LyricsProvider } from '../shared/lyricsPriority';
 import type { DownloadFormat } from '../shared/downloadAudio';
 import {
@@ -51,6 +52,9 @@ export type AudioSourceId =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple'
   | 'youtube'
   | 'soundcloud'
@@ -177,6 +181,8 @@ export interface AppSettings {
   deezerQuality: 'FLAC' | 'MP3_320' | 'MP3_128';
   saavnQuality: '320' | '160';
   soundcloudQuality: 'OPUS_160' | 'MP3_128';
+  musicCredentials?: Partial<Record<import('../shared/musicSources').MusicSource, string>>;
+  appleStorefront?: string;
   tidalToken: string;
   qobuzToken: string;
   deezerArl: string;
@@ -296,16 +302,20 @@ export interface DatabaseSchema {
   };
 }
 
-export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
-  'spotify',
-  'youtube',
-  'soundcloud',
-  'qobuz',
-  'tidal',
-  'deezer',
-  'jiosaavn',
-  'apple',
-];
+function migrateSourceSettings(settings: Partial<AppSettings> = {}) {
+  const order = Array.isArray(settings.sourceOrder) ? settings.sourceOrder : [];
+  const enabledSources = { ...DEFAULT_SETTINGS.enabledSources };
+  for (const id of DEFAULT_SOURCE_ORDER) {
+    const enabled = settings.enabledSources?.[id];
+    if (typeof enabled === 'boolean') enabledSources[id] = enabled;
+  }
+  return {
+    enabledSources,
+    sourceOrder: [...new Set([...order.filter(id => DEFAULT_SOURCE_ORDER.includes(id)), ...DEFAULT_SOURCE_ORDER])],
+  };
+}
+
+export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [...defaultSourceOrder];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -342,7 +352,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     qobuz: true,
     deezer: true,
     jiosaavn: true,
-    apple: true,
+    yandex: true, vk: true, zvuk: true, apple: true,
     youtube: true,
     soundcloud: true,
     spotify: true,
@@ -552,14 +562,7 @@ export function getDb(): DatabaseSchema {
           ...(raw.settings || {}),
           themeColorSource: resolvedThemeColorSource,
           dynamicColorFromArt: resolvedThemeColorSource === 'song',
-          enabledSources: {
-            ...DEFAULT_SETTINGS.enabledSources,
-            ...(raw.settings?.enabledSources || {}),
-          },
-          sourceOrder:
-            Array.isArray(raw.settings?.sourceOrder) && raw.settings.sourceOrder.length > 0
-              ? raw.settings.sourceOrder
-              : [...DEFAULT_SOURCE_ORDER],
+          ...migrateSourceSettings(raw.settings ?? {}),
         },
         stats: {
           ...DEFAULT_STATS,
@@ -918,13 +921,22 @@ export function deleteLyricsAlignment(trackId: string): boolean {
   return true;
 }
 
+function publicSettings<T extends Partial<AppSettings>>({ musicCredentials, ...settings }: T) {
+  return settings;
+}
+
+function publicState() {
+  const db = getDb();
+  return { ...db, settings: publicSettings(db.settings) };
+}
+
 export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void): void {
   ipcMain.handle('db:getInitialState', () => {
-    return getDb();
+    return publicState();
   });
 
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
-    return updateSettings(partial);
+    return publicSettings(updateSettings(publicSettings(partial)));
   });
 
   ipcMain.handle('db:saveQueueState', (_e, queueState: DatabaseSchema['queueState']) => {
@@ -1050,7 +1062,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       filters: [{ name: 'ArchiveTune Backup JSON', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(result.filePath, JSON.stringify(getDb(), null, 2), 'utf-8');
+    fs.writeFileSync(result.filePath, JSON.stringify(publicState(), null, 2), 'utf-8');
     return { ok: true, filePath: result.filePath };
   });
 
@@ -1070,10 +1082,14 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       dbCache = {
         ...cur,
         ...parsed,
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+        settings: {
+          ...DEFAULT_SETTINGS, ...parsed.settings, musicCredentials: cur.settings.musicCredentials,
+          ...migrateSourceSettings(parsed.settings),
+          themeColorSource: resolveThemeColorSource(parsed.settings),
+        },
       };
       saveDbImmediate();
-      return { ok: true, state: dbCache };
+      return { ok: true, state: publicState() };
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Import failed' };
     }

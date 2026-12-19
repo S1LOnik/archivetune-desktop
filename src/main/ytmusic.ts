@@ -11,6 +11,7 @@
 
 import { rankAudio, type QualityStatus } from '../shared/smartAutoQuality';
 type StreamTier = QualityStatus['tier'];
+import { appleCollection } from './music/apple';
 import { ipcMain, app } from 'electron';
 import { execFile } from 'child_process';
 import fs from 'fs';
@@ -1383,7 +1384,11 @@ export function setupYTMusicIPC(): void {
   );
   ipcMain.handle('ytmusic:getExplore', async () => ytmusicGetExplore());
   ipcMain.handle('ytmusic:getSuggested', async (_e, videoId: string) => ytmusicGetSuggested(videoId));
-  ipcMain.handle('ytmusic:getAlbum', async (_e, albumId: string) => ytmusicGetAlbum(albumId));
-  ipcMain.handle('ytmusic:getArtist', async (_e, artistId: string) => ytmusicGetArtist(artistId));
+  ipcMain.handle('ytmusic:getAlbum', async (_e, albumId: string) =>
+    albumId.startsWith('apple:') ? (getDb().settings.enabledSources.apple ? appleCollection(albumId, false) : null)
+      : ytmusicGetAlbum(albumId));
+  ipcMain.handle('ytmusic:getArtist', async (_e, artistId: string) =>
+    artistId.startsWith('apple:') ? (getDb().settings.enabledSources.apple ? appleCollection(artistId, true) : null)
+      : ytmusicGetArtist(artistId));
   ipcMain.handle('ytmusic:getPlaylist', async (_e, playlistId: string) => ytmusicGetPlaylist(playlistId));
 }

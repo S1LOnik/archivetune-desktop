@@ -1,7 +1,8 @@
+import { defaultSourceOrder } from '../shared/musicSources';
 import { normalizeIsrc } from '../shared/recordingVersion';
 import type { ConnectTrack, LivePlaybackPatch, WsLiveSyncUpdateMessage } from '../shared/connectProtocol';
 
-const SOURCES = new Set(['youtube', 'spotify', 'local', 'soundcloud', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'apple']);
+const SOURCES = new Set<string>([...defaultSourceOrder, 'local']);
 const MODES = new Set(['none', 'level1', 'level2', 'manual']);
 const FIELDS = ['queue', 'lyrics', 'volume'] as const;
 type Field = typeof FIELDS[number];
@@ -22,6 +23,10 @@ function cleanTrack(value: ConnectTrack): ConnectTrack | undefined {
   };
   if (value.album === null || trackText(value.album)) track.album = value.album;
   if (value.thumbnailUrl === null || trackText(value.thumbnailUrl, 8192)) track.thumbnailUrl = value.thumbnailUrl;
+  if (typeof value.videoId === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(value.videoId)) {
+    track.videoId = value.videoId;
+    if (value.resolvedSource === 'youtube') track.resolvedSource = 'youtube';
+  }
   const isrc = normalizeIsrc(value.isrc);
   if (isrc) track.isrc = isrc;
   if (trackText(value.spotifyUri, 256)) track.spotifyUri = value.spotifyUri;

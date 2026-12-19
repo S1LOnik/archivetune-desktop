@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { available, musicIds } from '../../shared/musicSources';
+import { useMusicStatus } from './MusicAccounts';
 import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, CheckCircle2, Sparkles, ArrowRight } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
@@ -13,6 +15,9 @@ const SOURCE_COLORS: Record<string, string> = {
   jiosaavn: 'bg-emerald-500/20 text-emerald-300 ',
   youtube: 'bg-red-500/20 text-red-300 ',
   soundcloud: 'bg-orange-500/20 text-orange-300 ',
+  yandex: 'bg-yellow-500/20 text-yellow-300',
+  vk: 'bg-blue-500/20 text-blue-300',
+  zvuk: 'bg-teal-500/20 text-teal-300',
   apple: 'bg-pink-500/20 text-pink-300 ',
   spotify: 'bg-green-500/20 text-green-300 ',
 };
@@ -27,6 +32,7 @@ function fmtDur(sec: number) {
 export default function SourceSwitcherModal() {
   const { sourceSwitcherTrack, setSourceSwitcherTrack, pushToast } = useUIStore();
   const {
+    enabledSources,
     resolvedSourceId,
     isPlaying,
     isLosslessActive,
@@ -35,6 +41,7 @@ export default function SourceSwitcherModal() {
     setAutoUpgradeLossless,
     setDspOption,
   } = usePlayerStore();
+  const { status } = useMusicStatus();
   const { playTrack } = usePlayer();
   const { data: native } = useQuery({
     queryKey: ['spotifyNativeStatus'],
@@ -65,6 +72,7 @@ export default function SourceSwitcherModal() {
         title: sourceSwitcherTrack.title,
         artist: sourceSwitcherTrack.artist,
         album: sourceSwitcherTrack.album,
+        isrc: sourceSwitcherTrack.isrc,
         duration: sourceSwitcherTrack.duration,
       });
       setCandidates(list || []);
@@ -102,7 +110,9 @@ export default function SourceSwitcherModal() {
       title: cand.title,
       artist: cand.artist,
       album: cand.album,
-      isrc: cand.isrc,
+      isrc: cand.isrc || sourceSwitcherTrack.isrc,
+      videoId: cand.source === 'youtube' ? cand.id : undefined,
+      resolvedSource: cand.source === 'youtube' ? cand.source : undefined,
       path: undefined,
       source: cand.source,
       spotifyUri: cand.source === 'spotify' ? cand.id : undefined,
@@ -115,7 +125,7 @@ export default function SourceSwitcherModal() {
     await playTrack(targetTrack, cand.source as AudioSourceId);
   };
 
-  const quickSources: AudioSourceId[] = ['spotify', 'youtube', 'soundcloud', 'tidal', 'qobuz', 'deezer', 'jiosaavn'];
+  const quickSources: AudioSourceId[] = ['spotify', 'youtube', 'soundcloud', 'tidal', 'qobuz', 'deezer', 'jiosaavn', ...musicIds];
 
   return (
     <div
@@ -205,7 +215,7 @@ export default function SourceSwitcherModal() {
             <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mr-1">
               Services
             </span>
-            {quickSources.map((src) => (
+            {quickSources.filter(id => enabledSources[id] !== false && available(id, status)).map((src) => (
               <button
                 key={src}
                 onClick={() => {
@@ -228,7 +238,7 @@ export default function SourceSwitcherModal() {
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {loading ? (
             <div className="py-12 text-center text-sm text-on-surface-variant">
-              Searching matches across Tidal, Qobuz, Deezer, YTM, JioSaavn, and SoundCloud...
+              Searching enabled music sources…
             </div>
           ) : candidates.length === 0 ? (
             <div className="py-12 text-center text-sm text-on-surface-variant">

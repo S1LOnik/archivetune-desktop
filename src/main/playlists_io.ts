@@ -20,6 +20,28 @@ import https from 'https';
 import { ytmusicGetPlaylist } from './ytmusic';
 import { getDb, PersistedPlaylist, PersistedTrack, saveDbImmediate } from './db';
 import { spotifyGetPlaylistTracks } from './spotify';
+import { storefront } from './music/accounts';
+import { isMusicSource } from '../shared/musicSources';
+
+function musicLink(id: string) {
+  const [source, key] = id.split(':');
+  if (source === 'vk' && /^-?\d+_\d+$/.test(key)) return 'https://vk.com/audio' + key;
+  if (!/^\d+$/.test(key)) return;
+  if (source === 'apple') return 'https://music.apple.com/' + storefront() + '/song/' + key;
+  if (source === 'yandex') return 'https://music.yandex.ru/track/' + key;
+  if (source === 'zvuk') return 'https://zvuk.com/track/' + key;
+}
+
+function musicTrack(line: string) {
+  const url = line.split(/[?#]/)[0].replace(/\/$/, '');
+  const id = url
+    .replace(/^https:\/\/music\.apple\.com\/[a-z]{2}\/song\/(?:[^/]+\/)?(\d+)$/i, 'apple:$1')
+    .replace(/^https:\/\/music\.yandex\.ru\/(?:album\/\d+\/)?track\/(\d+)$/, 'yandex:$1')
+    .replace(/^https:\/\/vk\.com\/audio(-?\d+_\d+)$/, 'vk:$1')
+    .replace(/^https:\/\/zvuk\.com\/track\/(\d+)$/, 'zvuk:$1');
+  const source = id.split(':')[0];
+  if (isMusicSource(source) && id.split(':').length === 2 && musicLink(id)) return { id, source };
+}
 
 function fetchJson(url: string): Promise<any> {
   return new Promise((resolve) => {
@@ -62,13 +84,14 @@ function parseM3U(content: string): PersistedTrack[] {
     }
     if (line.startsWith('#')) continue;
 
-    const isFile = fs.existsSync(line);
+    const music = musicTrack(line);
+    const isFile = !music && fs.existsSync(line);
     tracks.push({
-      id: isFile ? `local-${Buffer.from(line).toString('hex').slice(0, 14)}` : `imp-${Math.random().toString(36).slice(2, 10)}`,
+      id: music?.id ?? (isFile ? `local-${Buffer.from(line).toString('hex').slice(0, 14)}` : `imp-${Math.random().toString(36).slice(2, 10)}`),
       title: pendingExt?.title || path.basename(line, path.extname(line)),
       artist: pendingExt?.artist || 'Unknown Artist',
       duration: pendingExt?.duration || 0,
-      source: isFile ? 'local' : 'youtube',
+      source: music?.source ?? (isFile ? 'local' : 'youtube'),
       path: isFile ? line : undefined,
     });
     pendingExt = null;
@@ -184,7 +207,8 @@ export function setupPlaylistsIoIPC(win?: BrowserWindow): void {
         const parsed = JSON.parse(content);
         if (parsed.name) name = parsed.name;
         const arr = Array.isArray(parsed) ? parsed : parsed.tracks || [];
-        tracks = arr.filter((x: any) => x?.title);
+        tracks = arr.filter((x: any) => x?.title).map((track: PersistedTrack) =>
+          !track.source && typeof track.id === 'string' ? { ...track, ...musicTrack(track.id) } : track);
       } else {
         tracks = parseM3U(content);
       }
@@ -229,7 +253,7 @@ export function setupPlaylistsIoIPC(win?: BrowserWindow): void {
       const lines = ['#EXTM3U'];
       for (const t of pl.tracks) {
         lines.push(`#EXTINF:${Math.round(t.duration || 0)},${t.artist} - ${t.title}`);
-        lines.push(t.path || `https://music.youtube.com/watch?v=${t.id}`);
+        lines.push(t.path || musicLink(t.id || '') || `https://music.youtube.com/watch?v=${t.id}`);
       }
       fs.writeFileSync(res.filePath, lines.join('\n'), 'utf-8');
     }

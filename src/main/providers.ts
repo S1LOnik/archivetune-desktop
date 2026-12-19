@@ -1,5 +1,5 @@
 /**
- * providers.ts — 8-Platform Multi-Source Audio Matrix, Latency Monitor & Smart Routing Engine
+ * providers.ts — Multi-source search, latency monitoring and guarded audio routing
  *
  * Ports S1LOnik/ArchiveTune's UniversalFallbackMatrix.kt, LatencyServerMonitor,
  * TidalAudioProvider, QobuzAudioProvider, DeezerAudioProvider, AppleMusicCatalog,
@@ -23,6 +23,16 @@ import { getWarmedStreamCache } from './warmedStreamCache';
 import { antiRemixGuard, normalizeIsrc, recordingVersionTokens, sameRecordingVersion } from '../shared/recordingVersion';
 import { isSoundCloudTrackId, soundCloudTrackId } from '../shared/soundcloudTrackId';
 import { extractValidYouTubeVideoId } from '../shared/playerHelpers';
+
+import { available, isMusicSource, musicIds, type MusicSource } from '../shared/musicSources';
+import { accountRevision, configureMusic, musicStatus } from './music/accounts';
+import { apple, appleEntities } from './music/apple';
+import { yandex } from './music/yandex';
+import { vk } from './music/vk';
+import { zvuk } from './music/zvuk';
+import { providerTitle, type Adapter, type Song } from './music/http';
+
+const adapters: Record<MusicSource, Adapter> = { apple, yandex, vk, zvuk };
 
 export interface MultiTrackCandidate {
   id: string;
@@ -176,13 +186,19 @@ const HEALTH_ENDPOINTS: Array<{ source: AudioSourceId; name: string; url: string
   { source: 'jiosaavn', name: 'JioSaavn 320k', url: 'https://www.jiosaavn.com/' },
   { source: 'youtube', name: 'YouTube Music', url: 'https://music.youtube.com/generate_204' },
   { source: 'soundcloud', name: 'SoundCloud', url: 'https://api-v2.soundcloud.com/' },
+  { source: 'yandex', name: 'Yandex Music', url: 'https://api.music.yandex.net/' },
+  { source: 'vk', name: 'VK Music', url: 'https://api.vk.com/' },
+  { source: 'zvuk', name: 'Zvuk', url: 'https://zvuk.com/' },
   { source: 'apple', name: 'Apple Music Catalog', url: 'https://itunes.apple.com/' },
   { source: 'spotify', name: 'Spotify', url: 'https://api.spotify.com/v1/' },
 ];
 
 export async function checkAllProviderLatencies(): Promise<ProviderLatencyInfo[]> {
+  const { enabledSources } = getDb().settings;
+  const status = musicStatus();
+  const endpoints = HEALTH_ENDPOINTS.filter(ep => enabledSources[ep.source] !== false && available(ep.source, status));
   const results = await Promise.all(
-    HEALTH_ENDPOINTS.map(async (ep) => {
+    endpoints.map(async (ep) => {
       const ms = await measureLatency(ep.url);
       const info: ProviderLatencyInfo = {
         source: ep.source,
@@ -234,12 +250,6 @@ export async function searchTidal(query: string, limit = 10, signal?: AbortSigna
     }
   }
   return [];
-}
-
-function providerTitle(title?: string, version?: string): string {
-  const name = title || 'Unknown';
-  if (!version || name.toLowerCase().includes(version.toLowerCase())) return name;
-  return `${name} (${version.replace(/^[([]|[)\]]$/g, '')})`;
 }
 
 type ProviderAudio = { url: string; qualityLabel: string; codec?: string; lossless: boolean };
@@ -474,27 +484,7 @@ export async function resolveJioSaavnStream(trackId: string, quality = getDb().s
   return null;
 }
 
-// ─── 6. APPLE MUSIC CATALOG PROVIDER ──────────────────────────────────────────
-
-export async function searchAppleMusic(query: string, limit = 10): Promise<MultiTrackCandidate[]> {
-  const data = await httpRequestJson<any>(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=${limit}`
-  );
-  if (!Array.isArray(data?.results)) return [];
-  return data.results.map((r: any) => ({
-    id: `apple:${r.trackId}`,
-    externalId: String(r.trackId),
-    title: r.trackName || 'Unknown',
-    artist: r.artistName || 'Unknown',
-    album: r.collectionName,
-    duration: Math.round((r.trackTimeMillis || 0) / 1000),
-    thumbnail: typeof r.artworkUrl100 === 'string' ? r.artworkUrl100.replace('/100x100bb.jpg', '/600x600bb.jpg') : undefined,
-    source: 'apple' as const,
-    qualityLabel: 'Apple Catalog',
-    codec: 'ALAC/Virtual',
-    lossless: false,
-  }));
-}
+export const searchAppleMusic = (query: string, limit = 10) => apple.search(query, limit);
 
 // ─── 7. SOUNDCLOUD API v2 PROVIDER ────────────────────────────────────────────
 
@@ -541,42 +531,48 @@ export async function resolveSoundCloudStream(trackId: string): Promise<string |
 
 // ─── 8. UNIVERSAL AUDIO FALLBACK & AUTO-UPGRADE ENGINE ────────────────────────
 
+async function searchYouTube(query: string, limit: number, videos = false): Promise<MultiTrackCandidate[]> {
+  const [songs, clips] = await Promise.all([
+    ytmusicSearchSongs(query, limit).catch(() => []),
+    videos ? ytmusicSearchVideos(query, limit).catch(() => []) : [],
+  ]);
+  return [...new Map([...clips, ...songs].map(song => [song.id, song])).values()].map(y => ({
+    id: y.id, externalId: y.id, title: y.title, artist: y.artist, album: y.album,
+    duration: y.duration, thumbnail: y.thumbnail, source: 'youtube', qualityLabel: 'YouTube Audio',
+  }));
+}
+
+type Search = (query: string, limit: number) => Promise<MultiTrackCandidate[]>;
+const searches: Record<AudioSourceId, Search> = {
+  tidal: searchTidal, qobuz: searchQobuz, deezer: searchDeezer, jiosaavn: searchJioSaavn,
+  soundcloud: searchSoundCloud, spotify: spotifySearchCandidates,
+  youtube: searchYouTube,
+  apple: apple.search, yandex: yandex.search, vk: vk.search, zvuk: zvuk.search,
+};
+
+export async function searchProviders(query: string, source: 'all' | AudioSourceId, alternativeFor?: StreamTrack) {
+  if (!query.trim()) return [];
+  const { enabledSources } = getDb().settings;
+  const status = musicStatus();
+  const ids = (Object.keys(searches) as AudioSourceId[]).filter(id =>
+    (source === 'all' || source === id) && enabledSources[id] !== false && available(id, status));
+  const results = await Promise.all(ids.map(id => {
+    const limit = alternativeFor ? 5 : source !== 'all' ? 15 : id === 'youtube' ? 8 : 5;
+    if (id === 'youtube' && alternativeFor && isSpotifyOrigin(alternativeFor)) return searchYouTube(query, limit, true);
+    return searches[id](query, limit).catch(() => []);
+  }));
+  return results.flat();
+}
+
 export async function findAlternativeSources(input: StreamTrack): Promise<MultiTrackCandidate[]> {
   const track = matchingTrack(input);
-  const query = sourceSearchQuery(track);
-
-  const [tidal, qobuz, deezer, saavn, ytm, sc, sp, duration] = await Promise.all([
-    searchTidal(query, 4).catch(() => []),
-    searchQobuz(query, 4).catch(() => []),
-    searchDeezer(query, 4).catch(() => []),
-    searchJioSaavn(query, 4).catch(() => []),
-    isSpotifyOrigin(track)
-      ? Promise.all([ytmusicSearchSongs(query, 5).catch(() => []), ytmusicSearchVideos(query, 5).catch(() => [])])
-        .then(([songs, videos]) => [...new Map([...songs, ...videos].map(song => [song.id, song])).values()])
-      : ytmusicSearchSongs(query, 4).catch(() => []),
-    searchSoundCloud(query, 3).catch(() => []),
-    spotifySearchCandidates(query, 6).catch(() => []),
-    sourceTrackDuration(track),
+  const [all, duration] = await Promise.all([
+    searchProviders(sourceSearchQuery(track), 'all', track), sourceTrackDuration(track),
   ]);
-
-  const ytmCandidates: MultiTrackCandidate[] = ytm.map((y) => ({
-    id: y.id,
-    externalId: y.id,
-    title: y.title,
-    artist: y.artist,
-    album: y.album,
-    duration: y.duration,
-    thumbnail: y.thumbnail,
-    source: 'youtube',
-    qualityLabel: 'YouTube Audio',
-    lossless: false,
-  }));
-
-  const all = [...tidal, ...qobuz, ...deezer, ...saavn, ...ytmCandidates, ...sc, ...(sp as MultiTrackCandidate[])];
   const scored: MultiTrackCandidate[] = [];
 
   for (const cand of all) {
-    const score = candidateScore({ ...track, duration }, cand, cand.id === track.id);
+    const score = candidateScore({ ...track, duration }, cand, !isMusicSource(cand.source) && cand.id === track.id);
     if (score) scored.push({ ...cand, matchScore: Math.round(score * 100) });
   }
 
@@ -697,6 +693,7 @@ async function resolveBySourceId(
   verifiedSpotifyId?: string,
   exactIsrc?: string,
   tier: QualityStatus['tier'] = 'manual',
+  originSong?: Song | null,
 ): Promise<ProviderAudio & { actualSource?: AudioSourceId; headers?: Record<string, string>; spotifyId?: string; resolvedVideoId?: string } | null> {
   const query = sourceSearchQuery(track);
   const versioned = recordingVersionTokens(track).length > 0;
@@ -706,6 +703,19 @@ async function resolveBySourceId(
       .filter(({ score }) => score > (requireCloseMatch ? 0.90 : 0.72))
       .sort((a, b) => b.score - a.score)[0]?.candidate ?? null;
   };
+
+  if (isMusicSource(source)) {
+    const adapter = adapters[source];
+    const direct = track.id.startsWith(source + ':');
+    const candidate = direct ? track : pickBest(await adapter.search(query, 8, signal));
+    if (!candidate || signal?.aborted) return null;
+    const id = candidate.id.slice(source.length + 1);
+    const song = direct && originSong ? originSong : await adapter.lookup(id, signal);
+    if (!song || signal?.aborted ||
+        !candidateScore({ ...track, duration: track.duration || song.duration }, song)) return null;
+    const audio = await adapter.stream(song, signal);
+    return losslessOnly && !audio?.lossless ? null : audio;
+  }
 
   if (source === 'tidal' || source === 'qobuz' || source === 'deezer') {
     const open = (id: string) => source === 'tidal' ? tidalAudio(id, settings.tidalQuality, losslessOnly, signal)
@@ -732,7 +742,7 @@ async function resolveBySourceId(
     } else if (track.id.startsWith(`${source}:`)) {
       return open(track.id);
     } else {
-      const match = pickBest(await search(query, 6, signal));
+      const match = pickBest(await search(query, 6, signal), track.source === 'apple');
       if (match) return open(match.id);
     }
   } else if (source === 'jiosaavn') {
@@ -940,7 +950,9 @@ export async function resolveUniversalStream(
   const preferSpotify = forceSource === 'spotify';
   const spotifyId = originSpotifyId ?? (settings.nativeSpotifyEnabled && (!forceSource || forceSource === 'spotify')
     ? findSpotifyLibraryId(normalizedTrack, likedSongs) : undefined);
-  const strictRoute = !forceSource && !explicitYouTubeResolution && Boolean(spotifyOrigin || normalizeIsrc(track.isrc));
+  const status = musicStatus();
+  const origin = musicIds.find(id => track.id.startsWith(id + ':'));
+  const strictRoute = !forceSource && !explicitYouTubeResolution && Boolean(origin === 'apple' || spotifyOrigin || normalizeIsrc(track.isrc));
   const preferred = settings.preferredAudioSource;
   const losslessSources: AudioSourceId[] = ['qobuz', 'tidal', 'deezer'];
   const autoLosslessSources = !constrained && !forceSource && !explicitYouTubeResolution && (strictRoute || (preferred === 'auto' && settings.autoUpgradeLossless))
@@ -951,6 +963,9 @@ export async function resolveUniversalStream(
       (source === 'deezer' && settings.deezerQuality === 'FLAC'))
     : [];
   const originalProvider = losslessSources.find(source => source === track.source && track.id.startsWith(`${source}:`));
+  const fallbacks = new Set<AudioSourceId>(['spotify', 'youtube', 'yandex', 'vk', 'zvuk']);
+  if (!guardedYouTube) fallbacks.add('soundcloud');
+  const orderedFallbacks = [...new Set([...settings.sourceOrder, ...fallbacks])].filter(id => fallbacks.has(id));
   const manualSources: AudioSourceId[] = forceSource ? [forceSource] : [];
   if (preferSpotify || (forceSource && priority === 'playback' && !options?.recovery)) {
     if (forceSource !== 'youtube') manualSources.push('youtube');
@@ -960,13 +975,18 @@ export async function resolveUniversalStream(
     ...new Set<AudioSourceId>([
       ...(explicitYouTubeResolution ? ['youtube' as const] : []),
       ...autoLosslessSources,
-      ...(!strictRoute && (preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube)) ? [preferred] : []),
+      ...(!strictRoute && preferred !== 'apple' && (preferred === 'youtube' || (preferred !== 'auto' && !guardedYouTube)) ? [preferred] : []),
+      ...(origin && origin !== 'apple' ? [origin] : []),
       ...(isSoundCloudTrack && !spotifyId && preferred !== 'spotify' ? ['soundcloud' as const] : []),
-      'spotify', 'youtube',
-      ...(!guardedYouTube ? ['soundcloud' as const] : []),
+      ...orderedFallbacks,
+      ...(origin === 'apple' ? [origin] : []),
     ]),
   ]).filter(source => {
     if (excludedSources.includes(source)) return false;
+    if (isMusicSource(source)) {
+      return settings.enabledSources[source] !== false && available(source, status) &&
+        (source !== 'apple' || priority !== 'download');
+    }
     if (forceSource === source && !preferSpotify) return true;
     if (settings.enabledSources[source] === false) return false;
     if (source === 'spotify') return settings.nativeSpotifyEnabled;
@@ -977,13 +997,13 @@ export async function resolveUniversalStream(
 
   // A URL resolved under a different source preference cannot short-circuit the
   // current primary provider. The native bridge owns the lifetime of Spotify URLs.
-  const cacheKey = JSON.stringify([tier, chain, preferred, track.source, track.id, track.videoId, track.resolvedSource, track.title, track.artist,
+  const cacheKey = JSON.stringify([accountRevision, tier, chain, preferred, track.source, track.id, track.videoId, track.resolvedSource, track.title, track.artist,
     track.album, track.duration, normalizeIsrc(track.isrc), spotifyId, settings.tidalQuality, settings.deezerQuality, settings.qobuzQuality]);
   if (!forceSource && excludedSources.length === 0 && priority !== 'download') {
     const warmed = getWarmedStreamCache().get(track);
     if (warmed?.result.streamUrl && (warmed.result.qualityTier ?? 'manual') === tier && warmed.result.actualSource === chain[0] &&
       warmed.result.actualSource === normalizedTrack.source &&
-      warmed.result.actualSource !== 'spotify' && !guardedYouTube && !strictRoute) {
+      warmed.result.actualSource !== 'spotify' && !isMusicSource(warmed.result.actualSource) && !guardedYouTube && !strictRoute) {
       releaseOwned();
       return warmed.result as SmartStreamResolution;
     }
@@ -1007,17 +1027,22 @@ export async function resolveUniversalStream(
     const metadataTimeout = AbortSignal.timeout(2600);
     const metadataSignal = externalSignal ? AbortSignal.any([metadataTimeout, externalSignal]) : metadataTimeout;
     const knownIsrc = normalizeIsrc(track.isrc);
-    const recording = originSpotifyId && !forceSource && (!knownIsrc || !(track.duration && track.duration > 0))
+    const originSong = !explicitYouTubeResolution && origin && settings.enabledSources[origin] !== false && available(origin, status) &&
+      !forceSource && !knownIsrc && (origin === 'apple' || origin === 'yandex')
+      ? await adapters[origin].lookup(track.id.slice(origin.length + 1), metadataSignal).catch(() => null)
+      : undefined;
+    const recording = originSong ?? (originSpotifyId && !explicitYouTubeResolution && !forceSource && (!knownIsrc || !(track.duration && track.duration > 0))
       ? await Promise.race([
         getSpotifyTrackRecording(originSpotifyId, metadataSignal).catch(() => null),
         new Promise<null>(resolve => {
           if (metadataSignal.aborted) resolve(null);
           else metadataSignal.addEventListener('abort', () => resolve(null), { once: true });
         }),
-      ]) : null;
-    const compatible = recording && antiRemixGuard(
-      { ...normalizedTrack, duration: normalizedTrack.duration || recording.duration }, recording,
-    );
+      ]) : null);
+    const wanted = { ...normalizedTrack, duration: normalizedTrack.duration || recording?.duration };
+    const compatible = recording && (originSong
+      ? candidateScore(wanted, originSong) > 0
+      : antiRemixGuard(wanted, recording));
     const exactIsrc = knownIsrc ?? (compatible ? normalizeIsrc(recording.isrc) : undefined);
     const routeTrack = { ...normalizedTrack, isrc: exactIsrc, duration: normalizedTrack.duration ||
       (compatible ? recording.duration : await sourceTrackDuration(normalizedTrack, metadataSignal)) };
@@ -1025,13 +1050,13 @@ export async function resolveUniversalStream(
       if (signal.aborted) return null;
       const spotifyBudget = priority === 'download' ? 12000 : spotifyId || !isNativeSpotifyConnected() ? 8500 : 5000;
       const losslessOnly = !canonical && autoLosslessSources.includes(source);
-      if (strictRoute && losslessOnly && !exactIsrc) return null;
+      if (strictRoute && losslessOnly && !exactIsrc && origin !== 'apple') return null;
       const budget = source === 'spotify' && !forceSource ? (strictRoute ? 12000 : spotifyBudget)
         : losslessOnly ? (strictRoute ? 5000 : 3200) : 15000;
-      const timeout = AbortSignal.timeout(Math.max(0, Math.min(budget, deadline - Date.now())));
+      const timeout = AbortSignal.timeout(source === 'apple' ? 4000 : Math.max(0, Math.min(budget, deadline - Date.now())));
       const scopedSignal = AbortSignal.any([signal, timeout]);
       const result = resolveBySourceId(source, routeTrack, settings, Boolean(forceSource), scopedSignal,
-        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined, tier)
+        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined, tier, originSong)
         .catch(() => null);
       let onAbort: () => void = () => {};
       try {
@@ -1073,7 +1098,8 @@ export async function resolveUniversalStream(
         steps.splice(losslessChecks.size, 0, { source: originalProvider, canonical: true });
       }
       for (const { source, canonical } of steps) {
-        if (Date.now() >= deadline || fallback.signal.aborted) break;
+        if (fallback.signal.aborted) break;
+        if (Date.now() >= deadline && source !== 'apple') continue;
         if (source === 'youtube' && fallbackTimer) clearTimeout(fallbackTimer);
         const resolved = await (source === 'youtube' && youtubeFallback
           ? youtubeFallback
@@ -1110,7 +1136,7 @@ export async function resolveUniversalStream(
           switchedReason,
         };
         if (!forceSource && excludedSources.length === 0 && !canonical && source === chain[0] &&
-          actualSource !== 'spotify' && (strictRoute ? resolved.lossless : !switched)) {
+          actualSource !== 'spotify' && !isMusicSource(actualSource) && (strictRoute ? resolved.lossless : !switched)) {
           if (universalResolutionCache.size >= 200) {
             universalResolutionCache.delete(universalResolutionCache.keys().next().value!);
           }
@@ -1165,66 +1191,20 @@ export async function resolveUniversalStream(
 }
 
 export function setupProvidersIPC(): void {
-  ipcMain.handle(
-    'providers:searchMulti',
-    async (_e, query: string, source: 'all' | AudioSourceId = 'all') => {
-      if (!query.trim()) return [];
-      if (source === 'tidal') return searchTidal(query, 15);
-      if (source === 'qobuz') return searchQobuz(query, 15);
-      if (source === 'deezer') return searchDeezer(query, 15);
-      if (source === 'jiosaavn') return searchJioSaavn(query, 15);
-      if (source === 'apple') return searchAppleMusic(query, 15);
-      if (source === 'soundcloud') return searchSoundCloud(query, 15);
-      if (source === 'youtube') {
-        const ytm = await ytmusicSearchSongs(query, 15);
-        return ytm.map((y) => ({
-          id: y.id,
-          title: y.title,
-          artist: y.artist,
-          album: y.album,
-          duration: y.duration,
-          thumbnail: y.thumbnail,
-          source: 'youtube' as const,
-          qualityLabel: 'YouTube Audio',
-        }));
-      }
-
-      const [ytm, tidal, qobuz, deezer, saavn, apple, sc] = await Promise.all([
-        ytmusicSearchSongs(query, 8).catch(() => []),
-        searchTidal(query, 6).catch(() => []),
-        searchQobuz(query, 4).catch(() => []),
-        searchDeezer(query, 5).catch(() => []),
-        searchJioSaavn(query, 5).catch(() => []),
-        searchAppleMusic(query, 4).catch(() => []),
-        searchSoundCloud(query, 4).catch(() => []),
-      ]);
-
-      return [
-        ...tidal,
-        ...qobuz,
-        ...ytm.map((y) => ({
-          id: y.id,
-          title: y.title,
-          artist: y.artist,
-          album: y.album,
-          duration: y.duration,
-          thumbnail: y.thumbnail,
-          source: 'youtube' as const,
-          qualityLabel: 'YouTube Audio',
-        })),
-        ...deezer,
-        ...saavn,
-        ...apple,
-        ...sc,
-      ];
-    }
-  );
+  ipcMain.handle('providers:musicStatus', () => musicStatus());
+  ipcMain.handle('providers:configureMusic', (_event, id: string, token?: string, country?: string) =>
+    configureMusic(id, token, country));
+  ipcMain.handle('providers:appleEntities', (_event, query: string) =>
+    query.trim() && getDb().settings.enabledSources.apple !== false
+      ? appleEntities(query) : { albums: [], artists: [] });
+  ipcMain.handle('providers:searchMulti', (_event, query: string, source: 'all' | AudioSourceId = 'all') =>
+    searchProviders(query, source));
 
   ipcMain.handle(
     'providers:resolveUniversal',
     async (
       _e,
-      track: { id: string; title: string; artist: string; album?: string; duration?: number; source: string; path?: string; spotifyUri?: string },
+      track: StreamTrack,
       forceSource?: AudioSourceId,
       options?: { priority?: 'playback' | 'prebuffer' }
     ) => {

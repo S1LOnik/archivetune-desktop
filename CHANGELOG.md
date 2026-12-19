@@ -1,5 +1,10 @@
 # История изменений
 
+## Unreleased
+
+- Added Apple Music catalog search and previews, plus account-based Yandex Music, VK Music and Zvuk search and playback.
+- Preserved source preferences across upgrades and backup imports. JSON and M3U8 playlists now retain provider IDs for these services.
+
 ## v16.6.14
 
 - Упрощён экран настроек без удаления функций и без сброса сохранённых параметров пользователя.
