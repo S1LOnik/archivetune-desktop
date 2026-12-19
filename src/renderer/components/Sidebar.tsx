@@ -95,7 +95,7 @@ export default function Sidebar() {
       <aside
         data-collapsed={collapsed ? 'true' : 'false'}
         aria-label="Primary sidebar"
-        className="app-sidebar shrink-0 bg-surface-container/70 backdrop-blur-2xl flex flex-col select-none overflow-x-hidden"
+        className="app-sidebar shrink-0 flex flex-col select-none overflow-x-hidden"
       >
         {/* Brand + Collapse Header */}
         <div className="flex items-center justify-between gap-1 py-1 mb-2.5 min-h-[44px]">

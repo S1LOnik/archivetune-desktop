@@ -1379,7 +1379,7 @@ export default function HomePage() {
               exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
               transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.16 } }}
               style={{ width: 'min(380px, 92vw)', height: '100%' }}
-              className="relative z-10 bg-surface border-l border-outline-variant/25 shadow-2xl flex flex-col px-4 pb-4 pt-11"
+              className="glass-overlay relative z-10 flex flex-col px-4 pb-4 pt-11"
             >
               <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-outline-variant/15 flex-shrink-0">
                 <div className="flex items-center gap-2 min-w-0">

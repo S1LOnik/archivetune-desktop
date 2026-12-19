@@ -659,7 +659,7 @@ export default function NowPlayingOverlay() {
           <span>{speed}x</span>
         </button>
         {showSpeedMenu && (
-          <div className="absolute bottom-10 left-0 bg-surface-container-highest   rounded-xl p-1.5 shadow-xl z-30 flex flex-col min-w-[90px]">
+          <div className="glass-overlay absolute bottom-10 left-0 p-1.5 z-30 flex flex-col min-w-[90px]">
             {SPEED_OPTIONS.map((s) => (
               <button
                 key={s}
@@ -717,7 +717,7 @@ export default function NowPlayingOverlay() {
           </span>
         </button>
         {showSleepMenu && (
-          <div className="absolute bottom-10 left-0 bg-surface-container-highest   rounded-xl p-1.5 shadow-xl z-30 flex flex-col min-w-[130px]">
+          <div className="glass-overlay absolute bottom-10 left-0 p-1.5 z-30 flex flex-col min-w-[130px]">
             {SLEEP_TIMER_OPTIONS.map((opt) => {
               const active =
                 (opt.value === null && sleepTimerRemainingSec === null && !sleepAfterTrack) ||
@@ -2228,7 +2228,7 @@ export default function NowPlayingOverlay() {
         {/* Lyrics share card dialog */}
         {showShareModal && (
           <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6">
-            <div className="bg-surface-container-high   rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
+            <div className="glass-overlay max-w-lg w-full p-6 space-y-5">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-bold text-on-surface">Lyrics Card</h3>

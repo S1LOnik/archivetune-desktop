@@ -192,7 +192,7 @@ export default function ConnectDevicePopover({
         maxHeight: `${popoverPos.maxHeight}px`,
         zIndex: 9999,
       }}
-      className="z-[9999] overflow-y-auto rounded-2xl bg-surface-container-high border border-outline-variant/40 shadow-2xl p-3 space-y-2.5"
+      className="glass-overlay z-[9999] overflow-y-auto p-3 space-y-2.5"
     >
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">

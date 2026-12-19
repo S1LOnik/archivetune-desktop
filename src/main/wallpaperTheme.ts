@@ -65,7 +65,7 @@ export function readWallpaperPalette(options?: WallpaperPalettePathOptions): Wal
 }
 
 export function serializeWallpaperPalette(palette: WallpaperPalette): string {
-  return `${palette.source}|${palette.seedColor}|${palette.gradientColors.join(',')}`;
+  return JSON.stringify(palette);
 }
 
 export class WallpaperThemeWatcher {

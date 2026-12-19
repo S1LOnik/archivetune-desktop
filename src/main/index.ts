@@ -62,6 +62,7 @@ if (process.platform === 'linux') {
   ) {
     app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
   }
+  app.commandLine.appendSwitch('force-color-profile', 'srgb');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations,VaapiVideoDecodeLinuxGL');
   if (!initialSettings.hardwareAcceleration) {
@@ -185,7 +186,8 @@ function createWindow(): void {
     show: true,
     frame: isMac,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    backgroundColor: '#141218',
+    transparent: process.platform === 'linux',
+    backgroundColor: process.platform === 'linux' ? '#00000000' : '#141218',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

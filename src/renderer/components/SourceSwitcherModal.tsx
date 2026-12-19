@@ -133,7 +133,7 @@ export default function SourceSwitcherModal() {
       onClick={() => setSourceSwitcherTrack(null)}
     >
       <div
-        className="w-full max-w-2xl bg-surface-container   rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+        className="glass-overlay w-full max-w-2xl overflow-hidden flex flex-col max-h-[82vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4   flex items-center justify-between">
