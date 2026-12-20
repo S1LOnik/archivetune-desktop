@@ -18,7 +18,7 @@ import { searchSettings } from '../dist/shared/settingsSearch.js';
 
 test('resolveThemeColorSource preserves backward compatibility with dynamicColorFromArt', () => {
   assert.equal(resolveThemeColorSource(undefined), DEFAULT_THEME_COLOR_SOURCE);
-  assert.equal(resolveThemeColorSource({}), 'song');
+  assert.equal(resolveThemeColorSource({}), 'wallpaper');
   assert.equal(resolveThemeColorSource({ dynamicColorFromArt: true }), 'song');
   assert.equal(resolveThemeColorSource({ dynamicColorFromArt: false }), 'manual');
 

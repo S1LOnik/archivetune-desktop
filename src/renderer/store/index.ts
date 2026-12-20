@@ -1242,7 +1242,7 @@ export const useUIStore = create<UIState>((set, get) => {
   theme: 'dark',
   seedColor: '#cbb9f5',
   themeColorSource: DEFAULT_THEME_COLOR_SOURCE,
-  dynamicColorFromArt: true,
+  dynamicColorFromArt: false,
   activeArtColor: null,
   activeArtGradientColors: [],
   wallpaperMaterial: undefined,
@@ -1255,7 +1255,7 @@ export const useUIStore = create<UIState>((set, get) => {
   reduceInterfaceMotion: false,
   interfaceMotionPreset: 'balanced',
   compactTrackRows: false,
-  glassEffect: 'soft',
+  glassEffect: 'full',
   visualizerEnabled: true,
   visualizerStyle: 'bars',
   visualizerMode: 'bars',
@@ -1596,7 +1596,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       reduceInterfaceMotion: s.reduceInterfaceMotion ?? false,
       interfaceMotionPreset: s.interfaceMotionPreset ?? 'balanced',
       compactTrackRows: s.compactTrackRows ?? false,
-      glassEffect: s.glassEffect ?? 'soft',
+      glassEffect: s.glassEffect ?? 'full',
     }, false);
     useUIStore.setState({
       themeColorSource,

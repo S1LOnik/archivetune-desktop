@@ -1,6 +1,6 @@
 export type ThemeColorSource = 'wallpaper' | 'song' | 'manual';
 
-export const DEFAULT_THEME_COLOR_SOURCE: ThemeColorSource = 'song';
+export const DEFAULT_THEME_COLOR_SOURCE: ThemeColorSource = 'wallpaper';
 export const DEFAULT_THEME_ACCENT_COLOR = '#cbb9f5';
 
 const materialRoles = [

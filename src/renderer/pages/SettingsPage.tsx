@@ -992,7 +992,7 @@ export default function SettingsPage() {
         <section data-setting="connect_hub" className="settings-section p-5 space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <Wifi className="text-[#1DB954]" size={22} />
+              <Wifi className="text-tertiary" size={22} />
               <div>
                 <h2 className="text-base font-semibold text-on-surface">ArchiveTune Connect</h2>
                 <p className="text-xs text-on-surface-variant">
@@ -1008,7 +1008,7 @@ export default function SettingsPage() {
               }
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                 connectStatus?.enabled
-                  ? 'bg-[#1DB954] text-black'
+                  ? 'bg-tertiary text-surface'
                   : 'bg-surface-container-high text-on-surface-variant'
               }`}
             >
@@ -1091,7 +1091,7 @@ export default function SettingsPage() {
                       onClick={handleCopyPairingUri}
                       className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                     >
-                      {copiedUri ? <Check size={13} className="text-[#1DB954]" /> : <Copy size={13} />}
+                      {copiedUri ? <Check size={13} className="text-tertiary" /> : <Copy size={13} />}
                       {copiedUri ? 'Copied URI' : 'Copy Pair Link'}
                     </button>
                   </div>
@@ -1433,9 +1433,9 @@ export default function SettingsPage() {
 
                   <div className="space-y-3 bg-surface-container-high rounded-xl p-4">
                     <div className="flex items-center justify-between text-xs font-semibold">
-                      <span className="text-[#1DB954]">Spotify {spotifyRatio}%</span>
+                      <span className="text-tertiary">Spotify {spotifyRatio}%</span>
                       <span className="text-on-surface-variant">Mix Ratio</span>
-                      <span className="text-red-400">YouTube {100 - spotifyRatio}%</span>
+                      <span className="text-secondary">YouTube {100 - spotifyRatio}%</span>
                     </div>
                     <input
                       type="range"
@@ -1748,7 +1748,7 @@ export default function SettingsPage() {
                             onClick={() => toggleSourceEnabled(src, !active)}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
                               active
-                                ? 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-primary/15 text-primary'
                                 : 'bg-surface-container-high text-on-surface-variant opacity-60'
                             }`}
                           >
@@ -1775,7 +1775,7 @@ export default function SettingsPage() {
                           className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-xs font-bold"
                         >
                           <span className="text-on-surface">{s.label}</span>
-                          <span className={s.val ? 'text-emerald-400' : 'text-on-surface-variant'}>
+                          <span className={s.val ? 'text-primary' : 'text-on-surface-variant'}>
                             {s.val ? 'On' : 'Off'}
                           </span>
                         </button>

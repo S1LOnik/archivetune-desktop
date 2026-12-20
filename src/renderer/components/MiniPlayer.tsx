@@ -244,15 +244,15 @@ export default function MiniPlayer() {
     <div className="player-bar flex flex-col gap-1.5 flex-shrink-0 select-none">
       {/* Remote Control Mode banner */}
       {isRemoteControl && activeDevice && (
-        <div className="flex items-center justify-between px-3 py-1 rounded-xl bg-[#1DB954]/15 border border-[#1DB954]/30 text-xs">
-          <div className="flex items-center gap-2 text-[#1DB954] font-medium">
+        <div className="flex items-center justify-between px-3 py-1 rounded-[20px] bg-tertiary/15 border border-tertiary/30 text-xs">
+          <div className="flex items-center gap-2 text-tertiary font-medium">
             <Smartphone size={13} />
             <span>Playing on {activeDevice.deviceName}</span>
           </div>
           <button
             type="button"
             onClick={handleTransferToPc}
-            className="px-2.5 py-0.5 rounded-full bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all"
+            className="px-2.5 py-0.5 rounded-full bg-tertiary text-surface text-[11px] font-semibold hover:brightness-110 transition-all"
           >
             Transfer to PC
           </button>
@@ -265,7 +265,7 @@ export default function MiniPlayer() {
         position={displayPosition}
         onPreview={handleSeekPreview}
         onSeek={commitSeek}
-        className={`seek-bar-compact ${isRemoteControl ? 'text-[#1DB954]' : 'text-primary'}`}
+        className={`seek-bar-compact ${isRemoteControl ? 'text-tertiary' : 'text-primary'}`}
       />
 
       <div className="flex items-center justify-between gap-2 sm:gap-4 min-w-0">
@@ -291,8 +291,8 @@ export default function MiniPlayer() {
                 🎵
               </div>
             )}
-            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-2xl">
-              <ChevronUp size={20} className="text-white" />
+            <div className="absolute inset-0 bg-surface/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-2xl">
+              <ChevronUp size={20} className="text-on-surface" />
             </div>
           </motion.button>
 
@@ -306,7 +306,7 @@ export default function MiniPlayer() {
                 {effectiveTrack.title}
               </button>
               {automixing && !isRemoteControl && (
-                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center gap-1 flex-shrink-0">
+                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-tertiary/20 text-tertiary flex items-center gap-1 flex-shrink-0">
                   <Disc3 size={10} className="animate-spin playback-spinner" />
                   MIX
                 </span>
@@ -315,7 +315,7 @@ export default function MiniPlayer() {
             <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-on-surface-variant mt-0.5 min-w-0 flex-wrap">
               <span className="truncate max-w-[140px] sm:max-w-[200px]">{effectiveTrack.artist}</span>
               {!isRemoteControl && playbackError ? (
-                <span role="alert" title={playbackError} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/15 text-red-300 max-w-full">
+                <span role="alert" title={playbackError} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-error/15 text-error max-w-full">
                   <AlertCircle size={10} className="flex-shrink-0" aria-hidden="true" />
                   <span className="truncate max-w-[120px] sm:max-w-[180px]">
                     {playbackError}
@@ -323,7 +323,7 @@ export default function MiniPlayer() {
                   <button
                     type="button"
                     onClick={() => void retryCurrentTrack()}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-500/25 hover:bg-red-500/40 text-red-100 font-bold transition flex-shrink-0"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-error/25 hover:bg-error/40 text-on-surface font-bold transition flex-shrink-0"
                     aria-label="Retry track playback"
                   >
                     <RotateCcw size={9} aria-hidden="true" />
@@ -368,7 +368,7 @@ export default function MiniPlayer() {
                   onClick={() => setSourceSwitcherTrack(currentTrack)}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition hover:brightness-110 shadow-sm max-w-[140px] sm:max-w-[220px] ${
                     isLosslessActive
-                      ? 'bg-emerald-500/20 text-emerald-300'
+                      ? 'bg-tertiary/20 text-tertiary'
                       : 'bg-surface-container-highest text-primary'
                   }`}
                   title="Select audio source"
@@ -430,7 +430,7 @@ export default function MiniPlayer() {
             transition={controlTransition}
             aria-disabled={!isRemoteControl && loading}
             className={`playback-trigger w-10 h-10 rounded-2xl flex items-center justify-center shadow-md ${
-              isRemoteControl ? 'bg-[#1DB954] text-black shadow-[#1DB954]/25' : 'bg-primary text-on-primary shadow-primary/25'
+              isRemoteControl ? 'bg-tertiary text-surface shadow-tertiary/25' : 'bg-primary text-on-primary shadow-primary/25'
             } ${!isRemoteControl && loading ? 'opacity-85 cursor-wait' : ''}`}
             title={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Retry playback' : effectiveIsPlaying ? 'Pause' : 'Play'}
             aria-label={!isRemoteControl && loading ? loadingLabel : !isRemoteControl && playbackError ? 'Retry playback' : effectiveIsPlaying ? 'Pause' : 'Play'}

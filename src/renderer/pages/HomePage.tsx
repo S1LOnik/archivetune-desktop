@@ -126,13 +126,13 @@ const DesktopWidgetTile = React.memo(function DesktopWidgetTile({
         <span
           className={`absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded uppercase backdrop-blur-md ${
             isSp
-              ? 'bg-[#1DB954]/85 text-black'
-              : 'bg-black/70 text-red-300'
+              ? 'bg-tertiary/85 text-surface'
+              : 'bg-surface/80 text-secondary'
           }`}
         >
           {isSp ? 'SP' : 'YT'}
         </span>
-        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+        <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
           <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
             <Play size={16} fill="currentColor" />
           </div>
@@ -825,8 +825,8 @@ export default function HomePage() {
                       <span
                         className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase shrink-0 border ${
                           isSp
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                            : 'bg-red-500/20 text-red-300 border-red-500/30'
+                            ? 'bg-tertiary/20 text-tertiary border-tertiary/30'
+                            : 'bg-secondary/20 text-secondary border-secondary/30'
                         }`}
                       >
                         {isSp ? 'Spotify' : 'YouTube'}
@@ -884,7 +884,7 @@ export default function HomePage() {
                     const track = shelfSongs.find(song => song.id === item.id);
                     if (track) openTrackContextMenu(event, track);
                   }}
-                  className="group w-40 shrink-0 p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
+                  className="group w-40 shrink-0 p-3 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
                 >
                   <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                     {item.thumbnail ? (
@@ -896,10 +896,10 @@ export default function HomePage() {
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
                     )}
-                    <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-black/70 text-red-300 uppercase">
+                    <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-secondary uppercase">
                       {item.type === 'song' ? 'YT' : item.type}
                     </span>
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                       <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
                         {loadingShelfItem === item.id ? (
                           <RefreshCw size={15} className="animate-spin" />
@@ -921,7 +921,7 @@ export default function HomePage() {
       })}
 
       {!isLoading && !homeData?.ytmShelves?.length && !quickPicks.length && (
-        <div className="p-5 rounded-2xl bg-surface-container text-sm text-on-surface-variant">
+        <div className="p-5 rounded-[20px] bg-surface-container text-sm text-on-surface-variant">
           {ytmConnected ? 'Failed to load YouTube Music recommendations. Refresh or reconnect your account.' : 'Connect YouTube Music in Integrations to see your recommendations.'}
         </div>
       )}
@@ -951,7 +951,7 @@ export default function HomePage() {
                 <div
                   key={mix.id}
                   onClick={() => handlePlayQueue(mix.tracks, 0)}
-                  className="group p-3.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col justify-between gap-3 shadow-sm"
+                  className="group p-3.5 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col justify-between gap-3 shadow-sm"
                 >
                   <div className="flex items-start gap-3">
                     {/* 2x2 Cover Collage */}
@@ -970,8 +970,8 @@ export default function HomePage() {
                       <span
                         className={`inline-block text-[9px] font-black px-2 py-0.5 rounded-full uppercase mb-1 ${
                           isSp
-                            ? 'bg-emerald-500/20 text-emerald-300  '
-                            : 'bg-red-500/20 text-red-300  '
+                            ? 'bg-tertiary/20 text-tertiary'
+                            : 'bg-secondary/20 text-secondary'
                         }`}
                       >
                         {isSp ? 'Spotify Jam' : 'YouTube Mix'}
@@ -1017,7 +1017,7 @@ export default function HomePage() {
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <ListMusic size={18} className="text-emerald-400" />
+              <ListMusic size={18} className="text-tertiary" />
               <div>
                 <h2 id="home-spotify" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
                   Spotify: Your playlists &amp; mixes
@@ -1029,7 +1029,7 @@ export default function HomePage() {
             </div>
             <button
               onClick={() => navigate('/library')}
-              className="text-xs font-bold text-emerald-400 hover:underline"
+              className="text-xs font-bold text-tertiary hover:underline"
             >
               All playlists ({spotifyPlaylists.length})
             </button>
@@ -1040,7 +1040,7 @@ export default function HomePage() {
               <div
                 key={pl.id}
                 onClick={() => void handlePlaySpotifyPlaylist(pl)}
-                className="group w-40 shrink-0 p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
+                className="group w-40 shrink-0 p-3 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                   {pl.thumbnail ? (
@@ -1052,11 +1052,11 @@ export default function HomePage() {
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-3xl">💚</div>
                   )}
-                  <span className="absolute top-2 left-2 text-[9px] font-black px-1.5 py-0.5 rounded bg-black/70 text-emerald-300">
+                  <span className="absolute top-2 left-2 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary">
                     SPOTIFY
                   </span>
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="w-10 h-10 rounded-full bg-emerald-500 text-black flex items-center justify-center shadow-lg">
+                  <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-tertiary text-surface flex items-center justify-center shadow-lg">
                       <Play size={18} fill="currentColor" />
                     </div>
                   </div>
@@ -1078,14 +1078,14 @@ export default function HomePage() {
         <section className="home-shelf space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Flame size={18} className="text-emerald-400" />
+              <Flame size={18} className="text-tertiary" />
               <h2 id="home-spotify-tracks" tabIndex={-1} className="text-lg font-bold text-on-surface tracking-tight">
                 For your taste from Spotify
               </h2>
             </div>
             <button
               onClick={() => handlePlayQueue(spotifyTracks, 0)}
-              className="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-1"
+              className="text-xs font-bold text-tertiary hover:underline flex items-center gap-1"
             >
               <Play size={12} fill="currentColor" /> Play picks
             </button>
@@ -1097,7 +1097,7 @@ export default function HomePage() {
                 key={`sp-top-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(spotifyTracks, i)}
                   onContextMenu={(event) => openTrackContextMenu(event, track)}
-                className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
+                className="group w-36 shrink-0 p-2.5 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                   {track.thumbnail ? (
@@ -1109,11 +1109,11 @@ export default function HomePage() {
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
                   )}
-                  <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-black/70 text-emerald-300">
+                  <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary">
                     SP
                   </span>
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="w-9 h-9 rounded-full bg-emerald-500 text-black flex items-center justify-center shadow-lg">
+                  <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="w-9 h-9 rounded-full bg-tertiary text-surface flex items-center justify-center shadow-lg">
                       <Play size={16} fill="currentColor" />
                     </div>
                   </div>
@@ -1162,7 +1162,7 @@ export default function HomePage() {
                 key={`keep-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(keepListening, i)}
                   onContextMenu={(event) => openTrackContextMenu(event, track)}
-                className="group w-36 shrink-0 p-2.5 rounded-2xl bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
+                className="group w-36 shrink-0 p-2.5 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                   {track.thumbnail ? (
@@ -1175,7 +1175,7 @@ export default function HomePage() {
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
                   )}
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                     <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
                       <Play size={16} fill="currentColor" />
                     </div>
@@ -1279,11 +1279,11 @@ export default function HomePage() {
 
         {/* Spotify <-> YouTube Blend Slider Popover */}
         {showBlendControls && (
-          <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30 space-y-3">
+          <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#1DB954]">Spotify {spotifyRatio}%</span>
+              <span className="font-semibold text-tertiary">Spotify {spotifyRatio}%</span>
               <span className="text-on-surface-variant">Source Blend Ratio</span>
-              <span className="font-semibold text-red-400">YouTube {100 - spotifyRatio}%</span>
+              <span className="font-semibold text-secondary">YouTube {100 - spotifyRatio}%</span>
             </div>
             <input
               type="range"
@@ -1326,7 +1326,7 @@ export default function HomePage() {
       {visibleSectionIds.length > 0 ? (
         visibleSectionIds.map((id) => <Fragment key={id}>{renderSection[id]()}</Fragment>)
       ) : (
-        <div className="p-8 rounded-2xl bg-surface-container border border-outline-variant/20 text-center space-y-3">
+        <div className="p-8 rounded-[20px] bg-surface-container border border-outline-variant/20 text-center space-y-3">
           <p className="text-base font-bold text-on-surface">All sections hidden</p>
           <p className="text-xs text-on-surface-variant">
             Enable the sections you want to customize your Home screen.
@@ -1366,7 +1366,7 @@ export default function HomePage() {
               exit={{ opacity: 0 }}
               transition={{ duration: reducedMotion ? 0 : 0.16 }}
               onClick={() => setCustomizeOpen(false)}
-              className="fixed inset-0 bg-black/40"
+              className="fixed inset-0 bg-surface/55"
               aria-hidden="true"
             />
             <motion.aside
