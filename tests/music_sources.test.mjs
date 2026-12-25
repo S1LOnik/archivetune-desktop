@@ -380,3 +380,24 @@ test('YouTube uploader-style title resolves canonical fallback match while still
   const remixOnly = await resolve({ ...ytTrack, id: '6Ejga4kJUtt' }, 'playback');
   assert.equal(remixOnly.streamUrl, null);
 });
+
+test('Apple-origin catalog track prefers full YouTube match over 30s preview', async t => {
+  enable('apple', 'youtube');
+  respond(() => ({ results: [{ ...item, trackId: 1781977149, trackName: 'Make Us Go', artistName: 'M.I.T.', trackTimeMillis: 292000 }] }));
+  const yt = require('../dist/main/ytmusic');
+  t.mock.method(yt, 'ytmusicSearchSongs', async () => [
+    { id: 'ukJfoaxuIMY', source: 'youtube', title: 'Make Us Go', artist: 'M.I.T.', duration: 292 },
+  ]);
+  t.mock.method(yt, 'ytmusicSearchVideos', async () => []);
+  t.mock.method(yt, 'ytmusicGetStreamUrl', async (id) =>
+    id === 'ukJfoaxuIMY' ? 'https://cdn.example/full-make-us-go.opus' : null
+  );
+
+  const res = await resolve(
+    { id: 'apple:1781977149', source: 'apple', title: 'Make Us Go', artist: 'M.I.T.', duration: 292 },
+    'playback'
+  );
+  assert.equal(res.actualSource, 'youtube');
+  assert.equal(res.streamUrl, 'https://cdn.example/full-make-us-go.opus');
+  assert.ok(!res.preview);
+});

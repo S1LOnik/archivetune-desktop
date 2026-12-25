@@ -520,6 +520,17 @@ declare global {
         getTopTracks: (limit?: number) => Promise<Track[]>;
         toggleLike: (spotifyTrackId: string, like: boolean) => Promise<{ ok: boolean }>;
         search: (query: string, limit?: number) => Promise<Track[]>;
+        searchPlaylists: (query: string, limit?: number) => Promise<Array<{
+          id: string;
+          externalId: string;
+          uri: string;
+          title: string;
+          author: string;
+          description: string;
+          thumbnail?: string;
+          source: 'spotify';
+          type: 'playlist';
+        }>>;
         resolveTrack: (track: object) => Promise<any>;
         getPersonalizedHome: (forceRefresh?: boolean) => Promise<Track[]>;
       };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Play, Download, Plus, Tag } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
 import { usePlayer } from '../lib/usePlayer';
@@ -9,11 +9,18 @@ import type { Track, PlaylistItem } from '../types/electron';
 export default function PlaylistDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { playFromQueue } = usePlayer();
   const { playlists, savePlaylist } = usePlayerStore();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const decodedId = id ? decodeURIComponent(id) : '';
+  const isSpotifyPlaylist =
+    decodedId.startsWith('sp_pl_') || decodedId.startsWith('spotify:playlist:');
+  const spotifyRawId = isSpotifyPlaylist
+    ? decodedId.replace(/^spotify:playlist:/, '').replace(/^sp_pl_/, '')
+    : '';
+  const routePlaylist = (location.state as { playlist?: any } | null)?.playlist;
   const localPlaylist = playlists.find((p) => p.id === decodedId);
 
   const [loading, setLoading] = useState(!localPlaylist);
@@ -30,16 +37,51 @@ export default function PlaylistDetailPage() {
       setLoading(false);
       return;
     }
+    let cancelled = false;
     setLoading(true);
-    window.electronAPI?.ytmusic
-      ?.getPlaylist(decodedId)
-      .then((res) => setRemoteData(res))
-      .finally(() => setLoading(false));
-  }, [decodedId, Boolean(localPlaylist)]);
+    if (isSpotifyPlaylist) {
+      window.electronAPI?.spotify
+        ?.getPlaylistTracks(spotifyRawId)
+        .then((spTracks) => {
+          if (cancelled) return;
+          setRemoteData({
+            title: routePlaylist?.title || 'Spotify Playlist',
+            author: routePlaylist?.author || 'Spotify',
+            thumbnail: routePlaylist?.thumbnail,
+            tracks: Array.isArray(spTracks) ? spTracks : [],
+          });
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRemoteData({
+              title: routePlaylist?.title || 'Spotify Playlist',
+              author: routePlaylist?.author || 'Spotify',
+              thumbnail: routePlaylist?.thumbnail,
+              tracks: [],
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    } else {
+      window.electronAPI?.ytmusic
+        ?.getPlaylist(decodedId)
+        .then((res) => {
+          if (!cancelled) setRemoteData(res);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [decodedId, Boolean(localPlaylist), isSpotifyPlaylist, spotifyRawId, routePlaylist?.title, routePlaylist?.author, routePlaylist?.thumbnail]);
 
-  const title = localPlaylist?.name || remoteData?.title || 'Playlist';
-  const subtitle = localPlaylist?.description || remoteData?.author || '';
-  const thumbnail = localPlaylist?.thumbnail || remoteData?.thumbnail;
+  const title = localPlaylist?.name || remoteData?.title || routePlaylist?.title || 'Playlist';
+  const subtitle = localPlaylist?.description || remoteData?.author || routePlaylist?.description || routePlaylist?.author || '';
+  const thumbnail = localPlaylist?.thumbnail || remoteData?.thumbnail || routePlaylist?.thumbnail;
   const tracks = localPlaylist?.tracks || remoteData?.tracks || [];
 
   const handleExport = async (fmt: 'm3u8' | 'json') => {
@@ -124,8 +166,9 @@ export default function PlaylistDetailPage() {
                     name: title,
                     description: subtitle,
                     thumbnail,
-                    source: 'youtube',
-                    tags: ['YouTube'],
+                    source: isSpotifyPlaylist ? 'spotify' : 'youtube',
+                    ...(isSpotifyPlaylist ? { externalId: spotifyRawId } : {}),
+                    tags: [isSpotifyPlaylist ? 'Spotify' : 'YouTube'],
                     trackCount: tracks.length,
                     tracks,
                     updatedAt: Date.now(),

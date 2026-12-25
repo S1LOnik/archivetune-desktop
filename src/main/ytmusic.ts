@@ -104,7 +104,11 @@ function postInnerTube<T = any>(url: string, body: Record<string, unknown>, time
     try {
       const parsed = new URL(url);
       const activeAcc = getActiveYouTubeAccount();
-      const authHeaders = buildAuthenticatedInnerTubeHeaders(activeAcc);
+      const authHeaders: Record<string, string> = { ...buildAuthenticatedInnerTubeHeaders(activeAcc) };
+      // Sending Origin/X-Origin alongside Cookie+Authorization causes YT Music
+      // /youtubei/v1/search to return the home feed instead of search results.
+      delete authHeaders.Origin;
+      delete authHeaders['X-Origin'];
       const contextPayload = {
         ...INNERTUBE_CONTEXT,
         client: {
@@ -775,7 +779,33 @@ export async function ytmusicGetExplore() {
 
 const pendingStreams = new Map<string, { promise: Promise<string | null>; controller: AbortController; waiters: number }>();
 
-const DIRECT_INNERTUBE_CLIENTS = [
+interface DirectInnerTubeClient {
+  context: {
+    client: Record<string, unknown>;
+  };
+  headers: Record<string, string>;
+  useAuth?: boolean;
+  endpoint?: string;
+}
+
+const DIRECT_INNERTUBE_CLIENTS: DirectInnerTubeClient[] = [
+  {
+    context: {
+      client: {
+        clientName: 'WEB_REMIX',
+        clientVersion: INNERTUBE_CONTEXT.client.clientVersion,
+        hl: 'en',
+        gl: 'US',
+      },
+    },
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+      'X-YouTube-Client-Name': '67',
+      'X-YouTube-Client-Version': INNERTUBE_CONTEXT.client.clientVersion,
+    },
+    useAuth: true,
+    endpoint: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+  },
   {
     context: {
       client: {
@@ -800,20 +830,39 @@ const DIRECT_INNERTUBE_CLIENTS = [
 
 function fetchInnerTubeClientStream(
   videoId: string,
-  clientConfig: typeof DIRECT_INNERTUBE_CLIENTS[number],
+  clientConfig: DirectInnerTubeClient,
   signal: AbortSignal,
   tier: StreamTier
 ): Promise<string | null> {
   if (signal.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const postData = JSON.stringify({ videoId, context: clientConfig.context });
+    const activeAcc = clientConfig.useAuth ? getActiveYouTubeAccount() : null;
+    const clientHeaders: Record<string, string> = clientConfig.useAuth
+      ? { ...buildAuthenticatedInnerTubeHeaders(activeAcc), ...clientConfig.headers }
+      : { ...clientConfig.headers };
+    if (clientConfig.useAuth) {
+      delete clientHeaders.Origin;
+      delete clientHeaders['X-Origin'];
+    }
+    const contextPayload = clientConfig.useAuth
+      ? {
+          client: {
+            ...clientConfig.context.client,
+            ...(activeAcc?.visitorData ? { visitorData: activeAcc.visitorData } : {}),
+          },
+          ...(activeAcc?.dataSyncId
+            ? { user: { onBehalfOfUser: activeAcc.dataSyncId.split('||')[0] } }
+            : {}),
+        }
+      : clientConfig.context;
+    const postData = JSON.stringify({ videoId, context: contextPayload });
     const req = https.request(
-      'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      clientConfig.endpoint || 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
       {
         method: 'POST',
         headers: {
+          ...clientHeaders,
           'Content-Type': 'application/json',
-          ...clientConfig.headers,
           'Content-Length': Buffer.byteLength(postData),
         },
         signal,

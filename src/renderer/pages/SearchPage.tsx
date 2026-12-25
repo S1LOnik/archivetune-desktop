@@ -63,7 +63,9 @@ export default function SearchPage() {
   })));
 
   const enabled = usePlayerStore(state => state.enabledSources);
-  const playlists = enabled.youtube ? foundPlaylists : [];
+  const playlists = foundPlaylists.filter(
+    (pl: any) => !pl.source || enabled[pl.source as AudioSourceId] !== false
+  );
   const { status } = useMusicStatus();
   const tabs = SOURCE_TABS.filter(({ id }) => id === 'all' || (enabled[id] !== false && available(id, status)));
   const activeSourceTab = tabs.some(tab => tab.id === sourceFilter) ? sourceFilter : 'all';
@@ -133,16 +135,20 @@ export default function SearchPage() {
       setShowSuggestions(false);
       try {
         if (src === 'spotify') {
-          const spRes = (await window.electronAPI?.spotify?.search(q, 30)) ?? [];
-          publish({ songs: spRes, albums: [], artists: [], playlists: [] });
+          const [spRes, spPlaylists] = await Promise.all([
+            window.electronAPI?.spotify?.search(q, 30),
+            window.electronAPI?.spotify?.searchPlaylists?.(q, 20),
+          ]);
+          publish({ songs: spRes ?? [], albums: [], artists: [], playlists: spPlaylists ?? [] });
         } else if (src === 'youtube') {
           const ytmAll = await window.electronAPI?.ytmusic?.searchAll(q);
           publish(ytmAll || { songs: [], albums: [], artists: [], playlists: [] });
         } else if (src === 'all') {
-          const [multiRes, ytmAll, catalog] = await Promise.allSettled([
+          const [multiRes, ytmAll, catalog, spPlaylistsRes] = await Promise.allSettled([
             window.electronAPI?.providers?.searchMulti(q, 'all'),
             enabled.youtube ? window.electronAPI?.ytmusic?.searchAll(q) : undefined,
             enabled.apple ? window.electronAPI?.providers.appleEntities(q) : undefined,
+            enabled.spotify ? window.electronAPI?.spotify?.searchPlaylists?.(q, 12) : undefined,
           ]);
           if (multiRes.status === 'rejected' && ytmAll.status === 'rejected') throw ytmAll.reason;
           const tracks =
@@ -153,11 +159,21 @@ export default function SearchPage() {
                 : [];
           const entities = catalog.status === 'fulfilled' ? catalog.value : undefined;
           const ytmData = ytmAll.status === 'fulfilled' ? ytmAll.value : null;
+          const spPlaylists =
+            spPlaylistsRes.status === 'fulfilled' && Array.isArray(spPlaylistsRes.value)
+              ? spPlaylistsRes.value
+              : [];
+          const mergedPlaylists: any[] = [...(ytmData?.playlists || [])];
+          for (const pl of spPlaylists) {
+            if (!mergedPlaylists.some((existing) => existing.id === pl.id)) {
+              mergedPlaylists.push(pl);
+            }
+          }
           publish({
             songs: [...(ytmData?.songs || []), ...tracks.filter((track) => !(ytmData?.songs || []).some((song) => song.id === track.id && song.source === track.source))],
             albums: [...(ytmData?.albums || []), ...(entities?.albums || [])],
             artists: [...(ytmData?.artists || []), ...(entities?.artists || [])],
-            playlists: ytmData?.playlists || [],
+            playlists: mergedPlaylists,
           });
         } else {
           const [tracks, entities] = await Promise.all([
@@ -426,7 +442,7 @@ export default function SearchPage() {
                 {playlists.slice(0, entityFilter === 'playlists' ? 25 : 5).map((pl: any, idx: number) => (
                   <button
                     key={`pl-${pl.id}-${idx}`}
-                    onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`)}
+                    onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`, { state: { playlist: pl } })}
                     className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">

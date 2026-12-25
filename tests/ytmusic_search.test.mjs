@@ -175,3 +175,99 @@ test('parseYtmusicSearchSections preserves legacy musicShelfRenderer parsing', (
   assert.deepEqual(result.artists.map(a => a.id), ['UClegacy1']);
   assert.deepEqual(result.playlists.map(p => p.id), ['VLlegacy1']);
 });
+
+test('ytmusicSearchSongs strips Origin/X-Origin headers so authenticated search returns songs instead of home feed', async () => {
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+  const { Readable } = require('node:stream');
+  const require2 = createRequire(import.meta.url);
+  const origLoad = Module._load;
+  Module._load = function (name, ...args) {
+    if (name === 'electron') return { app: { getPath: () => '/tmp', on() {} }, ipcMain: { handle() {} } };
+    return origLoad.call(this, name, ...args);
+  };
+  const ytAuth = require2('../dist/main/youtubeAuth.js');
+  const yt = require2('../dist/main/ytmusic.js');
+  Module._load = origLoad;
+
+  const origGetActive = ytAuth.getActiveYouTubeAccount;
+  const origBuildHeaders = ytAuth.buildAuthenticatedInnerTubeHeaders;
+  const origRequest = https.request;
+  let capturedHeaders = null;
+
+  ytAuth.getActiveYouTubeAccount = () => ({ id: 'acc1', visitorData: 'vis123' });
+  ytAuth.buildAuthenticatedInnerTubeHeaders = () => ({
+    'User-Agent': 'Mozilla/5.0',
+    'Content-Type': 'application/json',
+    Origin: 'https://music.youtube.com',
+    'X-Origin': 'https://music.youtube.com',
+    Referer: 'https://music.youtube.com/',
+    Cookie: 'SAPISID=abc',
+    Authorization: 'SAPISIDHASH 123',
+    'X-Goog-AuthUser': '0',
+    'X-YouTube-Client-Name': '67',
+    'X-YouTube-Client-Version': '1.20250101.01.00',
+  });
+
+  https.request = (_url, opts, cb) => {
+    capturedHeaders = opts?.headers ?? {};
+    const req = new EventEmitter();
+    req.setTimeout = () => req;
+    req.destroy = () => {};
+    req.write = () => {};
+    req.end = () => {
+      const payload = {
+        contents: {
+          tabbedSearchResultsRenderer: {
+            tabs: [
+              {
+                tabRenderer: {
+                  content: {
+                    sectionListRenderer: {
+                      contents: [
+                        {
+                          musicShelfRenderer: {
+                            title: { runs: [{ text: 'Songs' }] },
+                            contents: [
+                              {
+                                musicResponsiveListItemRenderer: {
+                                  playlistItemData: { videoId: 'ukJfoaxuIMY' },
+                                  flexColumns: [
+                                    { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Make Us Go' }] } } },
+                                    { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'M.I.T.' }, { text: ' • ' }, { text: '4:52' }] } } },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+      const res = Readable.from([Buffer.from(JSON.stringify(payload))]);
+      res.statusCode = 200;
+      cb(res);
+    };
+    return req;
+  };
+
+  try {
+    const songs = await yt.ytmusicSearchSongs('Make Us Go M.I.T.', 5);
+    assert.ok(capturedHeaders, 'expected https.request to be called');
+    assert.equal(capturedHeaders.Origin, undefined);
+    assert.equal(capturedHeaders['X-Origin'], undefined);
+    assert.equal(capturedHeaders.Cookie, 'SAPISID=abc');
+    assert.equal(capturedHeaders.Authorization, 'SAPISIDHASH 123');
+    assert.ok(songs.some((s) => s.id === 'ukJfoaxuIMY'));
+  } finally {
+    ytAuth.getActiveYouTubeAccount = origGetActive;
+    ytAuth.buildAuthenticatedInnerTubeHeaders = origBuildHeaders;
+    https.request = origRequest;
+  }
+});

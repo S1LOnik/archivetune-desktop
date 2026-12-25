@@ -248,6 +248,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('spotify:toggleLike', spotifyTrackId, like),
     search: (query: string, limit?: number) =>
       ipcRenderer.invoke('spotify:search', query, limit),
+    searchPlaylists: (query: string, limit?: number) =>
+      ipcRenderer.invoke('spotify:searchPlaylists', query, limit),
     resolveTrack: (track: {
       id?: string;
       title: string;
