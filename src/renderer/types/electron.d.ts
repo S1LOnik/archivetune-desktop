@@ -1,9 +1,17 @@
+import type { LyricsProvider } from '../../shared/lyricsPriority';
+import type { DownloadAuditResult } from '../../shared/downloadAudit';
+import type { MusicSource, MusicStatus } from '../../shared/musicSources';
+import type { DownloadFormat, DownloadedAudio } from '../../shared/downloadAudio';
+import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/acousticAudit';
+import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 import type { UpdateState } from '../../shared/desktopUpdater';
+import type { ThemeColorSource, WallpaperPalette } from '../../shared/themeColorSource';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
   ConnectTrack,
-  PlaybackState,
+  LivePlaybackPatch,
+  LocalUpdate,
   RemoteAction,
   StatsSummary,
 } from '../../shared/connectProtocol';
@@ -23,6 +31,9 @@ export type AudioSourceId =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple'
   | 'youtube'
   | 'soundcloud'
@@ -42,6 +53,8 @@ export interface Track {
   source: AudioSourceId | 'local';
   path?: string;
   spotifyUri?: string;
+  videoId?: string;
+  resolvedSource?: AudioSourceId | 'local';
   isrc?: string;
   likedAt?: number;
   addedAt?: number;
@@ -82,6 +95,7 @@ export interface MultiTrackCandidate {
   lossless?: boolean;
   matchScore?: number;
   externalId?: string;
+  isrc?: string;
 }
 
 export interface ProviderLatencyInfo {
@@ -95,11 +109,13 @@ export interface ProviderLatencyInfo {
 export interface SmartStreamResolution {
   streamUrl: string | null;
   spotifyId?: string;
+  resolvedVideoId?: string;
   headers?: Record<string, string>;
   actualSource: AudioSourceId | 'local';
   originalSource: string;
   qualityLabel: string;
   lossless: boolean;
+  preview?: boolean;
   switched: boolean;
   switchedReason?: string;
   error?: string;
@@ -115,28 +131,6 @@ export interface AutoMixPlan {
   filterSweep: boolean;
   compatibilityScore: number;
   reason: string;
-}
-
-export interface AcousticAuditResult {
-  verdict:
-    | 'TRUE_LOSSLESS'
-    | 'UPSCALED_LOSSY'
-    | 'SUSPECTED_FAKE'
-    | 'VERIFIED_LOSSLESS'
-    | 'HIGH_QUALITY_LOSSY'
-    | 'SUSPECTED_TRANSCODE'
-    | 'UNKNOWN';
-  cutoffHz: number;
-  rollOffHz: number;
-  nyquistHz?: number;
-  sampleRate: number;
-  highBandEnergyRatio?: number;
-  isTrueLossless?: boolean;
-  codec?: string;
-  bitDepth?: number;
-  bitrateKbps?: number;
-  declaredLossless?: boolean;
-  summary?: string;
 }
 
 export interface SavedYouTubeAccountPublic {
@@ -159,9 +153,75 @@ export interface TogetherState {
   syncedTrack?: Track | null;
 }
 
+export interface LyricsSyncWord {
+  text: string;
+  startTime: number;
+  endTime: number;
+}
+
+export interface LyricsSyncLine {
+  time: number;
+  endTime?: number;
+  text: string;
+  words?: LyricsSyncWord[];
+  romanized?: string;
+  translation?: string;
+}
+
+export type LyricsAlignmentSource = 'none' | 'level1' | 'level2' | 'manual';
+
+export interface LyricsAlignmentRecord {
+  trackId: string;
+  tempoRatio: number;
+  offsetMs: number;
+  source: LyricsAlignmentSource;
+  confidence?: number;
+  updatedAt: number;
+}
+
+export interface LyricsAlignmentUpdatePayload {
+  trackId: string;
+  tempoRatio: number;
+  offsetMs: number;
+  alignmentSource: LyricsAlignmentSource;
+  alignmentConfidence?: number;
+  lyricsVersionKey?: string;
+  isTempoVariant: boolean;
+  synced: LyricsSyncLine[];
+}
+
+export interface LyricsUpdatedPayload {
+  trackIds?: string[];
+  keys?: string[];
+  reason: 'archive-upgrade' | 'archive-import';
+  hqVersion?: number;
+  lyricsVersionKey?: string;
+}
+
+export interface LyricsFetchResult {
+  synced: LyricsSyncLine[];
+  plain: string;
+  source: string;
+  hasWordSync?: boolean;
+  providerDurationSec?: number;
+  lyricsDurationMs?: number;
+  tempoRatio?: number;
+  offsetMs?: number;
+  alignmentSource?: LyricsAlignmentSource;
+  alignmentConfidence?: number;
+  isTempoVariant?: boolean;
+  variantHint?: 'sped_up' | 'slowed' | 'duration_mismatch' | 'none';
+  hqVersion?: number;
+  contentHash?: string;
+  lyricsVersionKey?: string;
+  instrumental?: boolean;
+  exactArchiveMatch?: boolean;
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  themeColorSource: ThemeColorSource;
   dynamicColorFromArt: boolean;
   uiScale: number;
   playerStyle: PlayerStyleId;
@@ -172,11 +232,13 @@ export interface AppSettings {
   pitchSemitones: number;
   repeat: 'none' | 'one' | 'all';
   shuffle: boolean;
+  bitPerfect?: boolean;
   normalization: boolean;
   bassBoost: number;
   stereoWidener: number;
   crossfade: number;
   smartDjAutomix: boolean;
+  smartDjBackgroundAnalysis: boolean;
   automixMode: AutomixMode;
   gaplessAlbum: boolean;
   silenceSkip: boolean;
@@ -188,6 +250,7 @@ export interface AppSettings {
   sourceOrder: AudioSourceId[];
   enabledSources: Record<AudioSourceId, boolean>;
   universalFallback: boolean;
+  audioQualityMode: import('../../shared/smartAutoQuality').QualityMode;
   autoUpgradeLossless: boolean;
   tidalQuality: 'HI_RES_LOSSLESS' | 'LOSSLESS' | 'HIGH';
   qobuzQuality: 'HI_RES_192' | 'LOSSLESS' | 'MP3_320';
@@ -208,7 +271,12 @@ export interface AppSettings {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  lyricsAudioAlignEnabled: boolean;
+  lyricsPreferredProvider: LyricsProvider;
+  lyricsPrioritizeWords: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   playbackCacheMB: number;
   nativeSpotifyEnabled: boolean;
@@ -267,16 +335,29 @@ declare global {
       desktop: {
         updatePlaybackMode: (mode: { shuffle: boolean; repeat: string }) => void;
         onPlaybackMode: (cb: (mode: { shuffle?: boolean; repeat?: 'none' | 'one' | 'all' }) => void) => () => void;
-        updateLyrics: (trackId: string, lines: Array<{ time: number; text: string }>) => void;
+        updateLyrics: (
+          trackId: string,
+          lines: Array<{ time: number; text: string }>,
+          alignment?: {
+            tempoRatio?: number;
+            offsetMs?: number;
+            source?: 'none' | 'level1' | 'level2' | 'manual';
+            confidence?: number;
+            isTempoVariant?: boolean;
+          },
+        ) => void;
         updatePosition: (position: number, seeked?: boolean, trackId?: string) => void;
         updatePresence: (trackInfo: object | null) => Promise<{ ok: boolean }>;
         listenBrainzNowPlaying: (trackInfo: object) => Promise<{ ok: boolean }>;
         listenBrainzScrobble: (trackInfo: object) => Promise<{ ok: boolean }>;
         toggleLocalApi: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
         readArtworkThumbnail: (imageUrl: string) => Promise<string | null>;
+        getWallpaperTheme: () => Promise<WallpaperPalette>;
+        onWallpaperThemeChanged: (cb: (palette: WallpaperPalette) => void) => () => void;
         setCloseToTray: (enabled: boolean) => Promise<{ ok: boolean }>;
         setWaybarExport: (enabled: boolean) => Promise<{ ok: boolean }>;
-        setActiveLyric: (line: string) => void;
+        getLyricsDemand: () => Promise<boolean>;
+        onLyricsDemand: (cb: (active: boolean) => void) => () => void;
         getWaybarPath: () => Promise<string>;
       };
       db: {
@@ -295,17 +376,45 @@ declare global {
         resetStats: () => Promise<any>;
         exportBackup: () => Promise<{ ok: boolean; filePath?: string }>;
         importBackup: () => Promise<{ ok: boolean; state?: any }>;
+        getLyricsAlignment: (trackId: string) => Promise<LyricsAlignmentRecord | null>;
+        saveLyricsAlignment: (record: LyricsAlignmentRecord) => Promise<{ ok: boolean }>;
+        deleteLyricsAlignment: (trackId: string) => Promise<{ ok: boolean }>;
       };
       playbackCache: {
+        isPinned: (id: string) => Promise<boolean>;
+        pinMix: (id: string, tracks: string[]) => Promise<void>;
+        previewTrip: (request: import('../../main/tripPack').TripRequest) => Promise<ReturnType<typeof import('../../main/tripPack').previewTripPack>>;
         info: () => Promise<{ bytes: number; count: number; limitMB: number }>;
         configure: (limitMB: number) => Promise<{ bytes: number; count: number; limitMB: number }>;
         clear: () => Promise<{ bytes: number; count: number; limitMB: number }>;
       };
       offline: {
-        find: (id: string) => Promise<{ filePath: string; track?: Track } | null>;
-        list: () => Promise<Array<{ track: Track; filePath: string; bytes: number; savedAt: number }>>;
-        save: (track: Track) => Promise<{ ok: boolean; error?: string }>;
+        find: (id: string) => Promise<{ filePath: string; track?: Track; attribution?: DownloadedAudio } | null>;
+        list: () => Promise<Array<{
+          track: Track;
+          filePath: string;
+          bytes: number;
+          savedAt: number;
+          attribution?: DownloadedAudio;
+          acousticVerdict?: AcousticAuditVerdict;
+          acousticCutoffHz?: number;
+        }>>;
+        save: (track: Track) => Promise<{ ok: boolean; error?: string; entry?: { attribution?: DownloadedAudio } }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
+        auditStatus: () => Promise<DownloadAuditStatus>;
+        auditDownloadsBatch: (paths: string[], maxParallel?: number, options?: { force?: boolean }) => Promise<DownloadAuditResult>;
+        startAudit: () => Promise<DownloadAuditStatus>;
+        cancelAudit: () => Promise<DownloadAuditStatus>;
+      };
+      sonic: {
+        list: () => Promise<Array<Pick<Track, 'id' | 'title' | 'artist'>>>;
+        plan: (start: string, end: string, minutes: number) => Promise<Track[]>;
+      };
+      smartDjBackground: {
+        preAnalyze: (ids: string[]) => Promise<SmartDjBackgroundStatus>;
+        setPaused: (paused: boolean) => Promise<SmartDjBackgroundStatus>;
+        status: () => Promise<SmartDjBackgroundStatus>;
+        setEnabled: (enabled: boolean) => Promise<SmartDjBackgroundStatus>;
       };
       player: {
         play: (url: string, meta: object) => Promise<{ ok: boolean; error?: string }>;
@@ -327,12 +436,16 @@ declare global {
         setSleepTimer: (minutes: number | null, afterTrack?: boolean) => Promise<void>;
         setAbLoop: (a: number | null, b: number | null) => Promise<{ a: number | null; b: number | null }>;
         auditQuality: (urlOrPath?: string) => Promise<AcousticAuditResult | null>;
-        downloadTrack: (track: Track & { format?: 'mp3' | 'flac' | 'opus'; lrc?: string }) => Promise<{ ok: boolean; filePath?: string; error?: string; warning?: string }>;
+        downloadTrack: (track: Track & { format?: DownloadFormat; lrc?: string }) => Promise<{ ok: boolean; filePath?: string; error?: string; warning?: string; attribution?: DownloadedAudio }>;
         getStatus: () => Promise<any>;
-        onRecovery: (cb: (info: { trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string }) => void) => () => void;
+        onRecovery: (cb: (info: { generation?: number; trackId: string; loading: boolean; error?: string; source?: string; badge?: string; lossless?: boolean; spotifyId?: string; resolvedVideoId?: string }) => void) => () => void;
         onProgress: (cb: (info: any) => void) => () => void;
-        onEnded: (cb: (info?: { trackId?: string | null; revision?: number }) => void) => () => void;
-        onAutomixTransition: (cb: (info: { fromTrackId?: string; nextTrackId: string; spotifyId?: string; revision?: number }) => void) => () => void;
+        onEnded: (cb: (info?: { generation?: number; trackId?: string | null; revision?: number }) => void) => () => void;
+        onAutomixTransition: (cb: (info: {
+          generation?: number; position: number; duration: number; track: Track;
+          fromTrackId?: string; nextTrackId: string; spotifyId?: string; resolvedVideoId?: string; revision?: number;
+          source?: AudioSourceId; badge?: string; lossless?: boolean;
+        }) => void) => () => void;
         onAutomixPlan: (cb: (plan: AutoMixPlan | null) => void) => () => void;
         onSmartToast: (cb: (toast: { message: string; kind: string; timestamp: number }) => void) => () => void;
         onSleepTimerUpdate: (cb: (info: { remainingSec: number; afterTrack: boolean }) => void) => () => void;
@@ -354,6 +467,12 @@ declare global {
         getSuggested: (videoId: string) => Promise<Track[]>;
       };
       providers: {
+        musicStatus: () => Promise<MusicStatus>;
+        configureMusic: (id: MusicSource, token?: string, country?: string) => Promise<MusicStatus>;
+        appleEntities: (query: string) => Promise<{
+          artists: { id: string; name: string; thumbnail?: string }[];
+          albums: { id: string; title: string; artist: string; thumbnail?: string }[];
+        }>;
         searchMulti: (query: string, source?: string) => Promise<MultiTrackCandidate[]>;
         resolveUniversal: (track: object, forceSource?: AudioSourceId, options?: { priority?: 'playback' | 'prebuffer' }) => Promise<SmartStreamResolution>;
         findAlternatives: (track: object) => Promise<MultiTrackCandidate[]>;
@@ -373,6 +492,7 @@ declare global {
         createRoom: (displayName: string, port?: number) => Promise<TogetherState>;
         joinRoom: (url: string, displayName: string, code: string) => Promise<{ ok: boolean; error?: string; state?: TogetherState }>;
         leaveRoom: () => Promise<{ ok: boolean }>;
+        ready: (revision: number) => Promise<boolean | null>;
         syncHostState: (update: object) => Promise<void>;
         sendChat: (text: string, senderName?: string) => Promise<void>;
         onState: (cb: (state: TogetherState) => void) => () => void;
@@ -387,7 +507,7 @@ declare global {
       spotify: {
         nativeConnect: () => Promise<{ok:boolean;error?:string}>;
         nativeDisable: () => Promise<{ok:boolean}>;
-        nativeStatus: () => Promise<{ enabled: boolean; connected: boolean; lastError: string; bundled: boolean }>;
+        nativeStatus: () => Promise<{ enabled: boolean; connected: boolean; warmedUp?: boolean; needsLogin: boolean; lastError: string; bundled: boolean }>;
         getStatus: () => Promise<{ connected: boolean; user?: any }>;
         login: () => Promise<{ ok: boolean; user?: any; error?: string }>;
         connectManual: (spDc: string) => Promise<{ ok: boolean; user?: any; error?: string }>;
@@ -400,6 +520,17 @@ declare global {
         getTopTracks: (limit?: number) => Promise<Track[]>;
         toggleLike: (spotifyTrackId: string, like: boolean) => Promise<{ ok: boolean }>;
         search: (query: string, limit?: number) => Promise<Track[]>;
+        searchPlaylists: (query: string, limit?: number) => Promise<Array<{
+          id: string;
+          externalId: string;
+          uri: string;
+          title: string;
+          author: string;
+          description: string;
+          thumbnail?: string;
+          source: 'spotify';
+          type: 'playlist';
+        }>>;
         resolveTrack: (track: object) => Promise<any>;
         getPersonalizedHome: (forceRefresh?: boolean) => Promise<Track[]>;
       };
@@ -437,14 +568,41 @@ declare global {
         write: (filePath: string, tags: object) => Promise<{ ok: boolean; error?: string }>;
       };
       library: {
+        health: (tracks: import('../../shared/libraryHealth').HealthTrack[]) => Promise<import('../../shared/libraryHealth').LibraryHealthReport>;
         scan: (dir: string) => Promise<Track[]>;
         addDirectory: () => Promise<string | null>;
         addFiles: () => Promise<string[]>;
         getMetadata: (filePath: string) => Promise<Track | null>;
       };
       lyrics: {
-        get: (title: string, artist: string, duration: number, trackId?: string, spotifyId?: string) => Promise<any>;
+        get: (
+          title: string,
+          artist: string,
+          duration: number,
+          trackId?: string,
+          spotifyId?: string,
+          isrc?: string,
+          preview?: (result: LyricsFetchResult) => void,
+        ) => Promise<LyricsFetchResult>;
+        importArchive: () => Promise<{ count?: number; canceled?: boolean; error?: string }>;
+        exportArchive: () => Promise<{ count?: number; canceled?: boolean; error?: string }>;
         searchCandidates: (query: string) => Promise<any[]>;
+        setOverlayOpen: (open: boolean) => void;
+        updateAlignment: (
+          trackId: string,
+          patch: {
+            tempoRatio?: number;
+            offsetMs?: number;
+            alignmentSource?: 'none' | 'level1' | 'level2' | 'manual';
+          },
+        ) => Promise<LyricsAlignmentUpdatePayload | null>;
+        resetAlignment: (trackId: string) => Promise<LyricsAlignmentUpdatePayload | null>;
+        realign: (
+          trackId?: string,
+          force?: boolean,
+        ) => Promise<{ ok: boolean; payload?: LyricsAlignmentUpdatePayload; reason?: string }>;
+        onAlignmentUpdated: (cb: (payload: LyricsAlignmentUpdatePayload) => void) => () => void;
+        onUpdated: (cb: (payload: LyricsUpdatedPayload) => void) => () => void;
       };
       canvas: {
         get: (track: { id: string; title: string; artist: string }) => Promise<any>;
@@ -464,9 +622,8 @@ declare global {
         }) => Promise<ConnectServerStatus>;
         regeneratePin: () => Promise<string | null>;
         unpairDevice: (deviceId: string) => Promise<{ ok: boolean }>;
-        updateLocalState: (
-          state: Omit<PlaybackState, 'deviceId' | 'deviceName' | 'platform' | 'isActive'>
-        ) => void;
+        updateLocalState: (state: LocalUpdate) => Promise<boolean>;
+        updateLiveSync: (patch: LivePlaybackPatch) => void;
         sendCommand: (
           targetDeviceId: string,
           action: RemoteAction,

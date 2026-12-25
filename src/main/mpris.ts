@@ -393,11 +393,13 @@ export class MprisService {
     }
   }
 
-  updateTrack(track: MprisTrack | null): void {
+  updateTrack(track: MprisTrack | null, isPlaying = false, positionSec = 0): void {
     this.track = track;
-    this.positionSec = 0;
+    this.isPlaying = !!track && isPlaying;
+    this.positionSec = track ? positionSec : 0;
     this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', [
       ['Metadata', 'a{sv}', (w) => this.writeMetadata(w)],
+      ['PlaybackStatus', 's', (w) => w.writeString(this.playbackStatus())],
       ['CanGoNext', 'b', (w) => w.writeBool(true)],
       ['CanGoPrevious', 'b', (w) => w.writeBool(true)],
     ]);
@@ -407,8 +409,11 @@ export class MprisService {
     const statusChanged = this.isPlaying !== isPlaying;
     this.isPlaying = isPlaying;
     this.positionSec = positionSec;
-    if (this.track && durationSec && durationSec > 0 && this.track.duration !== durationSec) {
+    if (this.track && durationSec && Number.isFinite(durationSec) && durationSec > 0 && this.track.duration !== durationSec) {
       this.track = { ...this.track, duration: durationSec };
+      this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', [
+        ['Metadata', 'a{sv}', (w) => this.writeMetadata(w)],
+      ]);
     }
     if (statusChanged) {
       this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', [

@@ -1,4 +1,15 @@
+import { defaultSourceOrder } from '../../shared/musicSources';
+import type { LyricsProvider } from '../../shared/lyricsPriority';
+import type { DownloadFormat } from '../../shared/downloadAudio';
+import {
+  DEFAULT_THEME_COLOR_SOURCE,
+  resolveEffectiveThemeColor,
+  resolveThemeColorSource,
+  type ThemeColorSource,
+  type WallpaperPalette,
+} from '../../shared/themeColorSource';
 import { create } from 'zustand';
+import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
 import type {
   Track,
   PlaylistItem,
@@ -23,6 +34,16 @@ import {
   toggleHomeSectionLayout,
 } from '../lib/homeSections';
 import type { HomeDensity, HomeLayout, HomeSectionId } from '../lib/homeSections';
+import { upsertToast } from '../../shared/toastDedupe';
+import {
+  applyContainerResize,
+  applyNowPlayingPanelToggle,
+  applyPlaybackAutoOpen,
+  applySidebarToggle,
+  type DesktopShellLayoutState,
+  type NowPlayingPanelIntent,
+  type NowPlayingToggleResult,
+} from '../../shared/desktopShellLayout';
 
 export type { Track, PlaylistItem, PlayerStyleId, AudioSourceId, AutomixMode, AutoMixPlan };
 export { generateMaterialYouScheme, extractPaletteFromArtwork, hexToRgb };
@@ -41,23 +62,14 @@ export interface ContextMenuState {
   track: Track;
 }
 
-const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
-  'tidal',
-  'qobuz',
-  'deezer',
-  'jiosaavn',
-  'youtube',
-  'soundcloud',
-  'apple',
-  'spotify',
-];
+const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [...defaultSourceOrder];
 
 const DEFAULT_ENABLED_SOURCES: Record<AudioSourceId, boolean> = {
   tidal: true,
   qobuz: true,
   deezer: true,
   jiosaavn: true,
-  apple: true,
+  yandex: true, vk: true, zvuk: true, apple: true,
   youtube: true,
   soundcloud: true,
   spotify: true,
@@ -77,6 +89,7 @@ interface PlayerState {
   resolvedSourceBadge: string;
   resolvedSourceId: AudioSourceId | 'local' | null;
   resolvedSpotifyTrack?: { trackId: string; spotifyId: string };
+  resolvedYouTubeTrack?: { trackId: string; videoId: string };
   isLosslessActive: boolean;
   volume: number;
   repeat: 'none' | 'one' | 'all';
@@ -87,6 +100,7 @@ interface PlayerState {
   playbackStartAt: number;
   speed: number;
   pitchSemitones: number;
+  bitPerfect: boolean;
   normalization: boolean;
   audioCompressor: boolean;
   exponentialVolume: boolean;
@@ -95,6 +109,7 @@ interface PlayerState {
   silenceSkip: boolean;
   audioDevice: string;
   crossfade: number;
+  audioQualityMode: AppSettings['audioQualityMode'];
   smartDjAutomix: boolean;
   prebufferNextTrack: boolean;
   autoRadioOnQueueEnd: boolean;
@@ -123,6 +138,11 @@ interface PlayerState {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
+  lyricsAudioAlignEnabled: boolean;
+  lyricsPreferredProvider: LyricsProvider;
+  lyricsPrioritizeWords: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
   sponsorBlockEnabled: boolean;
   sponsorBlockCategories: string[];
   aiContentFilter: boolean;
@@ -141,7 +161,7 @@ interface PlayerState {
   setPosition: (pos: number) => void;
   setDuration: (dur: number) => void;
   setTrackStartTimeSec: (sec: number) => void;
-  setResolvedStreamMeta: (badge: string, sourceId: AudioSourceId | 'local' | null, lossless: boolean, spotifyId?: string) => void;
+  setResolvedStreamMeta: (badge: string, sourceId: AudioSourceId | 'local' | null, lossless: boolean, spotifyId?: string, resolvedVideoId?: string) => void;
   setVolume: (vol: number) => void;
   setRepeat: (mode: 'none' | 'one' | 'all') => void;
   toggleShuffle: () => void;
@@ -215,6 +235,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playbackStartAt: 0,
   speed: 1.0,
   pitchSemitones: 0,
+  bitPerfect: false,
   normalization: false,
   audioCompressor: false,
   exponentialVolume: true,
@@ -223,6 +244,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   silenceSkip: false,
   audioDevice: 'auto',
   crossfade: 6,
+  audioQualityMode: 'manual',
   smartDjAutomix: true,
   prebufferNextTrack: true,
   autoRadioOnQueueEnd: true,
@@ -250,7 +272,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsWordByWord: true,
   lyricsRomanize: true,
   lyricsTranslate: false,
-  lyricsTranslateLang: 'ru',
+  lyricsTranslateLang: 'en',
+  lyricsAudioAlignEnabled: true,
+  lyricsPreferredProvider: 'Lyrics Archive',
+  lyricsPrioritizeWords: false,
+  lyricsGithubEnabled: false,
+  lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
@@ -258,6 +285,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setCurrentTrack: (track) => {
     set({
       currentTrack: track,
+      automixing: false,
       resolvedSpotifyTrack: undefined,
       position: 0,
       duration: track.duration || 0,
@@ -380,11 +408,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setPosition: (position) => set({ position }),
   setDuration: (duration) => set({ duration }),
   setTrackStartTimeSec: (trackStartTimeSec) => set({ trackStartTimeSec }),
-  setResolvedStreamMeta: (resolvedSourceBadge, resolvedSourceId, isLosslessActive, spotifyId) =>
+  setResolvedStreamMeta: (resolvedSourceBadge, resolvedSourceId, isLosslessActive, spotifyId, resolvedVideoId) =>
     set((state) => ({
       resolvedSourceBadge, resolvedSourceId, isLosslessActive,
       resolvedSpotifyTrack: spotifyId && state.currentTrack
         ? { trackId: state.currentTrack.id, spotifyId }
+        : undefined,
+      resolvedYouTubeTrack: resolvedVideoId && state.currentTrack
+        ? { trackId: state.currentTrack.id, videoId: resolvedVideoId }
         : undefined,
     })),
 
@@ -572,9 +603,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggleLike: (track) => {
     const currentLiked = get().likedSongs;
     const exists = currentLiked.some((t) => t.id === track.id);
+    const now = Date.now();
     const updated = exists
       ? currentLiked.filter((t) => t.id !== track.id)
-      : [{ ...track, likedAt: Date.now() }, ...currentLiked];
+      : [{ ...track, addedAt: now, likedAt: now }, ...currentLiked];
     set({ likedSongs: updated });
     window.electronAPI?.db?.toggleLike(track).then((res) => {
       if (res?.likedSongs) set({ likedSongs: res.likedSongs });
@@ -942,7 +974,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 
       await Promise.allSettled(tasks);
       if (forceAll) {
-        useUIStore.getState().pushToast('Библиотека синхронизирована (Spotify + YTM + SC)', 'info');
+        useUIStore.getState().pushToast('Library synced (Spotify + YTM + SC)', 'info');
       }
     } finally {
       set({ syncingAll: false });
@@ -983,12 +1015,36 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
   }
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'archivetune_sidebar_collapsed';
+const NOW_PLAYING_PANEL_INTENT_STORAGE_KEY = 'archivetune_now_playing_panel_intent';
+
+function persistSidebarCollapsedPref(collapsed: boolean) {
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
+  } catch {
+    /* ignore storage unavailable */
+  }
+}
+
+function persistNowPlayingPanelIntent(intent: NowPlayingPanelIntent) {
+  try {
+    localStorage.setItem(NOW_PLAYING_PANEL_INTENT_STORAGE_KEY, intent);
+  } catch {
+    /* ignore storage unavailable */
+  }
+}
+
 interface UIState {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  themeColorSource: ThemeColorSource;
   dynamicColorFromArt: boolean;
   activeArtColor: string | null;
   activeArtGradientColors: string[];
+  wallpaperMaterial: WallpaperPalette['material'];
+  wallpaperColor: string | null;
+  wallpaperGradientColors: string[];
+  wallpaperPaletteSource: WallpaperPalette['source'] | null;
   uiScale: number;
   playerStyle: PlayerStyleId;
   ambientBackgroundBlur: boolean;
@@ -1003,6 +1059,11 @@ interface UIState {
   showQuickSearch: boolean;
   queueDrawerOpen: boolean;
   sidebarCollapsed: boolean;
+  sidebarAutoCollapsed: boolean;
+  nowPlayingPanelIntent: NowPlayingPanelIntent;
+  shellContainerWidth: number;
+  shellHasActiveTrack: boolean;
+  shellIsPlaying: boolean;
   waybarExport: boolean;
   spotifyRatio: number;
   recommendationMode: RecommendationMode;
@@ -1025,14 +1086,16 @@ interface UIState {
   listenBrainzEnabled: boolean;
   listenBrainzToken: string;
   showSmartSwitchToasts: boolean;
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   embedMetadataAndLyrics: boolean;
 
   setTheme: (t: 'dark' | 'light' | 'amoled', persist?: boolean) => void;
   setSeedColor: (c: string, persist?: boolean) => void;
+  setThemeColorSource: (source: ThemeColorSource, persist?: boolean) => void;
   setDynamicColorFromArt: (enabled: boolean) => void;
   setActiveArtColor: (c: string | null, gradientColors?: string[]) => void;
+  setWallpaperPalette: (palette: WallpaperPalette | null) => void;
   setUiScale: (scale: number, persist?: boolean) => void;
   setPlayerStyle: (style: PlayerStyleId, persist?: boolean) => void;
   setAppearance: (settings: Partial<Pick<AppSettings, 'ambientBackgroundBlur' | 'compactTrackRows' | 'glassEffect' | 'reduceInterfaceMotion' | 'interfaceMotionPreset'>>, persist?: boolean) => void;
@@ -1055,6 +1118,15 @@ interface UIState {
   toggleQueueDrawer: () => void;
   setQueueDrawerOpen: (v: boolean) => void;
   toggleSidebar: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleNowPlayingPanel: () => NowPlayingToggleResult;
+  closeNowPlayingPanel: () => void;
+  setNowPlayingPanelIntent: (intent: NowPlayingPanelIntent) => void;
+  syncShellMetrics: (metrics: {
+    containerWidth?: number;
+    hasActiveTrack: boolean;
+    isPlaying: boolean;
+  }) => void;
   pushToast: (message: string, kind?: SmartToast['kind']) => void;
   dismissToast: (id: string) => void;
   setContextMenu: (menu: ContextMenuState | null) => void;
@@ -1065,15 +1137,19 @@ interface UIState {
 }
 
 let palettePropertiesRegistered = false;
+const toastDismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function applyThemeCssVars(
   theme: 'dark' | 'light' | 'amoled',
   seedHex: string,
   gradientColors: string[] = [],
   animateArtwork = false,
+  material?: WallpaperPalette['material'],
 ) {
   const root = document.documentElement;
   const scheme = generateMaterialYouScheme(seedHex, theme, gradientColors);
+  // Keep the generated tones for AMOLED and opposite-polarity desktops.
+  if (material?.mode === theme) Object.assign(scheme, material.colors);
   const rgb = hexToRgb(scheme.primary);
   const colors = {
     '--md-primary': scheme.primary,
@@ -1124,6 +1200,34 @@ export function applyThemeCssVars(
 }
 
 export const useUIStore = create<UIState>((set, get) => {
+  const applyResolvedTheme = (
+    state: Pick<
+      UIState,
+      | 'theme'
+      | 'themeColorSource'
+      | 'seedColor'
+      | 'activeArtColor'
+      | 'activeArtGradientColors'
+      | 'wallpaperMaterial'
+      | 'wallpaperColor'
+      | 'wallpaperGradientColors'
+    >,
+    animate?: boolean,
+  ) => {
+    const resolved = resolveEffectiveThemeColor({
+      themeColorSource: state.themeColorSource,
+      seedColor: state.seedColor,
+      activeArtColor: state.activeArtColor,
+      activeArtGradientColors: state.activeArtGradientColors,
+      wallpaperColor: state.wallpaperColor,
+      wallpaperGradientColors: state.wallpaperGradientColors,
+    });
+    applyThemeCssVars(
+      state.theme, resolved.color, resolved.gradients, animate ?? resolved.animate,
+      state.themeColorSource === 'wallpaper' ? state.wallpaperMaterial : undefined,
+    );
+  };
+
   const initialHomeLayout = loadHomeLayout();
   const applyHomeLayout = (next: HomeLayout) => {
     const saved = saveHomeLayout(next);
@@ -1137,23 +1241,37 @@ export const useUIStore = create<UIState>((set, get) => {
   return {
   theme: 'dark',
   seedColor: '#cbb9f5',
-  dynamicColorFromArt: true,
+  themeColorSource: DEFAULT_THEME_COLOR_SOURCE,
+  dynamicColorFromArt: false,
   activeArtColor: null,
   activeArtGradientColors: [],
+  wallpaperMaterial: undefined,
+  wallpaperColor: null,
+  wallpaperGradientColors: [],
+  wallpaperPaletteSource: null,
   uiScale: 1.0,
   playerStyle: 'flamingo',
   ambientBackgroundBlur: true,
   reduceInterfaceMotion: false,
   interfaceMotionPreset: 'balanced',
   compactTrackRows: false,
-  glassEffect: 'soft',
+  glassEffect: 'full',
   visualizerEnabled: true,
   visualizerStyle: 'bars',
   visualizerMode: 'bars',
   showNowPlaying: false,
   showQuickSearch: false,
   queueDrawerOpen: false,
-  sidebarCollapsed: false,
+  sidebarCollapsed: readStoredBoolean(SIDEBAR_COLLAPSED_STORAGE_KEY, false),
+  sidebarAutoCollapsed: false,
+  nowPlayingPanelIntent: readStoredString(
+    NOW_PLAYING_PANEL_INTENT_STORAGE_KEY,
+    ['auto', 'open', 'closed'] as const,
+    'auto'
+  ),
+  shellContainerWidth: 0,
+  shellHasActiveTrack: false,
+  shellIsPlaying: false,
   waybarExport: true,
   spotifyRatio: Math.max(0, Math.min(100, readStoredNumber('archivetune_spotify_ratio', 50))),
   recommendationMode: readStoredString('archivetune_rec_mode', ['smart', 'fresh30', 'deep60'] as const, 'smart'),
@@ -1176,36 +1294,48 @@ export const useUIStore = create<UIState>((set, get) => {
   listenBrainzEnabled: false,
   listenBrainzToken: '',
   showSmartSwitchToasts: true,
-  downloadFormat: 'flac',
+  downloadFormat: 'original',
   downloadPath: '',
   embedMetadataAndLyrics: true,
 
   setTheme: (theme, persist = true) => {
     set({ theme });
-    const { dynamicColorFromArt, activeArtColor, activeArtGradientColors, seedColor } = get();
-    applyThemeCssVars(theme, (dynamicColorFromArt && activeArtColor) || seedColor,
-      dynamicColorFromArt ? activeArtGradientColors : []);
+    applyResolvedTheme({ ...get(), theme }, false);
     if (persist) window.electronAPI?.db?.updateSettings({ theme });
   },
 
   setSeedColor: (seedColor, persist = true) => {
     set({ seedColor });
-    const { theme, dynamicColorFromArt, activeArtColor, activeArtGradientColors } = get();
-    applyThemeCssVars(theme, (dynamicColorFromArt && activeArtColor) || seedColor,
-      dynamicColorFromArt ? activeArtGradientColors : []);
+    applyResolvedTheme({ ...get(), seedColor }, false);
     if (persist) window.electronAPI?.db?.updateSettings({ seedColor });
   },
 
-  setDynamicColorFromArt: (dynamicColorFromArt) => {
-    set({ dynamicColorFromArt, activeArtColor: null, activeArtGradientColors: [] });
-    applyThemeCssVars(get().theme, get().seedColor);
-    window.electronAPI?.db?.updateSettings({ dynamicColorFromArt });
+  setThemeColorSource: (themeColorSource, persist = true) => {
+    const dynamicColorFromArt = themeColorSource === 'song';
+    set({ themeColorSource, dynamicColorFromArt });
+    applyResolvedTheme({ ...get(), themeColorSource });
+    if (persist) {
+      window.electronAPI?.db?.updateSettings({ themeColorSource, dynamicColorFromArt });
+    }
+  },
+
+  setDynamicColorFromArt: (enabled) => {
+    get().setThemeColorSource(enabled ? 'song' : 'manual', true);
   },
 
   setActiveArtColor: (activeArtColor, activeArtGradientColors = []) => {
-    if (!get().dynamicColorFromArt) return;
     set({ activeArtColor, activeArtGradientColors });
-    applyThemeCssVars(get().theme, activeArtColor || get().seedColor, activeArtGradientColors, true);
+    if (get().themeColorSource !== 'song') return;
+    applyResolvedTheme({ ...get(), activeArtColor, activeArtGradientColors }, true);
+  },
+
+  setWallpaperPalette: (palette) => {
+    const wallpaperColor = palette?.seedColor ?? null;
+    const wallpaperGradientColors = palette?.gradientColors ?? [];
+    const wallpaperPaletteSource = palette?.source ?? null;
+    set({ wallpaperColor, wallpaperGradientColors, wallpaperPaletteSource, wallpaperMaterial: palette?.material });
+    if (get().themeColorSource !== 'wallpaper') return;
+    applyResolvedTheme(get(), true);
   },
 
   setUiScale: (uiScale, persist = true) => {
@@ -1278,19 +1408,146 @@ export const useUIStore = create<UIState>((set, get) => {
   },
   toggleQueueDrawer: () => set((s) => ({ queueDrawerOpen: !s.queueDrawerOpen })),
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
-  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  toggleSidebar: () => {
+    const s = get();
+    const layoutInput: DesktopShellLayoutState = {
+      containerWidth: s.shellContainerWidth,
+      sidebarCollapsedPref: s.sidebarCollapsed,
+      sidebarAutoCollapsed: s.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack: s.shellHasActiveTrack,
+      isPlaying: s.shellIsPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    };
+    const next = applySidebarToggle(layoutInput);
+    persistSidebarCollapsedPref(next.sidebarCollapsedPref);
+    if (next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(next.nowPlayingPanelIntent);
+    }
+    set({
+      sidebarCollapsed: next.sidebarCollapsedPref,
+      sidebarAutoCollapsed: next.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: next.nowPlayingPanelIntent,
+    });
+  },
+  setSidebarCollapsed: (collapsed) => {
+    const s = get();
+    persistSidebarCollapsedPref(collapsed);
+    const next = applyPlaybackAutoOpen({
+      containerWidth: s.shellContainerWidth,
+      sidebarCollapsedPref: collapsed,
+      sidebarAutoCollapsed: false,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack: s.shellHasActiveTrack,
+      isPlaying: s.shellIsPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    });
+    if (next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(next.nowPlayingPanelIntent);
+    }
+    set({
+      sidebarCollapsed: collapsed,
+      sidebarAutoCollapsed: false,
+      nowPlayingPanelIntent: next.nowPlayingPanelIntent,
+    });
+  },
+  toggleNowPlayingPanel: () => {
+    const s = get();
+    const layoutInput: DesktopShellLayoutState = {
+      containerWidth: s.shellContainerWidth,
+      sidebarCollapsedPref: s.sidebarCollapsed,
+      sidebarAutoCollapsed: s.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack: s.shellHasActiveTrack,
+      isPlaying: s.shellIsPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    };
+    const result = applyNowPlayingPanelToggle(layoutInput);
+    if (result.state.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(result.state.nowPlayingPanelIntent);
+    }
+    set({
+      sidebarAutoCollapsed: result.state.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: result.state.nowPlayingPanelIntent,
+      queueDrawerOpen: result.state.queueDrawerOpen,
+    });
+    return result;
+  },
+  closeNowPlayingPanel: () => {
+    persistNowPlayingPanelIntent('closed');
+    set({
+      nowPlayingPanelIntent: 'closed',
+      sidebarAutoCollapsed: false,
+    });
+  },
+  setNowPlayingPanelIntent: (intent) => {
+    persistNowPlayingPanelIntent(intent);
+    set({ nowPlayingPanelIntent: intent });
+  },
+  syncShellMetrics: ({ containerWidth, hasActiveTrack, isPlaying }) => {
+    const s = get();
+    const resolvedWidth =
+      typeof containerWidth === 'number' && Number.isFinite(containerWidth) && containerWidth > 0
+        ? containerWidth
+        : s.shellContainerWidth;
+    let next: DesktopShellLayoutState = {
+      containerWidth: resolvedWidth,
+      sidebarCollapsedPref: s.sidebarCollapsed,
+      sidebarAutoCollapsed: s.sidebarAutoCollapsed,
+      nowPlayingPanelIntent: s.nowPlayingPanelIntent,
+      hasActiveTrack,
+      isPlaying,
+      queueDrawerOpen: s.queueDrawerOpen,
+    };
+    if (resolvedWidth > 0 && resolvedWidth !== s.shellContainerWidth) {
+      next = applyContainerResize(next, resolvedWidth);
+    } else {
+      next = applyPlaybackAutoOpen(next);
+    }
+    if (next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent) {
+      persistNowPlayingPanelIntent(next.nowPlayingPanelIntent);
+    }
+    if (
+      next.containerWidth !== s.shellContainerWidth ||
+      next.hasActiveTrack !== s.shellHasActiveTrack ||
+      next.isPlaying !== s.shellIsPlaying ||
+      next.sidebarAutoCollapsed !== s.sidebarAutoCollapsed ||
+      next.nowPlayingPanelIntent !== s.nowPlayingPanelIntent
+    ) {
+      set({
+        shellContainerWidth: next.containerWidth,
+        shellHasActiveTrack: next.hasActiveTrack,
+        shellIsPlaying: next.isPlaying,
+        sidebarAutoCollapsed: next.sidebarAutoCollapsed,
+        nowPlayingPanelIntent: next.nowPlayingPanelIntent,
+      });
+    }
+  },
 
   pushToast: (message, kind = 'info') => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    set((s) => ({
-      toasts: [...s.toasts.slice(-4), { id, message, kind, timestamp: Date.now() }],
-    }));
-    setTimeout(() => {
-      get().dismissToast(id);
+    const now = Date.now();
+    let activeId = id;
+    set((s) => {
+      const next = upsertToast(s.toasts, { id, message, kind, timestamp: now });
+      activeId = next.activeId;
+      return { toasts: next.toasts };
+    });
+    const prevTimer = toastDismissTimers.get(activeId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
+      toastDismissTimers.delete(activeId);
+      get().dismissToast(activeId);
     }, 4500);
+    toastDismissTimers.set(activeId, timer);
   },
 
   dismissToast: (id) => {
+    const prevTimer = toastDismissTimers.get(id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      toastDismissTimers.delete(id);
+    }
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 
@@ -1328,8 +1585,10 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
 
     const s: Partial<AppSettings> = db.settings || {};
     const ui = useUIStore.getState();
+    const themeColorSource = resolveThemeColorSource(s);
     ui.setTheme(s.theme || 'dark', false);
     ui.setSeedColor(s.seedColor || '#cbb9f5', false);
+    ui.setThemeColorSource(themeColorSource, false);
     ui.setUiScale(s.uiScale || 1.0, false);
     ui.setPlayerStyle(s.playerStyle || 'flamingo', false);
     ui.setAppearance({
@@ -1337,10 +1596,11 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       reduceInterfaceMotion: s.reduceInterfaceMotion ?? false,
       interfaceMotionPreset: s.interfaceMotionPreset ?? 'balanced',
       compactTrackRows: s.compactTrackRows ?? false,
-      glassEffect: s.glassEffect ?? 'soft',
+      glassEffect: s.glassEffect ?? 'full',
     }, false);
     useUIStore.setState({
-      dynamicColorFromArt: s.dynamicColorFromArt ?? true,
+      themeColorSource,
+      dynamicColorFromArt: themeColorSource === 'song',
       visualizerEnabled: s.visualizerEnabled ?? true,
       visualizerStyle: s.visualizerStyle ?? 'bars',
       closeToTray: s.closeToTray ?? false,
@@ -1354,7 +1614,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       listenBrainzEnabled: s.listenBrainzEnabled ?? false,
       listenBrainzToken: s.listenBrainzToken ?? '',
       showSmartSwitchToasts: s.showSmartSwitchToasts ?? true,
-      downloadFormat: s.downloadFormat ?? 'flac',
+      downloadFormat: s.downloadFormat ?? 'original',
       downloadPath: s.downloadPath ?? '',
       embedMetadataAndLyrics: s.embedMetadataAndLyrics ?? true,
     });
@@ -1365,6 +1625,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       pitchSemitones: s.pitchSemitones ?? 0,
       repeat: s.repeat ?? 'none',
       shuffle: s.shuffle ?? false,
+      bitPerfect: s.bitPerfect ?? false,
       normalization: s.normalization ?? false,
       audioCompressor: s.audioCompressor ?? false,
       exponentialVolume: s.exponentialVolume ?? true,
@@ -1373,6 +1634,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       silenceSkip: s.silenceSkip ?? false,
       audioDevice: s.audioDevice ?? 'auto',
       crossfade: s.crossfade ?? 6,
+      audioQualityMode: s.audioQualityMode ?? 'manual',
       smartDjAutomix: s.smartDjAutomix ?? true,
       prebufferNextTrack: s.prebufferNextTrack ?? true,
       autoRadioOnQueueEnd: s.autoRadioOnQueueEnd ?? true,
@@ -1401,7 +1663,12 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       lyricsWordByWord: s.lyricsWordByWord ?? true,
       lyricsRomanize: s.lyricsRomanize ?? true,
       lyricsTranslate: s.lyricsTranslate ?? false,
-      lyricsTranslateLang: s.lyricsTranslateLang ?? 'ru',
+      lyricsTranslateLang: s.lyricsTranslateLang ?? 'en',
+      lyricsAudioAlignEnabled: s.lyricsAudioAlignEnabled ?? true,
+      lyricsPreferredProvider: s.lyricsPreferredProvider ?? 'Lyrics Archive',
+      lyricsPrioritizeWords: s.lyricsPrioritizeWords ?? false,
+      lyricsGithubEnabled: s.lyricsGithubEnabled ?? false,
+      lyricsGithubRepo: s.lyricsGithubRepo ?? DEFAULT_LYRICS_GITHUB_REPO,
       sponsorBlockEnabled: s.sponsorBlockEnabled ?? true,
       sponsorBlockCategories: s.sponsorBlockCategories ?? [
         'sponsor',

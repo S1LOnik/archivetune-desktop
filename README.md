@@ -1,6 +1,10 @@
 # ArchiveTune Desktop
 
-Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16) and built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview) inspired by the mobile app [`S1LOnik/ArchiveTune`](https://github.com/S1LOnik/ArchiveTune) (V16). Current release: **v16.8.0**. Built on an enhanced Electron + Dual-Deck `mpv` IPC architecture.
+
+Version 16.8.0 adds Apple Music, Yandex Music, VK Music and Zvuk alongside YouTube and Spotify. Library scans and lyrics requests share work, and delayed playback responses are ignored after a source switch.
+
+On Linux, choose **Wallpaper** as the theme color source to follow Caelestia’s `~/.local/state/caelestia/scheme.json` live. The floating SDR glass panels, account controls and source switcher update without restarting.
 
 ## Key Features Ported from the ArchiveTune Mobile App
 
@@ -10,6 +14,9 @@ Desktop music player for Linux (Wayland/X11), Windows and Apple Silicon (preview
 - **10-Band Parametric Equalizer & DSP**:
   - Live `lavfi=[anequalizer=...]` filter graph across `31Hz, 62Hz, 125Hz, 250Hz, 500Hz, 1kHz, 2kHz, 4kHz, 8kHz, 16kHz` (`-12dB..+12dB`) with presets (`Flat`, `Bass Boost`, `Vocal`, `Electronic`, `Rock`, `Acoustic`, `Harman`) + `dynaudnorm` loudness normalization.
 - **Universal Audio Fallback Matrix & Multi-Source Search (`src/main/providers.ts`)**:
+  - In **Settings → Accounts & Sources**, choose an Apple Music storefront or add a Yandex Music OAuth token, VK Music audio access token, or Zvuk X-Auth-Token. Tokens use Electron secure storage when available and otherwise last for the session. Backups omit them.
+  - Apple Music offers public search, artist and album metadata, and playback-only previews as a last resort. Set `APPLE_MUSIC_DEVELOPER_TOKEN` for optional ISRC lookup. Direct Yandex audio requires `YANDEX_MUSIC_SIGNING_SALT` in the app environment. Unavailable streams fall through to enabled providers.
+  - JSON and M3U8 playlists retain track IDs for all four services.
   - Direct port of `TrackMatching.kt` (token overlap, version mismatch rejection for `remix/live/acoustic/demo`, `±45s` duration tolerance).
   - Streams and searches across **Tidal Lossless** (`HI_RES_LOSSLESS` / `LOSSLESS` FLAC via hifi API), **YouTube Music** (fast direct InnerTube JSON API + `yt-dlp` fallback), **SoundCloud** (dynamic `client_id` + API v2), **Deezer**, and **Spotify**.
 - **10-Provider Waterfall Lyrics + Word-by-Word Karaoke + Romaji + Translation (`src/main/lyrics.ts`)**:

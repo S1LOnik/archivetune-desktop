@@ -1,3 +1,4 @@
+import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -27,6 +28,9 @@ const VALID_AUDIO_SOURCES = new Set<AudioSourceId>([
   'qobuz',
   'deezer',
   'jiosaavn',
+  'yandex',
+  'vk',
+  'zvuk',
   'apple',
   'youtube',
   'soundcloud',
@@ -44,6 +48,9 @@ function inferTrackSource(id: string, rawSource?: string | null): AudioSourceId 
   if (lower.startsWith('qobuz:')) return 'qobuz';
   if (lower.startsWith('deezer:')) return 'deezer';
   if (lower.startsWith('jiosaavn:')) return 'jiosaavn';
+  if (lower.startsWith('yandex:')) return 'yandex';
+  if (lower.startsWith('vk:')) return 'vk';
+  if (lower.startsWith('zvuk:')) return 'zvuk';
   if (lower.startsWith('apple:')) return 'apple';
   return 'youtube';
 }
@@ -83,7 +90,7 @@ function formatDurationMs(ms: number): string {
 
 function formatDateTime(ms: number): string {
   try {
-    return new Date(ms).toLocaleString(undefined, {
+    return new Date(ms).toLocaleString(INTERFACE_LOCALE, {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -189,11 +196,11 @@ export default function StatsPage() {
         <div>
           <h1 className="flex items-center gap-2.5">
             <BarChart3 className="text-primary" size={24} />
-            Статистика прослушиваний
+            Listening Stats
           </h1>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            Единая история (Desktop + Android Connect) и локальная почасовая активность
-            {summary.lastSyncAtMs ? ` · Синхр.: ${formatDateTime(summary.lastSyncAtMs)}` : ''}
+            Unified history (Desktop + Android Connect) and local hourly activity
+            {summary.lastSyncAtMs ? ` · Synced: ${formatDateTime(summary.lastSyncAtMs)}` : ''}
           </p>
         </div>
 
@@ -217,7 +224,7 @@ export default function StatsPage() {
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              По часам (Local)
+              Hourly (Local)
             </button>
           </div>
 
@@ -236,9 +243,9 @@ export default function StatsPage() {
                 const reset = await window.electronAPI?.db?.resetStats?.();
                 setLocalStats(reset ?? null);
               }}
-              className="px-3.5 py-2 rounded-xl bg-red-500/15 text-red-300 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full bg-error/15 text-error text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <Trash2 size={13} /> Сбросить статистику
+              <Trash2 size={13} /> Reset Stats
             </button>
           )}
         </div>
@@ -248,7 +255,7 @@ export default function StatsPage() {
         <>
           {/* Overview Cards */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Clock size={14} className="text-primary" />
                 Total Listening Time
@@ -258,7 +265,7 @@ export default function StatsPage() {
               </div>
             </div>
 
-            <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Music2 size={14} className="text-primary" />
                 Total Plays
@@ -266,7 +273,7 @@ export default function StatsPage() {
               <div className="text-2xl font-bold text-on-surface">{summary.totalEvents}</div>
             </div>
 
-            <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Monitor size={14} className="text-primary" />
                 Desktop Plays
@@ -274,17 +281,17 @@ export default function StatsPage() {
               <div className="text-2xl font-bold text-on-surface">{summary.desktopEvents}</div>
             </div>
 
-            <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
-                <Smartphone size={14} className="text-[#1DB954]" />
+                <Smartphone size={14} className="text-tertiary" />
                 Phone Plays
               </div>
               <div className="text-2xl font-bold text-on-surface">{summary.androidEvents}</div>
             </div>
 
-            <div className="bg-surface-container rounded-2xl p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
-                <Globe size={14} className="text-[#FF4E45]" />
+                <Globe size={14} className="text-secondary" />
                 Remote (Spotify + YT)
               </div>
               <div className="text-2xl font-bold text-on-surface">{summary.remoteEvents ?? 0}</div>
@@ -296,7 +303,7 @@ export default function StatsPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Top Tracks */}
-            <section className="bg-surface-container rounded-2xl p-5 border border-outline-variant/30 space-y-3">
+            <section className="bg-surface-container/[0.55] rounded-[14px] p-5 border border-[var(--glass-edge)] space-y-3">
               <h2 className="text-base font-semibold text-on-surface flex items-center gap-2">
                 <Disc3 size={18} className="text-primary" />
                 Top Tracks
@@ -349,7 +356,7 @@ export default function StatsPage() {
                             </div>
                           )}
                           <div
-                            className={`absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity ${
+                            className={`absolute inset-0 flex items-center justify-center bg-surface/65 text-on-surface transition-opacity ${
                               isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
                             }`}
                           >
@@ -375,11 +382,11 @@ export default function StatsPage() {
                             {(t.sources || []).map((src) => (
                               <span
                                 key={src}
-                                className={`px-1.5 py-0.2 rounded text-[10px] font-semibold shrink-0 ${
+                                className={`px-1.5 py-0.2 rounded-full text-[10px] font-semibold shrink-0 ${
                                   src === 'spotify'
-                                    ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                                    ? 'bg-tertiary/15 text-tertiary'
                                     : src === 'youtube'
-                                      ? 'bg-[#FF4E45]/15 text-[#FF4E45]'
+                                      ? 'bg-error/15 text-error'
                                       : 'bg-primary/15 text-primary'
                                 }`}
                               >
@@ -404,7 +411,7 @@ export default function StatsPage() {
             </section>
 
             {/* Top Artists */}
-            <section className="bg-surface-container rounded-2xl p-5 border border-outline-variant/30 space-y-3">
+            <section className="bg-surface-container/[0.55] rounded-[14px] p-5 border border-[var(--glass-edge)] space-y-3">
               <h2 className="text-base font-semibold text-on-surface flex items-center gap-2">
                 <User size={18} className="text-primary" />
                 Top Artists
@@ -455,7 +462,7 @@ export default function StatsPage() {
           </div>
 
           {/* Recent Plays */}
-          <section className="bg-surface-container rounded-2xl p-5 border border-outline-variant/30 space-y-3">
+          <section className="bg-surface-container/[0.55] rounded-[14px] p-5 border border-[var(--glass-edge)] space-y-3">
             <h2 className="text-base font-semibold text-on-surface">Recent Plays</h2>
             {summary.recentEvents.length === 0 ? (
               <p className="text-sm text-on-surface-variant py-4 text-center">No recent plays yet.</p>
@@ -499,7 +506,7 @@ export default function StatsPage() {
                             </div>
                           )}
                           <div
-                            className={`absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity ${
+                            className={`absolute inset-0 flex items-center justify-center bg-surface/65 text-on-surface transition-opacity ${
                               isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
                             }`}
                           >
@@ -528,12 +535,12 @@ export default function StatsPage() {
                           const hs = ev.historySource;
                           const badgeClass =
                             hs === 'spotify'
-                              ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                              ? 'bg-tertiary/15 text-tertiary'
                               : hs === 'youtube'
-                                ? 'bg-[#FF4E45]/15 text-[#FF4E45]'
+                                ? 'bg-error/15 text-error'
                                 : isDesktop
                                   ? 'bg-primary/15 text-primary'
-                                  : 'bg-[#1DB954]/15 text-[#1DB954]';
+                                  : 'bg-secondary/15 text-secondary';
                           const badgeLabel =
                             hs === 'spotify'
                               ? 'Spotify'
@@ -571,33 +578,33 @@ export default function StatsPage() {
         <>
           {/* KPI Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-5 rounded-3xl bg-gradient-to-br from-primary/25 to-surface-container">
+            <div className="p-5 rounded-[14px] bg-gradient-to-br from-primary/25 to-surface-container/[0.55] border border-[var(--glass-edge)]">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Flame size={14} className="text-primary" /> Всего прослушиваний
+                <Flame size={14} className="text-primary" /> Total Plays
               </div>
               <div className="text-3xl font-black text-on-surface mt-1">{localStats?.totalPlays || 0}</div>
             </div>
-            <div className="p-5 rounded-3xl bg-surface-container">
+            <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)]">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Clock size={14} className="text-primary" /> Время в музыке
+                <Clock size={14} className="text-primary" /> Listening Time
               </div>
               <div className="text-3xl font-black text-on-surface mt-1">
-                {totalMins >= 60 ? `${Math.floor(totalMins / 60)}ч ${totalMins % 60}м` : `${totalMins} мин`}
+                {totalMins >= 60 ? `${Math.floor(totalMins / 60)}h ${totalMins % 60}m` : `${totalMins}m`}
               </div>
             </div>
-            <div className="p-5 rounded-3xl bg-surface-container">
+            <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)]">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                <Trophy size={14} className="text-amber-300" /> Топ исполнитель
+                <Trophy size={14} className="text-tertiary" /> Top Artist
               </div>
               <div className="text-xl font-black text-on-surface mt-2 truncate">
-                {localTopArtists[0]?.[0] || 'Пока нет данных'}
+                {localTopArtists[0]?.[0] || 'No data yet'}
               </div>
             </div>
           </div>
 
           {/* Hourly Heatmap */}
-          <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-            <h2 className="text-sm font-bold text-on-surface">Активность по часам суток</h2>
+          <section className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-3">
+            <h2 className="text-sm font-bold text-on-surface">Hourly Activity</h2>
             <div className="flex items-end gap-1.5 h-32 pt-4">
               {hourly.map((val, hour) => {
                 const pct = Math.max(4, Math.round((val / maxHour) * 100));
@@ -606,7 +613,7 @@ export default function StatsPage() {
                     <div
                       className="w-full rounded-t-md bg-primary/80 transition-all"
                       style={{ height: `${pct}%` }}
-                      title={`${hour}:00 — ${val} треков`}
+                      title={`${hour}:00 — ${val} ${val === 1 ? 'track' : 'tracks'}`}
                     />
                     <span className="text-[9px] text-on-surface-variant">{hour}</span>
                   </div>
@@ -616,10 +623,10 @@ export default function StatsPage() {
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-              <h2 className="text-base font-bold text-on-surface">Популярные треки</h2>
+            <section className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-3">
+              <h2 className="text-base font-bold text-on-surface">Top Tracks</h2>
               {localTopTracks.length === 0 ? (
-                <p className="text-xs text-on-surface-variant">Послушайте пару треков, чтобы увидеть топ.</p>
+                <p className="text-xs text-on-surface-variant">Listen to a few tracks to see your top picks.</p>
               ) : (
                 <div className="space-y-2">
                   {localTopTracks.map((t, i) => (
@@ -650,10 +657,10 @@ export default function StatsPage() {
               )}
             </section>
 
-            <section className="p-5 rounded-3xl bg-surface-container space-y-3">
-              <h2 className="text-base font-bold text-on-surface">Популярные исполнители</h2>
+            <section className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-3">
+              <h2 className="text-base font-bold text-on-surface">Top Artists</h2>
               {localTopArtists.length === 0 ? (
-                <p className="text-xs text-on-surface-variant">Пока недостаточно данных.</p>
+                <p className="text-xs text-on-surface-variant">Not enough data yet.</p>
               ) : (
                 <div className="space-y-2">
                   {localTopArtists.map(([artist, count], i) => (
@@ -665,7 +672,7 @@ export default function StatsPage() {
                         #{i + 1} {artist}
                       </span>
                       <span className="px-2.5 py-0.5 rounded-full bg-primary/15 text-primary font-bold">
-                        {count} прослушиваний
+                        {count} {count === 1 ? 'play' : 'plays'}
                       </span>
                     </div>
                   ))}

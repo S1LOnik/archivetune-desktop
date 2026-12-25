@@ -1,4 +1,12 @@
-# История изменений
+# Changelog
+
+## v16.8.0
+
+- Added rounded SDR glass panels and live Caelestia colors in Wallpaper mode, including account controls and the source switcher.
+- Limited concurrent library scans, downloads and lyrics requests. Repeated lookups share pending work.
+- Protected playback and media controls from delayed responses across source changes. YouTube recovery preserves the resolved video ID.
+- Added Apple Music catalog search and previews, plus account-based Yandex Music, VK Music and Zvuk search and playback.
+- Preserved source preferences across upgrades and backup imports. JSON and M3U8 playlists now retain provider IDs for these services.
 
 ## v16.6.14
 

@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useEffect, useRef } from 'react';
-import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import type { LyricsFetchResult } from './types/electron';
+import React, { useEffect, useRef, useState } from 'react';
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInterfaceMotion } from './lib/useInterfaceMotion';
@@ -10,23 +11,26 @@ import TitleBar from './components/TitleBar';
 import MiniPlayer from './components/MiniPlayer';
 import QuickSearchModal from './components/QuickSearchModal';
 import QueueDrawer from './components/QueueDrawer';
+import NowPlayingSidePanel from './components/NowPlayingSidePanel';
 import TrackContextMenu from './components/TrackContextMenu';
 import SourceSwitcherModal from './components/SourceSwitcherModal';
 import AcousticAuditModal from './components/AcousticAuditModal';
 import TagEditorModal from './components/TagEditorModal';
 import ToastContainer from './components/ToastContainer';
 import HomePage from './pages/HomePage';
-const NowPlayingOverlay = lazy(() => import('./components/NowPlayingOverlay'));
-const ExplorePage = lazy(() => import('./pages/ExplorePage'));
-const AlbumPage = lazy(() => import('./pages/AlbumPage'));
-const ArtistPage = lazy(() => import('./pages/ArtistPage'));
-const PlaylistDetailPage = lazy(() => import('./pages/PlaylistDetailPage'));
-const SearchPage = lazy(() => import('./pages/SearchPage'));
-const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage'));
-const LibraryPage = lazy(() => import('./pages/LibraryPage'));
-const TogetherPage = lazy(() => import('./pages/TogetherPage'));
-const StatsPage = lazy(() => import('./pages/StatsPage'));
-const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+import NowPlayingOverlay from './components/NowPlayingOverlay';
+import ModalErrorBoundary from './components/ModalErrorBoundary';
+import RouteErrorBoundary from './components/RouteErrorBoundary';
+import ExplorePage from './pages/ExplorePage';
+import AlbumPage from './pages/AlbumPage';
+import ArtistPage from './pages/ArtistPage';
+import PlaylistDetailPage from './pages/PlaylistDetailPage';
+import SearchPage from './pages/SearchPage';
+import IntegrationsPage from './pages/IntegrationsPage';
+import LibraryPage from './pages/LibraryPage';
+import TogetherPage from './pages/TogetherPage';
+import StatsPage from './pages/StatsPage';
+import SettingsPage from './pages/SettingsPage';
 import {
   useUIStore,
   usePlayerStore,
@@ -42,35 +46,7 @@ const queryClient = new QueryClient({
   },
 });
 
-class ModalErrorBoundary extends React.Component<
-  { children: React.ReactNode; onReset?: () => void },
-  { hasError: boolean }
-> {
-  constructor(props: { children: React.ReactNode; onReset?: () => void }) {
-    super(props);
-    this.state = { hasError: false };
-  }
 
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  componentDidCatch(error: unknown) {
-    console.error('[ModalErrorBoundary] Caught modal render error:', error);
-    this.props.onReset?.();
-  }
-
-  componentDidUpdate(prevProps: { children: React.ReactNode }) {
-    if (this.state.hasError && prevProps.children !== this.props.children) {
-      this.setState({ hasError: false });
-    }
-  }
-
-  render() {
-    if (this.state.hasError) return null;
-    return this.props.children;
-  }
-}
 
 function AppAmbientLight() {
   const playing = usePlayerStore((state) => state.isPlaying);
@@ -81,20 +57,90 @@ function AppAmbientLight() {
 
 function AppContent() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { reducedMotion, panelTransition } = useInterfaceMotion();
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [location.pathname]);
   usePlayerEvents();
   const showNowPlaying = useUIStore((s) => s.showNowPlaying);
   const setShowQuickSearch = useUIStore((s) => s.setShowQuickSearch);
+  const syncShellMetrics = useUIStore((s) => s.syncShellMetrics);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const localIsPlaying = usePlayerStore((s) => s.isPlaying);
   const connectStatus = useConnectStore((s) => s.status);
-  const remoteActiveTrack =
-    connectStatus?.activeDeviceId &&
-    connectStatus.activeDeviceId !== connectStatus.deviceId &&
-    connectStatus.states?.[connectStatus.activeDeviceId]?.currentTrack;
+  const remoteActiveState =
+    connectStatus?.activeDeviceId && connectStatus.activeDeviceId !== connectStatus.deviceId
+      ? connectStatus.states?.[connectStatus.activeDeviceId]
+      : undefined;
+  const remoteActiveTrack = remoteActiveState?.currentTrack;
   const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
-  const spotifyLyricsId = useSpotifyLyricsId(currentTrack);
+  const effectiveShellPlaying = Boolean(
+    remoteActiveTrack ? remoteActiveState?.isPlaying : localIsPlaying
+  );
+  const shellBodyRef = useRef<HTMLDivElement>(null);
+  const latestShellPlaybackRef = useRef({
+    hasActiveTrack: showMiniPlayer,
+    isPlaying: effectiveShellPlaying,
+  });
+  latestShellPlaybackRef.current = {
+    hasActiveTrack: showMiniPlayer,
+    isPlaying: effectiveShellPlaying,
+  };
+
+  useEffect(() => {
+    syncShellMetrics({
+      hasActiveTrack: showMiniPlayer,
+      isPlaying: effectiveShellPlaying,
+    });
+  }, [showMiniPlayer, effectiveShellPlaying, syncShellMetrics]);
+
+  useEffect(() => {
+    const el = shellBodyRef.current;
+    if (!el) return;
+    const measure = (width?: number) => {
+      const nextWidth = Math.round(width ?? el.getBoundingClientRect().width);
+      if (nextWidth > 0) {
+        syncShellMetrics({
+          containerWidth: nextWidth,
+          hasActiveTrack: latestShellPlaybackRef.current.hasActiveTrack,
+          isPlaying: latestShellPlaybackRef.current.isPlaying,
+        });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect?.width;
+        measure(width);
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    const onResize = () => measure();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [syncShellMetrics]);
+  const [waybarLyricsActive, setWaybarLyricsActive] = useState(false);
+  const lyricsPolicy = usePlayerStore(s => JSON.stringify([s.lyricsPreferredProvider, s.lyricsPrioritizeWords, s.lyricsGithubEnabled, s.lyricsGithubRepo]));
+  const spotifyLyricsId = useSpotifyLyricsId(waybarLyricsActive ? currentTrack : null);
+
+  useEffect(() => {
+    const desktop = window.electronAPI?.desktop;
+    if (!desktop) return;
+    let cancelled = false;
+    let receivedUpdate = false;
+    const unsubscribe = desktop.onLyricsDemand(active => {
+      receivedUpdate = true;
+      setWaybarLyricsActive(active);
+    });
+    void desktop.getLyricsDemand().then(active => {
+      if (!cancelled && !receivedUpdate) setWaybarLyricsActive(active);
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -111,25 +157,70 @@ function AppContent() {
     void hydrateStoresFromDatabase();
   }, []);
 
-  const { dynamicColorFromArt, seedColor, setActiveArtColor } = useUIStore(useShallow(
-    ({ dynamicColorFromArt, seedColor, setActiveArtColor }) => ({ dynamicColorFromArt, seedColor, setActiveArtColor }),
+  const { themeColorSource, seedColor, setActiveArtColor, setWallpaperPalette } = useUIStore(useShallow(
+    ({ themeColorSource, seedColor, setActiveArtColor, setWallpaperPalette }) => ({
+      themeColorSource,
+      seedColor,
+      setActiveArtColor,
+      setWallpaperPalette,
+    }),
   ));
   const thumbnail = currentTrack?.thumbnail;
 
   useEffect(() => {
-    if (!currentTrack || !window.electronAPI?.lyrics) return;
+    if (!waybarLyricsActive || !currentTrack || !window.electronAPI?.lyrics) return;
     let cancelled = false;
     const track = currentTrack;
-    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId).then(result => {
-      if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
-        window.electronAPI.desktop.updateLyrics(track.id, result.synced || []);
+    const unsubscribeAlign = window.electronAPI.lyrics.onAlignmentUpdated?.((payload) => {
+      if (!cancelled && payload.trackId === track.id && usePlayerStore.getState().currentTrack?.id === track.id) {
+        window.electronAPI.desktop.updateLyrics(payload.trackId, payload.synced || [], {
+          tempoRatio: payload.tempoRatio,
+          offsetMs: payload.offsetMs,
+          source: payload.alignmentSource,
+          confidence: payload.alignmentConfidence,
+          isTempoVariant: payload.isTempoVariant,
+        });
       }
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, spotifyLyricsId]);
+    });
+    const display = (result: LyricsFetchResult) => {
+      if (!cancelled && usePlayerStore.getState().currentTrack?.id === track.id) {
+        window.electronAPI.desktop.updateLyrics(track.id, result.synced || [], {
+          tempoRatio: result.tempoRatio,
+          offsetMs: result.offsetMs,
+          source: result.alignmentSource,
+          confidence: result.alignmentConfidence,
+          isTempoVariant: result.isTempoVariant,
+        });
+      }
+    };
+    void window.electronAPI.lyrics.get(track.title, track.artist, track.duration, track.id, spotifyLyricsId, track.isrc, display).then(display).catch(() => {});
+    return () => {
+      cancelled = true;
+      unsubscribeAlign?.();
+    };
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.duration, currentTrack?.isrc, spotifyLyricsId, lyricsPolicy, waybarLyricsActive]);
 
   useEffect(() => {
-    if (!dynamicColorFromArt) return;
+    const desktopApi = window.electronAPI?.desktop;
+    if (!desktopApi?.onWallpaperThemeChanged) return;
+    return desktopApi.onWallpaperThemeChanged((palette) => {
+      setWallpaperPalette(palette);
+    });
+  }, [setWallpaperPalette]);
+
+  useEffect(() => {
+    if (themeColorSource !== 'wallpaper') return;
+    const desktopApi = window.electronAPI?.desktop;
+    if (!desktopApi?.getWallpaperTheme) return;
+    let cancelled = false;
+    void desktopApi.getWallpaperTheme().then((palette) => {
+      if (!cancelled) setWallpaperPalette(palette);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [themeColorSource, setWallpaperPalette]);
+
+  useEffect(() => {
+    if (themeColorSource !== 'song') return;
     if (!thumbnail) {
       setActiveArtColor(null);
       return;
@@ -141,27 +232,28 @@ function AppContent() {
       if (!cancelled) setActiveArtColor(null);
     });
     return () => { cancelled = true; };
-  }, [thumbnail, seedColor, dynamicColorFromArt, setActiveArtColor]);
+  }, [thumbnail, seedColor, themeColorSource, setActiveArtColor]);
 
   return (
-    <div className="app-shell relative isolate flex flex-col h-full bg-surface text-on-surface overflow-hidden select-none">
-      <AppAmbientLight />
+    <div className="app-shell relative isolate flex flex-col h-full text-on-surface overflow-hidden select-none">
       {/* Custom Titlebar */}
       <TitleBar />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div ref={shellBodyRef} className="app-panes flex flex-1 overflow-hidden">
         {/* Left Sidebar */}
         <Sidebar />
 
         {/* Main Content Area */}
-        <main ref={mainRef} className="app-content flex-1 overflow-y-auto overflow-x-hidden relative">
+        <div className="app-content-wrap relative flex-1 min-w-0 overflow-hidden">
+          <AppAmbientLight />
+          <main ref={mainRef} className="app-content w-full h-full overflow-y-auto overflow-x-hidden relative">
           <motion.div
             key={location.pathname}
             initial={reducedMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.14 } }}
           >
-            <Suspense fallback={<div className="p-6 text-on-surface-variant" role="status">Загрузка…</div>}>
+            <RouteErrorBoundary resetKey={location.pathname} onGoHome={() => navigate('/')}>
             <Routes location={location}>
               <Route path="/" element={<HomePage />} />
               <Route path="/home" element={<HomePage />} />
@@ -178,9 +270,13 @@ function AppContent() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-            </Suspense>
+            </RouteErrorBoundary>
           </motion.div>
-        </main>
+          </main>
+        </div>
+
+        {/* Right Now Playing Side Panel */}
+        <NowPlayingSidePanel />
 
         {/* Right Queue Drawer */}
         <QueueDrawer />
@@ -190,20 +286,36 @@ function AppContent() {
       {showMiniPlayer && <MiniPlayer />}
 
       {/* Full Now Playing Overlay */}
-      <Suspense fallback={null}>
+      <ModalErrorBoundary
+        label="NowPlayingOverlay"
+        resetKey={showNowPlaying}
+        onReset={() => {
+          const ui = useUIStore.getState();
+          ui.setShowNowPlaying(false);
+          ui.pushToast('Could not open Now Playing view', 'error');
+        }}
+      >
         <AnimatePresence>
           {showNowPlaying && <NowPlayingOverlay key="now-playing-overlay" />}
         </AnimatePresence>
-      </Suspense>
+      </ModalErrorBoundary>
 
       {/* Global Ctrl+K Hybrid Quick Search, Context Menu, Modals & Smart Switch Toasts */}
-      <QuickSearchModal />
-      <TrackContextMenu />
-      <SourceSwitcherModal />
-      <ModalErrorBoundary onReset={() => useUIStore.getState().setAuditTarget(null)}>
+      <ModalErrorBoundary label="QuickSearchModal" onReset={() => useUIStore.getState().setShowQuickSearch(false)}>
+        <QuickSearchModal />
+      </ModalErrorBoundary>
+      <ModalErrorBoundary label="TrackContextMenu" onReset={() => useUIStore.getState().setContextMenu(null)}>
+        <TrackContextMenu />
+      </ModalErrorBoundary>
+      <ModalErrorBoundary label="SourceSwitcherModal" onReset={() => useUIStore.getState().setSourceSwitcherTrack(null)}>
+        <SourceSwitcherModal />
+      </ModalErrorBoundary>
+      <ModalErrorBoundary label="AcousticAuditModal" onReset={() => useUIStore.getState().setAuditTarget(null)}>
         <AcousticAuditModal />
       </ModalErrorBoundary>
-      <TagEditorModal />
+      <ModalErrorBoundary label="TagEditorModal" onReset={() => useUIStore.getState().setTagEditorTrack(null)}>
+        <TagEditorModal />
+      </ModalErrorBoundary>
       <ToastContainer />
     </div>
   );

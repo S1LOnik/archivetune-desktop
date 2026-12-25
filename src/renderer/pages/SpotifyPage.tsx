@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Heart, ListMusic, LogIn, LogOut, Key, CheckCircle2, AlertCircle, Play, ChevronLeft, RefreshCw } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
+import SpotifyNativeStatus from '../components/SpotifyNativeStatus';
 import { Track, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 
@@ -22,6 +23,12 @@ export default function SpotifyPage() {
     queryFn: () => window.electronAPI?.spotify.getStatus() ?? Promise.resolve({ connected: false }),
   });
 
+  const { data: native } = useQuery({
+    queryKey: ['spotifyNativeStatus'],
+    queryFn: () => window.electronAPI.spotify.nativeStatus(),
+    refetchInterval: 5000,
+  });
+
   // Login mutation
   const loginMutation = useMutation({
     mutationFn: async () => {
@@ -32,6 +39,7 @@ export default function SpotifyPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyLiked'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyPlaylists'] });
     },
@@ -50,6 +58,7 @@ export default function SpotifyPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyLiked'] });
       queryClient.invalidateQueries({ queryKey: ['spotifyPlaylists'] });
       setShowManualCookie(false);
@@ -65,6 +74,7 @@ export default function SpotifyPage() {
     mutationFn: () => window.electronAPI?.spotify.disconnect() ?? Promise.resolve({ ok: true }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spotifyStatus'] });
+      queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] });
       setSelectedPlaylist(null);
     },
   });
@@ -234,10 +244,14 @@ export default function SpotifyPage() {
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold text-on-surface">{status.user?.displayName || 'Spotify User'}</h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1DB954]/20 text-[#1DB954] uppercase tracking-wider">
-                Connected
+                Library connected
               </span>
             </div>
-            <p className="text-xs text-on-surface-variant">Spotify Library, Canvaz & BPM Synced</p>
+            <p className="text-xs text-on-surface-variant">
+              {native?.needsLogin ? 'Sign in again for native Spotify audio' :
+                native?.connected ? 'Native Spotify audio connected' :
+                native && !native.enabled ? 'Native Spotify audio not enabled yet' : 'Native Spotify audio inactive'}
+            </p>
           </div>
         </div>
 
@@ -257,6 +271,8 @@ export default function SpotifyPage() {
           </button>
         </div>
       </div>
+
+      <SpotifyNativeStatus onStatusChange={() => void queryClient.invalidateQueries({ queryKey: ['spotifyNativeStatus'] })} />
 
       {/* Detail view for selected playlist */}
       {selectedPlaylist ? (

@@ -1,3 +1,5 @@
+import { playbackGrant } from './spotifyPlaybackAuth';
+import { isNativeSpotifyBundled, playbackAuthorizationMissing, resetNativeSpotifyAccount } from './spotifyNative';
 /**
  * spotify.ts — Spotify Core Integration (ported from S1LOnik/ArchiveTune :spotifycore & SpotifyLibraryRepository)
  *
@@ -11,6 +13,7 @@
 
 import { app, ipcMain, BrowserWindow, session } from 'electron';
 import https from 'https';
+import { parseAddedAt } from '../shared/libraryHelpers';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -21,9 +24,9 @@ import { SmartDjAutomixManager } from './automix';
 
 function getConfigPath(): string {
   const electronPath = path.join(os.homedir(), '.config', 'Electron', 'spotify.json');
-  if (fs.existsSync(electronPath)) return electronPath;
   try {
-    return path.join(app.getPath('userData'), 'spotify.json');
+    const profile = path.join(app.getPath('userData'), 'spotify.json');
+    return fs.existsSync(profile) || !fs.existsSync(electronPath) ? profile : electronPath;
   } catch {
     return path.join(os.homedir(), '.config', 'archivetune-desktop', 'spotify.json');
   }
@@ -33,6 +36,7 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
 
 interface StoredConfig {
+  playbackRefresh?: string;
   spDc?: string;
   accessToken?: string;
   expiresAt?: number;
@@ -105,11 +109,66 @@ function saveConfig(cfg: StoredConfig): void {
     const configPath = getConfigPath();
     const dir = path.dirname(configPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf-8');
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), { encoding: 'utf-8', mode: 0o600 });
     storedConfig = cfg;
   } catch {
     /* ignore */
   }
+}
+
+const DEFAULT_RETRY_AFTER_MS = 25_000;
+const SPOTIFY_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const SPOTIFY_PLAYLIST_CACHE_TTL_MS = 5 * 60 * 1000;
+const SPOTIFY_RECENT_CACHE_TTL_MS = 2 * 60 * 1000;
+const SPOTIFY_RECORDING_CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface HttpStatusError extends Error {
+  status?: number;
+  retryAfterMs?: number;
+}
+
+function parseRetryAfterMs(header?: string | string[]): number {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (!raw) return DEFAULT_RETRY_AFTER_MS;
+  const trimmed = raw.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.max(1000, Math.round(seconds * 1000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(1000, dateMs - Date.now());
+  }
+  return DEFAULT_RETRY_AFTER_MS;
+}
+
+let spotifyRestCooldownUntil = 0;
+const spotifyRestInFlight = new Map<string, Promise<any>>();
+
+function isSpotifyRestInCooldown(now = Date.now()): boolean {
+  return now < spotifyRestCooldownUntil;
+}
+
+function setSpotifyRestCooldown(retryAfterMs: number, now = Date.now()): void {
+  const safeMs = Math.max(1000, retryAfterMs || DEFAULT_RETRY_AFTER_MS);
+  spotifyRestCooldownUntil = Math.max(spotifyRestCooldownUntil, now + safeMs);
+}
+
+function makeCooldownError(now = Date.now()): HttpStatusError {
+  const remainingMs = Math.max(0, spotifyRestCooldownUntil - now);
+  const err = new Error(`HTTP 429: Spotify REST cooldown active (${Math.ceil(remainingMs / 1000)}s remaining)`) as HttpStatusError;
+  err.status = 429;
+  err.retryAfterMs = remainingMs;
+  return err;
+}
+
+function isRateLimitError(err: any): boolean {
+  return Boolean(
+    err &&
+      (err.status === 429 ||
+        (typeof err.message === 'string' &&
+          (err.message.includes('429') || err.message.includes('QUOTA_EXCEEDED'))))
+  );
 }
 
 function httpGet(url: string, headers: Record<string, string> = {}): Promise<string> {
@@ -135,7 +194,12 @@ function httpGet(url: string, headers: Record<string, string> = {}): Promise<str
         });
         res.on('end', () => {
           if (res.statusCode && res.statusCode >= 400) {
-            reject(new Error(`HTTP ${res.statusCode}: ${data}`));
+            const err = new Error(`HTTP ${res.statusCode}: ${data}`) as HttpStatusError;
+            err.status = res.statusCode;
+            if (res.statusCode === 429) {
+              err.retryAfterMs = parseRetryAfterMs(res.headers['retry-after']);
+            }
+            reject(err);
           } else {
             resolve(data);
           }
@@ -202,7 +266,7 @@ async function refreshWebToken(): Promise<string> {
       if (!resolved) {
         resolved = true;
         cleanup();
-        reject(new Error('Не удалось обновить токен Spotify. Пожалуйста, войдите заново.'));
+        reject(new Error('Failed to refresh Spotify token. Please sign in again.'));
       }
     }, 15000);
 
@@ -412,30 +476,85 @@ async function fetchSpotifyProfileGql(tokenOverride?: string): Promise<{
   return null;
 }
 
-export async function getSpotifyAudioCredentials(): Promise<{ token: string; user?: string } | null> {
-  const token = await getValidSpotifyTokenOrNull();
-  return token ? { token, user: getStoredConfig().user?.id } : null;
+export async function getSpotifyAudioCredentials(interactive = false): Promise<{ token: string } | null> {
+  if (!isNativeSpotifyBundled()) return null;
+  const cfg = getStoredConfig();
+  if (!cfg.accessToken && !cfg.spDc) return null;
+  const grant = await playbackGrant(interactive, cfg.spDc, cfg.playbackRefresh, playbackRefresh => {
+    saveConfig({ ...getStoredConfig(), playbackRefresh });
+  });
+  if (!grant && !interactive && cfg.spDc === getStoredConfig().spDc) playbackAuthorizationMissing();
+  return grant ? { token: grant.token } : null;
 }
 
-async function spotifyApi(endpoint: string, retries = 1): Promise<any> {
-  const token = await getValidToken();
-  const url = endpoint.startsWith('http') ? endpoint : `https://api.spotify.com/v1${endpoint}`;
+const spotifyRecordingCache = new Map<string, { value: { title: string; artist: string; duration: number; isrc?: string } | null; expiresAt: number }>();
+
+export async function getSpotifyTrackRecording(id: string, signal?: AbortSignal): Promise<{
+  title: string; artist: string; duration: number; isrc?: string;
+} | null> {
+  if (signal?.aborted || !/^[A-Za-z0-9]{22}$/.test(id)) return null;
+  const cached = spotifyRecordingCache.get(id);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  if (isSpotifyRestInCooldown()) return null;
+  const token = await getValidSpotifyTokenOrNull();
+  if (!token || signal?.aborted) return null;
   try {
-    const res = await httpGet(url, {
-      Authorization: `Bearer ${token}`,
+    const response = await fetch(`https://api.spotify.com/v1/tracks/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : AbortSignal.timeout(2500),
     });
-    return JSON.parse(res);
-  } catch (err: any) {
-    if (
-      retries > 0 &&
-      err.message &&
-      (err.message.includes('429') || err.message.includes('QUOTA_EXCEEDED'))
-    ) {
-      await new Promise((r) => setTimeout(r, 1200));
-      return spotifyApi(endpoint, retries - 1);
+    if (response.status === 429) {
+      setSpotifyRestCooldown(parseRetryAfterMs(response.headers.get('retry-after') ?? undefined));
+      spotifyRecordingCache.set(id, { value: null, expiresAt: Date.now() + 2 * 60 * 1000 });
+      return null;
     }
-    throw err;
+    if (!response.ok) return null;
+    const track = await response.json();
+    if (track.id !== id || track.linked_from || typeof track.name !== 'string') return null;
+    const value = {
+      title: track.name,
+      artist: track.artists?.map((artist: { name: string }) => artist.name).join(', ') || '',
+      duration: Number(track.duration_ms) / 1000,
+      isrc: track.external_ids?.isrc,
+    };
+    if (spotifyRecordingCache.size >= 200) spotifyRecordingCache.delete(spotifyRecordingCache.keys().next().value!);
+    spotifyRecordingCache.set(id, { value, expiresAt: Date.now() + SPOTIFY_RECORDING_CACHE_TTL_MS });
+    return value;
+  } catch {
+    return null;
   }
+}
+
+async function spotifyApi(endpoint: string, _retries = 1): Promise<any> {
+  const url = endpoint.startsWith('http') ? endpoint : `https://api.spotify.com/v1${endpoint}`;
+  if (isSpotifyRestInCooldown()) {
+    throw makeCooldownError();
+  }
+  const existing = spotifyRestInFlight.get(url);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const token = await getValidToken();
+    try {
+      const res = await httpGet(url, {
+        Authorization: `Bearer ${token}`,
+      });
+      return JSON.parse(res);
+    } catch (err: any) {
+      if (isRateLimitError(err)) {
+        const retryAfterMs = typeof err?.retryAfterMs === 'number' ? err.retryAfterMs : DEFAULT_RETRY_AFTER_MS;
+        setSpotifyRestCooldown(retryAfterMs);
+        err.status = 429;
+        err.retryAfterMs = retryAfterMs;
+      }
+      throw err;
+    }
+  })().finally(() => {
+    spotifyRestInFlight.delete(url);
+  });
+
+  spotifyRestInFlight.set(url, task);
+  return task;
 }
 
 function parseGqlTrackNode(trackWrapper: any): PersistedTrack | null {
@@ -473,46 +592,81 @@ function parseGqlTrackNode(trackWrapper: any): PersistedTrack | null {
   };
 }
 
+const spotifyPlaylistTracksCache = new Map<string, { tracks: PersistedTrack[]; expiresAt: number }>();
+const spotifyPlaylistTracksInFlight = new Map<string, Promise<PersistedTrack[]>>();
+
 export async function spotifyGetPlaylistTracks(playlistId: string): Promise<PersistedTrack[]> {
   const cleanId = playlistId.replace(/^spotify:playlist:/, '').replace(/^sp_pl_/, '');
-  try {
-    const gqlRes = await spotifyGqlPost('fetchPlaylist', {
-      uri: `spotify:playlist:${cleanId}`,
-      offset: 0,
-      limit: 100,
-      enableWatchFeedEntrypoint: false,
-    });
-    const items: any[] = gqlRes?.data?.playlistV2?.content?.items || [];
-    const parsed: PersistedTrack[] = [];
-    for (const it of items) {
-      const t = parseGqlTrackNode(it?.itemV2);
-      if (t) parsed.push(t);
-    }
-    if (parsed.length > 0) return parsed;
-  } catch (gqlErr) {
-    console.warn('[Spotify GQL] fetchPlaylist fallback to REST:', gqlErr);
-  }
+  if (!cleanId) return [];
+  const cached = spotifyPlaylistTracksCache.get(cleanId);
+  if (cached && cached.expiresAt > Date.now()) return cached.tracks;
+  const inflight = spotifyPlaylistTracksInFlight.get(cleanId);
+  if (inflight) return inflight;
 
-  try {
-    const data = await spotifyApi(`/playlists/${cleanId}/tracks?limit=100`);
-    return (data.items || [])
-      .filter((item: any) => item?.track?.id)
-      .map((item: any) => ({
-        id: `spotify:${item.track.id}`,
-        title: item.track.name,
-        artist: item.track.artists.map((a: any) => a.name).join(', '),
-        album: item.track.album?.name,
-        duration: Math.round((item.track.duration_ms || 0) / 1000),
-        thumbnail: item.track.album?.images?.[0]?.url,
-        source: 'spotify' as const,
-        spotifyUri: item.track.uri,
-        isrc: item.track.external_ids?.isrc,
-      }));
-  } catch (err) {
-    console.error('spotifyGetPlaylistTracks error', err);
-    return [];
-  }
+  const storePlaylistCache = (tracks: PersistedTrack[]) => {
+    if (spotifyPlaylistTracksCache.size >= 100) {
+      spotifyPlaylistTracksCache.delete(spotifyPlaylistTracksCache.keys().next().value!);
+    }
+    spotifyPlaylistTracksCache.set(cleanId, { tracks, expiresAt: Date.now() + SPOTIFY_PLAYLIST_CACHE_TTL_MS });
+    return tracks;
+  };
+
+  const task = (async (): Promise<PersistedTrack[]> => {
+    try {
+      const gqlRes = await spotifyGqlPost('fetchPlaylist', {
+        uri: `spotify:playlist:${cleanId}`,
+        offset: 0,
+        limit: 100,
+        enableWatchFeedEntrypoint: false,
+      });
+      const items: any[] = gqlRes?.data?.playlistV2?.content?.items || [];
+      const parsed: PersistedTrack[] = [];
+      for (const it of items) {
+        const t = parseGqlTrackNode(it?.itemV2);
+        if (t) parsed.push(t);
+      }
+      return storePlaylistCache(parsed);
+    } catch (gqlErr) {
+      console.warn('[Spotify GQL] fetchPlaylist failed:', gqlErr);
+    }
+
+    if (isSpotifyRestInCooldown()) {
+      return [];
+    }
+
+    try {
+      const data = await spotifyApi(`/playlists/${cleanId}/tracks?limit=100`);
+      const tracks: PersistedTrack[] = (data.items || [])
+        .filter((item: any) => item?.track?.id)
+        .map((item: any) => ({
+          id: `spotify:${item.track.id}`,
+          title: item.track.name,
+          artist: item.track.artists.map((a: any) => a.name).join(', '),
+          album: item.track.album?.name,
+          duration: (item.track.duration_ms || 0) / 1000,
+          isrc: item.track.external_ids?.isrc,
+          thumbnail: item.track.album?.images?.[0]?.url,
+          source: 'spotify' as const,
+          spotifyUri: item.track.uri,
+        }));
+      return storePlaylistCache(tracks);
+    } catch (err) {
+      if (isRateLimitError(err)) {
+        console.warn(`[Spotify] Playlist ${cleanId} REST fallback rate-limited (429)`);
+      } else {
+        console.error('spotifyGetPlaylistTracks error', err);
+      }
+      return [];
+    }
+  })().finally(() => {
+    spotifyPlaylistTracksInFlight.delete(cleanId);
+  });
+
+  spotifyPlaylistTracksInFlight.set(cleanId, task);
+  return task;
 }
+
+const spotifyAudioFeaturesChecked = new Map<string, number>();
 
 export async function resolveSpotifyTrackToStream(track: {
   id?: string;
@@ -520,17 +674,25 @@ export async function resolveSpotifyTrackToStream(track: {
   artist: string;
   album?: string;
   duration?: number;
+  isrc?: string;
 }): Promise<{ url: string | null; id: string; resolvedSource?: string; quality?: string }> {
   // Fetch Spotify audio-features in background if track has Spotify ID so Smart DJ Automix knows exact BPM!
   if (track.id && track.id.startsWith('spotify:')) {
     const cleanId = track.id.replace(/^spotify:(track:)?/, '');
-    spotifyApi(`/audio-features/${cleanId}`)
-      .then((feat) => {
-        if (feat?.tempo && feat.tempo > 40 && feat.tempo < 240) {
-          SmartDjAutomixManager.resolveRhythmSync(track.id!, track.title, track.artist, feat.tempo);
-        }
-      })
-      .catch(() => {});
+    const checkedUntil = spotifyAudioFeaturesChecked.get(cleanId) ?? 0;
+    if (!isSpotifyRestInCooldown() && Date.now() >= checkedUntil) {
+      if (spotifyAudioFeaturesChecked.size >= 300) {
+        spotifyAudioFeaturesChecked.delete(spotifyAudioFeaturesChecked.keys().next().value!);
+      }
+      spotifyAudioFeaturesChecked.set(cleanId, Date.now() + 10 * 60 * 1000);
+      spotifyApi(`/audio-features/${cleanId}`)
+        .then((feat) => {
+          if (feat?.tempo && feat.tempo > 40 && feat.tempo < 240) {
+            SmartDjAutomixManager.resolveRhythmSync(track.id!, track.title, track.artist, feat.tempo);
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   const resolved = await resolveUniversalStream({
@@ -539,6 +701,7 @@ export async function resolveSpotifyTrackToStream(track: {
     artist: track.artist,
     album: track.album,
     duration: track.duration,
+    isrc: track.isrc,
     source: 'spotify',
   });
 
@@ -562,14 +725,114 @@ async function fetchLibraryTracksGqlPage(limit = 50, offset = 0): Promise<{
   for (const item of items) {
     const parsed = parseGqlTrackNode(item?.track);
     if (parsed) {
-      if (item?.addedAt?.isoString) {
-        const ts = Date.parse(item.addedAt.isoString);
-        if (!isNaN(ts)) parsed.likedAt = ts;
-      }
+      const ts = parseAddedAt(item.addedAt?.isoString ?? item.addedAt);
+      if (ts) parsed.addedAt = parsed.likedAt = ts;
       tracks.push(parsed);
     }
   }
   return { totalCount, tracks };
+}
+
+export interface SpotifyPlaylistSearchItem {
+  id: string;
+  externalId: string;
+  uri: string;
+  title: string;
+  author: string;
+  description: string;
+  thumbnail?: string;
+  source: 'spotify';
+  type: 'playlist';
+}
+
+const spotifySearchDesktopCache = new Map<string, { data: any; expiresAt: number }>();
+const spotifySearchDesktopInFlight = new Map<string, Promise<any>>();
+
+async function spotifySearchDesktopGql(query: string, limit: number): Promise<any> {
+  const normalized = query.trim().toLowerCase();
+  const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+  const cacheKey = `${normalized}:${safeLimit}`;
+  const cached = spotifySearchDesktopCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  const inflight = spotifySearchDesktopInFlight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = spotifyGqlPost('searchDesktop', {
+    searchTerm: query,
+    offset: 0,
+    limit: safeLimit,
+    numberOfTopResults: 5,
+    includeAudiobooks: false,
+    includeArtistHasConcertsField: false,
+    includePreReleases: false,
+    includeLocalConcertsField: false,
+    includeAuthors: false,
+  })
+    .then((data) => {
+      if (spotifySearchDesktopCache.size >= 150) {
+        spotifySearchDesktopCache.delete(spotifySearchDesktopCache.keys().next().value!);
+      }
+      spotifySearchDesktopCache.set(cacheKey, {
+        data,
+        expiresAt: Date.now() + SPOTIFY_SEARCH_CACHE_TTL_MS,
+      });
+      return data;
+    })
+    .finally(() => {
+      spotifySearchDesktopInFlight.delete(cacheKey);
+    });
+
+  spotifySearchDesktopInFlight.set(cacheKey, task);
+  return task;
+}
+
+export function parseSpotifyPlaylistSearchItems(gqlRes: any): SpotifyPlaylistSearchItem[] {
+  const items: any[] = gqlRes?.data?.searchV2?.playlists?.items || [];
+  const results: SpotifyPlaylistSearchItem[] = [];
+  for (const it of items) {
+    if (!it || it.__typename === 'RestrictedContent') continue;
+    const data = it?.data;
+    if (!data || data.__typename !== 'Playlist') continue;
+    const uri: string = typeof data.uri === 'string' ? data.uri : '';
+    const name: string = typeof data.name === 'string' ? data.name.trim() : '';
+    if (!uri.startsWith('spotify:playlist:') || !name) continue;
+    const cleanId = uri.slice('spotify:playlist:'.length).trim();
+    if (!cleanId) continue;
+
+    const imageSources: any[] = (data.images?.items || []).flatMap((img: any) =>
+      Array.isArray(img?.sources) ? img.sources : []
+    );
+    const bestCover = [...imageSources]
+      .filter((s) => typeof s?.url === 'string' && s.url)
+      .sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url;
+
+    results.push({
+      id: `sp_pl_${cleanId}`,
+      externalId: cleanId,
+      uri,
+      title: name,
+      author: data.ownerV2?.data?.name || 'Spotify',
+      description: typeof data.description === 'string' ? data.description : '',
+      thumbnail: bestCover,
+      source: 'spotify',
+      type: 'playlist',
+    });
+  }
+  return results;
+}
+
+export async function spotifySearchPlaylists(
+  query: string,
+  limit = 20
+): Promise<SpotifyPlaylistSearchItem[]> {
+  if (!query.trim()) return [];
+  try {
+    const gqlRes = await spotifySearchDesktopGql(query, limit);
+    return parseSpotifyPlaylistSearchItems(gqlRes);
+  } catch (err) {
+    console.warn('[Spotify] searchPlaylists failed:', err);
+    return [];
+  }
 }
 
 const spotifySearchCache = new Map<string, { results: any[]; expiresAt: number }>();
@@ -582,22 +845,12 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
 
   const storeCache = (results: any[]) => {
     if (spotifySearchCache.size >= 150) spotifySearchCache.delete(spotifySearchCache.keys().next().value!);
-    spotifySearchCache.set(cacheKey, { results, expiresAt: Date.now() + 5 * 60 * 1000 });
+    spotifySearchCache.set(cacheKey, { results, expiresAt: Date.now() + SPOTIFY_SEARCH_CACHE_TTL_MS });
     return results;
   };
 
   try {
-    const gqlRes = await spotifyGqlPost('searchDesktop', {
-      searchTerm: query,
-      offset: 0,
-      limit,
-      numberOfTopResults: 3,
-      includeAudiobooks: false,
-      includeArtistHasConcertsField: false,
-      includePreReleases: false,
-      includeLocalConcertsField: false,
-      includeAuthors: false,
-    });
+    const gqlRes = await spotifySearchDesktopGql(query, limit);
     if (signal?.aborted) return [];
     const items: any[] = gqlRes?.data?.searchV2?.tracksV2?.items || [];
     const tracks: any[] = [];
@@ -613,7 +866,7 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
           duration: parsed.duration,
           thumbnail: parsed.thumbnail,
           source: 'spotify',
-          qualityLabel: 'Каталог Spotify • подбор аудио',
+          qualityLabel: 'Spotify Catalog • matched audio',
           codec: 'Vorbis',
           lossless: false,
         });
@@ -623,7 +876,7 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
   } catch {
     /* fallback to REST */
   }
-  if (signal?.aborted) return [];
+  if (signal?.aborted || isSpotifyRestInCooldown()) return [];
   try {
     const params = new URLSearchParams({
       q: query,
@@ -639,10 +892,11 @@ export async function spotifySearchCandidates(query: string, limit = 5, signal?:
       title: track.name,
       artist: (track.artists || []).map((a: any) => a.name).join(', '),
       album: track.album?.name,
-      duration: Math.round((track.duration_ms || 0) / 1000),
+      duration: (track.duration_ms || 0) / 1000,
+      isrc: track.external_ids?.isrc,
       thumbnail: track.album?.images?.[0]?.url,
       source: 'spotify',
-      qualityLabel: 'Каталог Spotify • подбор аудио',
+      qualityLabel: 'Spotify catalog • audio match',
       codec: 'Vorbis',
       lossless: false,
     }));
@@ -675,14 +929,13 @@ export function setupSpotifyIPC(): void {
     ) {
       const gqlProfile = await fetchSpotifyProfileGql();
       if (gqlProfile) {
-        cfg.user = gqlProfile;
-        saveConfig(cfg);
+        if (cfg === getStoredConfig()) saveConfig({ ...cfg, user: gqlProfile });
       }
     }
 
     return {
       connected,
-      user: cfg.user ?? null,
+      user: getStoredConfig().user ?? null,
     };
   });
 
@@ -699,7 +952,7 @@ export function setupSpotifyIPC(): void {
       const authWindow = new BrowserWindow({
         width: 580,
         height: 760,
-        title: 'Вход в Spotify — ArchiveTune Desktop',
+        title: 'Sign in to Spotify — ArchiveTune Desktop',
         autoHideMenuBar: true,
         webPreferences: {
           nodeIntegration: false,
@@ -741,6 +994,7 @@ export function setupSpotifyIPC(): void {
 
         verifying = true;
         try {
+          resetNativeSpotifyAccount();
           saveConfig({
             spDc,
             accessToken: token,
@@ -885,7 +1139,7 @@ export function setupSpotifyIPC(): void {
       authWindow.on('closed', () => {
         cleanup();
         if (!resolved) {
-          resolve({ ok: false, error: 'Окно входа Spotify было закрыто.' });
+          resolve({ ok: false, error: 'Spotify sign-in window was closed.' });
         }
       });
     });
@@ -893,13 +1147,13 @@ export function setupSpotifyIPC(): void {
 
   ipcMain.handle('spotify:connectManual', async (_e, rawInput: string) => {
     const input = rawInput.trim();
-    if (!input) return { ok: false, error: 'Введите куки sp_dc или Bearer-токен Spotify.' };
+    if (!input) return { ok: false, error: 'Enter a Spotify sp_dc cookie or Bearer token.' };
 
     if (/^[0-9a-fA-F]{32}$/.test(input)) {
       return {
         ok: false,
         error:
-          'Это Client ID (32 символа), а не сессионный куки sp_dc. Нажмите «Войти (WebWindow)» или вставьте значение куки sp_dc (начинается с AQ...).',
+          'That is a 32-character Client ID, not an sp_dc session cookie. Click "Sign in (WebWindow)" or paste your sp_dc cookie value (starts with AQ...).',
       };
     }
 
@@ -908,6 +1162,7 @@ export function setupSpotifyIPC(): void {
       (input.length > 100 && !input.startsWith('AQ') && !input.startsWith('sp_dc='))
     ) {
       try {
+        resetNativeSpotifyAccount();
         saveConfig({
           accessToken: input,
           expiresAt: Date.now() + 3600 * 1000,
@@ -923,7 +1178,7 @@ export function setupSpotifyIPC(): void {
         });
         return { ok: true, user: getStoredConfig().user };
       } catch (err: any) {
-        return { ok: false, error: `Невалидный Bearer-токен: ${err.message}` };
+        return { ok: false, error: `Invalid Bearer token: ${err.message}` };
       }
     }
 
@@ -931,11 +1186,12 @@ export function setupSpotifyIPC(): void {
     if (cleanCookie.length < 40) {
       return {
         ok: false,
-        error: 'Слишком короткое значение sp_dc (куки sp_dc обычно длиннее 80 символов и начинается с AQ...).',
+        error: 'sp_dc value is too short (sp_dc cookies are usually over 80 characters and start with AQ...).',
       };
     }
 
     try {
+      resetNativeSpotifyAccount();
       const authSession = session.fromPartition('persist:spotify', { cache: true });
       await authSession.cookies.set({
         url: 'https://open.spotify.com',
@@ -966,12 +1222,13 @@ export function setupSpotifyIPC(): void {
     } catch (err: any) {
       return {
         ok: false,
-        error: err.message || 'Не удалось авторизоваться по куки sp_dc.',
+        error: err.message || 'Failed to authenticate with sp_dc cookie.',
       };
     }
   });
 
   ipcMain.handle('spotify:disconnect', async () => {
+    resetNativeSpotifyAccount();
     saveConfig({});
     try {
       const authSession = session.fromPartition('persist:spotify');
@@ -1011,18 +1268,19 @@ export function setupSpotifyIPC(): void {
         const tracks: PersistedTrack[] = (data.items || [])
           .filter((item: any) => item?.track?.id)
           .map((item: any) => {
-            const addedAt = item.added_at ? Date.parse(item.added_at) : undefined;
+            const addedAt = parseAddedAt(item.added_at) || undefined;
             return {
               id: `spotify:${item.track.id}`,
               title: item.track.name,
               artist: item.track.artists.map((a: any) => a.name).join(', '),
               album: item.track.album?.name,
-              duration: Math.round((item.track.duration_ms || 0) / 1000),
+              duration: (item.track.duration_ms || 0) / 1000,
+              isrc: item.track.external_ids?.isrc,
               thumbnail: item.track.album?.images?.[0]?.url,
               source: 'spotify' as const,
               spotifyUri: item.track.uri,
-              addedAt: Number.isFinite(addedAt) ? addedAt : undefined,
-              likedAt: Number.isFinite(addedAt) ? addedAt : undefined,
+              addedAt,
+              likedAt: addedAt,
             };
           });
         if (tracks.length > 0) upsertLikedSongsBatch(tracks, false);
@@ -1210,10 +1468,11 @@ export function setupSpotifyIPC(): void {
         title: track.name,
         artist: (track.artists || []).map((a: any) => a.name).join(', '),
         album: track.album?.name,
-        duration: Math.round((track.duration_ms || 0) / 1000),
+        duration: (track.duration_ms || 0) / 1000,
+        isrc: track.external_ids?.isrc,
         thumbnail: track.album?.images?.[0]?.url,
         source: 'spotify',
-        isrc: track.external_ids?.isrc,
+
       }));
     } catch {
       return [];
@@ -1235,17 +1494,7 @@ export function setupSpotifyIPC(): void {
 
   ipcMain.handle('spotify:search', async (_e, query: string, limit = 20) => {
     try {
-      const gqlRes = await spotifyGqlPost('searchDesktop', {
-        searchTerm: query,
-        offset: 0,
-        limit,
-        numberOfTopResults: 5,
-        includeAudiobooks: false,
-        includeArtistHasConcertsField: false,
-        includePreReleases: false,
-        includeLocalConcertsField: false,
-        includeAuthors: false,
-      });
+      const gqlRes = await spotifySearchDesktopGql(query, limit);
       const items: any[] = gqlRes?.data?.searchV2?.tracksV2?.items || [];
       const tracks: PersistedTrack[] = [];
       for (const it of items) {
@@ -1256,6 +1505,7 @@ export function setupSpotifyIPC(): void {
     } catch {
       /* fallback to REST */
     }
+    if (isSpotifyRestInCooldown()) return [];
     try {
       const params = new URLSearchParams({
         q: query,
@@ -1269,13 +1519,18 @@ export function setupSpotifyIPC(): void {
         title: track.name,
         artist: (track.artists || []).map((a: any) => a.name).join(', '),
         album: track.album?.name,
-        duration: Math.round((track.duration_ms || 0) / 1000),
+        duration: (track.duration_ms || 0) / 1000,
+        isrc: track.external_ids?.isrc,
         thumbnail: track.album?.images?.[0]?.url,
         source: 'spotify',
       }));
     } catch {
       return [];
     }
+  });
+
+  ipcMain.handle('spotify:searchPlaylists', async (_e, query: string, limit = 20) => {
+    return spotifySearchPlaylists(query, limit);
   });
 
   ipcMain.handle(
@@ -1399,40 +1654,71 @@ export interface SpotifyRecentlyPlayedItem {
   playedAtMs: number;
 }
 
+let spotifyRecentlyPlayedCache: { limit: number; items: SpotifyRecentlyPlayedItem[]; expiresAt: number } | null = null;
+let spotifyRecentlyPlayedInFlight: Promise<SpotifyRecentlyPlayedItem[]> | null = null;
+
 export async function fetchSpotifyRecentlyPlayed(
   limit = 50,
 ): Promise<SpotifyRecentlyPlayedItem[]> {
   const token = await getValidSpotifyTokenOrNull();
   if (!token) return [];
   const safeLimit = Math.max(1, Math.min(50, limit));
-  try {
-    const data = await spotifyApi(`/me/player/recently-played?limit=${safeLimit}`);
-    const items: any[] = Array.isArray(data?.items) ? data.items : [];
-    const results: SpotifyRecentlyPlayedItem[] = [];
-    for (const entry of items) {
-      const track = entry?.track;
-      if (!track || !track.id || !track.name) continue;
-      const playedAtMs = Date.parse(entry.played_at || '') || 0;
-      if (playedAtMs <= 0) continue;
-      const artist =
-        (track.artists || [])
-          .map((a: any) => a?.name)
-          .filter(Boolean)
-          .join(', ') || 'Unknown Artist';
-      results.push({
-        id: `spotify:${track.id}`,
-        sourceId: String(track.id),
-        title: String(track.name),
-        artist,
-        album: track.album?.name ? String(track.album.name) : null,
-        thumbnailUrl: track.album?.images?.[0]?.url ? String(track.album.images[0].url) : null,
-        durationMs: Number(track.duration_ms || 0),
-        playedAtMs,
-      });
-    }
-    return results;
-  } catch (err) {
-    console.warn('[Spotify] Failed to fetch recently played:', err);
-    return [];
+  if (
+    spotifyRecentlyPlayedCache &&
+    spotifyRecentlyPlayedCache.limit >= safeLimit &&
+    spotifyRecentlyPlayedCache.expiresAt > Date.now()
+  ) {
+    return spotifyRecentlyPlayedCache.items.slice(0, safeLimit);
   }
+  if (isSpotifyRestInCooldown()) {
+    return spotifyRecentlyPlayedCache?.items.slice(0, safeLimit) ?? [];
+  }
+  if (spotifyRecentlyPlayedInFlight) {
+    return spotifyRecentlyPlayedInFlight.then((items) => items.slice(0, safeLimit));
+  }
+  const task = (async () => {
+    try {
+      const data = await spotifyApi(`/me/player/recently-played?limit=${safeLimit}`);
+      const items: any[] = Array.isArray(data?.items) ? data.items : [];
+      const results: SpotifyRecentlyPlayedItem[] = [];
+      for (const entry of items) {
+        const track = entry?.track;
+        if (!track || !track.id || !track.name) continue;
+        const playedAtMs = Date.parse(entry.played_at || '') || 0;
+        if (playedAtMs <= 0) continue;
+        const artist =
+          (track.artists || [])
+            .map((a: any) => a?.name)
+            .filter(Boolean)
+            .join(', ') || 'Unknown Artist';
+        results.push({
+          id: `spotify:${track.id}`,
+          sourceId: String(track.id),
+          title: String(track.name),
+          artist,
+          album: track.album?.name ? String(track.album.name) : null,
+          thumbnailUrl: track.album?.images?.[0]?.url ? String(track.album.images[0].url) : null,
+          durationMs: Number(track.duration_ms || 0),
+          playedAtMs,
+        });
+      }
+      spotifyRecentlyPlayedCache = {
+        limit: safeLimit,
+        items: results,
+        expiresAt: Date.now() + SPOTIFY_RECENT_CACHE_TTL_MS,
+      };
+      return results;
+    } catch (err) {
+      if (isRateLimitError(err)) {
+        console.warn('[Spotify] Recently played rate-limited (429)');
+      } else {
+        console.warn('[Spotify] Failed to fetch recently played:', err);
+      }
+      return spotifyRecentlyPlayedCache?.items ?? [];
+    }
+  })().finally(() => {
+    spotifyRecentlyPlayedInFlight = null;
+  });
+  spotifyRecentlyPlayedInFlight = task;
+  return task.then((items) => items.slice(0, safeLimit));
 }

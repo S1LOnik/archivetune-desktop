@@ -1,3 +1,11 @@
+import { defaultSourceOrder } from '../shared/musicSources';
+import type { LyricsProvider } from '../shared/lyricsPriority';
+import type { DownloadFormat } from '../shared/downloadAudio';
+import {
+  DEFAULT_THEME_COLOR_SOURCE,
+  resolveThemeColorSource,
+  type ThemeColorSource,
+} from '../shared/themeColorSource';
 /**
  * db.ts — Persistent Database & State Engine for ArchiveTune Desktop V2
  *
@@ -14,7 +22,20 @@ import { app, dialog, ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { spawn } from 'child_process';
+import { Worker } from 'node:worker_threads';
+import type { WriteRequest } from './dbWriter';
+import { execFileSync } from 'child_process';
+import { DEFAULT_LYRICS_GITHUB_REPO } from '../shared/lyricsArchiveConfig';
+import {
+  getLikedTimestamp,
+  reconcileLikedTimestamps,
+  sortLikedByAddedAt,
+} from '../shared/libraryHelpers';
+import {
+  clampTempoRatio,
+  type AlignmentSource,
+  type LyricsAlignmentRecord,
+} from '../shared/lyricsTempoSync';
 
 export type PlayerStyleId =
   | 'flamingo'
@@ -31,6 +52,9 @@ export type AudioSourceId =
   | 'qobuz'
   | 'deezer'
   | 'jiosaavn'
+  | 'yandex'
+  | 'vk'
+  | 'zvuk'
   | 'apple'
   | 'youtube'
   | 'soundcloud'
@@ -38,7 +62,20 @@ export type AudioSourceId =
 
 export type AutomixMode = 'auto' | 'dj_blend' | 'filter_ride' | 'equal_power' | 'gapless';
 
+export interface Loudness {
+  lufs?: number;
+  replayGainDb?: number;
+  truePeakDb?: number;
+  samplePeak?: number;
+}
+
+export interface TrackLevels {
+  track?: Loudness;
+  album?: Loudness;
+}
+
 export interface PersistedTrack {
+  levels?: TrackLevels;
   id: string;
   title: string;
   artist: string;
@@ -49,7 +86,9 @@ export interface PersistedTrack {
   path?: string;
   spotifyUri?: string;
   isrc?: string;
+  addedAt?: number;
   likedAt?: number;
+  timestampEstimated?: boolean;
   codec?: string;
   bitrate?: number;
   sampleRate?: number;
@@ -104,6 +143,7 @@ export interface RecognitionHistoryItem {
 export interface AppSettings {
   theme: 'dark' | 'light' | 'amoled';
   seedColor: string;
+  themeColorSource: ThemeColorSource;
   dynamicColorFromArt: boolean;
   uiScale: number;
   playerStyle: PlayerStyleId;
@@ -114,11 +154,13 @@ export interface AppSettings {
   pitchSemitones: number; // -12 to +12
   repeat: 'none' | 'one' | 'all';
   shuffle: boolean;
+  bitPerfect?: boolean;
   normalization: boolean;
   bassBoost: number; // 0 to 12 dB
   stereoWidener: number; // 0 to 1.0
   crossfade: number; // 0 to 20 seconds
   smartDjAutomix: boolean;
+  smartDjBackgroundAnalysis: boolean;
   automixMode: AutomixMode;
   gaplessAlbum: boolean;
   silenceSkip: boolean;
@@ -132,12 +174,15 @@ export interface AppSettings {
   sourceOrder: AudioSourceId[];
   enabledSources: Record<AudioSourceId, boolean>;
   universalFallback: boolean;
+  audioQualityMode: import('../shared/smartAutoQuality').QualityMode;
   autoUpgradeLossless: boolean;
   tidalQuality: 'HI_RES_LOSSLESS' | 'LOSSLESS' | 'HIGH';
   qobuzQuality: 'HI_RES_192' | 'LOSSLESS' | 'MP3_320';
   deezerQuality: 'FLAC' | 'MP3_320' | 'MP3_128';
   saavnQuality: '320' | '160';
   soundcloudQuality: 'OPUS_160' | 'MP3_128';
+  musicCredentials?: Partial<Record<import('../shared/musicSources').MusicSource, string>>;
+  appleStorefront?: string;
   tidalToken: string;
   qobuzToken: string;
   deezerArl: string;
@@ -156,9 +201,14 @@ export interface AppSettings {
   lyricsRomanize: boolean;
   lyricsTranslate: boolean;
   lyricsTranslateLang: string;
+  lyricsAudioAlignEnabled: boolean;
+  lyricsPreferredProvider: LyricsProvider;
+  lyricsPrioritizeWords: boolean;
+  lyricsGithubEnabled: boolean;
+  lyricsGithubRepo: string;
 
   // Downloads
-  downloadFormat: 'mp3' | 'flac' | 'opus';
+  downloadFormat: DownloadFormat;
   downloadPath: string;
   playbackCacheMB: number;
   nativeSpotifyEnabled: boolean;
@@ -229,12 +279,14 @@ export interface DatabaseSchema {
   version: number;
   settings: AppSettings;
   directories: string[];
+  pinnedMixes: Record<string, string[]>;
   localTracks: PersistedTrack[];
   likedSongs: PersistedTrack[];
   playlists: PersistedPlaylist[];
   history: PersistedTrack[];
   blockedArtists: string[];
   recognitionHistory: RecognitionHistoryItem[];
+  lyricsAlignments: Record<string, LyricsAlignmentRecord>;
   stats: ListeningStats;
   youtubeAuth: {
     activeAccountId: string | null;
@@ -250,21 +302,26 @@ export interface DatabaseSchema {
   };
 }
 
-export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [
-  'spotify',
-  'youtube',
-  'soundcloud',
-  'tidal',
-  'qobuz',
-  'deezer',
-  'jiosaavn',
-  'apple',
-];
+function migrateSourceSettings(settings: Partial<AppSettings> = {}) {
+  const order = Array.isArray(settings.sourceOrder) ? settings.sourceOrder : [];
+  const enabledSources = { ...DEFAULT_SETTINGS.enabledSources };
+  for (const id of DEFAULT_SOURCE_ORDER) {
+    const enabled = settings.enabledSources?.[id];
+    if (typeof enabled === 'boolean') enabledSources[id] = enabled;
+  }
+  return {
+    enabledSources,
+    sourceOrder: [...new Set([...order.filter(id => DEFAULT_SOURCE_ORDER.includes(id)), ...DEFAULT_SOURCE_ORDER])],
+  };
+}
+
+export const DEFAULT_SOURCE_ORDER: AudioSourceId[] = [...defaultSourceOrder];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   seedColor: '#cbb9f5',
-  dynamicColorFromArt: true,
+  themeColorSource: DEFAULT_THEME_COLOR_SOURCE,
+  dynamicColorFromArt: false,
   uiScale: 1.0,
   playerStyle: 'flamingo',
   visualizerEnabled: true,
@@ -279,6 +336,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   stereoWidener: 0,
   crossfade: 6,
   smartDjAutomix: true,
+  smartDjBackgroundAnalysis: false,
   automixMode: 'auto',
   gaplessAlbum: true,
   silenceSkip: false,
@@ -294,12 +352,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
     qobuz: true,
     deezer: true,
     jiosaavn: true,
-    apple: true,
+    yandex: true, vk: true, zvuk: true, apple: true,
     youtube: true,
     soundcloud: true,
     spotify: true,
   },
   universalFallback: true,
+  audioQualityMode: 'manual',
   autoUpgradeLossless: true,
   tidalQuality: 'LOSSLESS',
   qobuzQuality: 'LOSSLESS',
@@ -321,9 +380,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsWordByWord: true,
   lyricsRomanize: true,
   lyricsTranslate: false,
-  lyricsTranslateLang: 'ru',
+  lyricsTranslateLang: 'en',
+  lyricsAudioAlignEnabled: true,
+  lyricsPreferredProvider: 'Lyrics Archive',
+  lyricsPrioritizeWords: false,
+  lyricsGithubEnabled: false,
+  lyricsGithubRepo: DEFAULT_LYRICS_GITHUB_REPO,
 
-  downloadFormat: 'flac',
+  downloadFormat: 'original',
   downloadPath: '',
   playbackCacheMB: 512,
   nativeSpotifyEnabled: false,
@@ -357,7 +421,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ambientBackgroundBlur: true,
   reduceInterfaceMotion: false,
   interfaceMotionPreset: 'balanced',
-  glassEffect: 'soft',
+  glassEffect: 'full',
   replayGainMode: 'track',
   targetLoudnessLufs: -14,
   keyboardShortcutsEnabled: true,
@@ -375,12 +439,14 @@ const DEFAULT_DB: DatabaseSchema = {
   version: 3,
   settings: { ...DEFAULT_SETTINGS },
   directories: [],
+  pinnedMixes: {},
   localTracks: [],
   likedSongs: [],
   playlists: [],
   history: [],
   blockedArtists: [],
   recognitionHistory: [],
+  lyricsAlignments: {},
   stats: { ...DEFAULT_STATS, hourlyCounts: new Array(24).fill(0) },
   youtubeAuth: {
     activeAccountId: null,
@@ -402,15 +468,65 @@ const DEFAULT_DB: DatabaseSchema = {
 
 let dbCache: DatabaseSchema | null = null;
 let saveDebounceTimer: NodeJS.Timeout | null = null;
-let sqliteSyncedOnce = false;
 let sqliteSavePending = false;
 
 function getDataDir(): string {
+  if (process.env.ARCHIVETUNE_DATA_DIR) {
+    return process.env.ARCHIVETUNE_DATA_DIR;
+  }
   try {
     return app.getPath('userData');
   } catch {
     return path.join(os.homedir(), '.config', 'archivetune-desktop');
   }
+}
+
+export function __resetDbCacheForTests(): void {
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = null;
+  sqliteSavePending = false;
+  dbCache = null;
+}
+
+function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsAlignmentRecord> {
+  const out: Record<string, LyricsAlignmentRecord> = {};
+  if (!fs.existsSync(sqliteFile)) return out;
+  try {
+    const columnsRaw = execFileSync(
+      'sqlite3',
+      ['-batch', '-noheader', sqliteFile, "SELECT lower(name) FROM pragma_table_info('lyrics_alignments');"],
+      { encoding: 'utf-8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    const hasVersionKey = columnsRaw.split('\n').includes('lyrics_version_key');
+    const query = hasVersionKey
+      ? 'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, lyrics_version_key, updated_at FROM lyrics_alignments;'
+      : 'SELECT track_id, tempo_ratio, offset_ms, alignment_source, confidence, updated_at FROM lyrics_alignments;';
+    const raw = execFileSync(
+      'sqlite3',
+      ['-json', sqliteFile, query],
+      { encoding: 'utf-8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const rows = JSON.parse(raw || '[]');
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (!row?.track_id) continue;
+        out[String(row.track_id)] = {
+          trackId: String(row.track_id),
+          tempoRatio: clampTempoRatio(Number(row.tempo_ratio ?? 1)),
+          offsetMs: Math.round(Number(row.offset_ms ?? 0)),
+          alignmentSource: (row.alignment_source as AlignmentSource) || 'none',
+          confidence: row.confidence != null ? Number(row.confidence) : undefined,
+          ...(typeof row.lyrics_version_key === 'string' && row.lyrics_version_key
+            ? { lyricsVersionKey: row.lyrics_version_key }
+            : {}),
+          updatedAt: Number(row.updated_at || Date.now()),
+        };
+      }
+    }
+  } catch {
+    // Table may not exist yet or sqlite3 CLI unavailable; safe to ignore.
+  }
+  return out;
 }
 
 function getDbJsonPath(): string {
@@ -421,27 +537,37 @@ function getSqlitePath(): string {
   return path.join(getDataDir(), 'archivetune.db');
 }
 
+function restoreSettings(settings?: Partial<AppSettings>): AppSettings {
+  const themeColorSource = resolveThemeColorSource(settings ?? {});
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    themeColorSource,
+    dynamicColorFromArt: themeColorSource === 'song',
+    ...migrateSourceSettings(settings ?? {}),
+  };
+}
+
 export function getDb(): DatabaseSchema {
   if (dbCache) return dbCache;
   const jsonPath = getDbJsonPath();
   try {
+    const tmp = jsonPath + '.tmp';
+    if (fs.existsSync(tmp)) {
+      try {
+        const candidate = JSON.parse(fs.readFileSync(tmp, 'utf8'));
+        if (candidate?.settings && Array.isArray(candidate.likedSongs) &&
+            (!fs.existsSync(jsonPath) || fs.statSync(tmp).mtimeMs >= fs.statSync(jsonPath).mtimeMs)) {
+          fs.renameSync(tmp, jsonPath);
+        }
+      } catch { /* An incomplete temporary file leaves the committed snapshot intact. */ }
+    }
     if (fs.existsSync(jsonPath)) {
       const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
       dbCache = {
         ...DEFAULT_DB,
         ...raw,
-        settings: {
-          ...DEFAULT_SETTINGS,
-          ...(raw.settings || {}),
-          enabledSources: {
-            ...DEFAULT_SETTINGS.enabledSources,
-            ...(raw.settings?.enabledSources || {}),
-          },
-          sourceOrder:
-            Array.isArray(raw.settings?.sourceOrder) && raw.settings.sourceOrder.length > 0
-              ? raw.settings.sourceOrder
-              : [...DEFAULT_SOURCE_ORDER],
-        },
+        settings: restoreSettings(raw.settings),
         stats: {
           ...DEFAULT_STATS,
           ...(raw.stats || {}),
@@ -461,83 +587,87 @@ export function getDb(): DatabaseSchema {
           ...DEFAULT_DB.soundcloudAuth,
           ...(raw.soundcloudAuth || {}),
         },
+        lyricsAlignments:
+          raw.lyricsAlignments && typeof raw.lyricsAlignments === 'object'
+            ? raw.lyricsAlignments
+            : hydrateAlignmentsFromSqlite(getSqlitePath()),
         queueState: {
           ...DEFAULT_DB.queueState,
           ...(raw.queueState || {}),
         },
       };
-      return dbCache!;
+      const loaded = dbCache!;
+      const normalizedLiked = normalizeLikedTracks(loaded.likedSongs);
+      if (hasLikedChanges(loaded.likedSongs, normalizedLiked)) {
+        loaded.likedSongs = normalizedLiked;
+        scheduleSaveDb(250, true);
+      }
+      return loaded;
     }
   } catch (err) {
     console.warn('[DB] Failed to read state JSON, using defaults:', err);
   }
   dbCache = JSON.parse(JSON.stringify(DEFAULT_DB));
+  const sqliteAlignments = hydrateAlignmentsFromSqlite(getSqlitePath());
+  if (Object.keys(sqliteAlignments).length > 0) {
+    dbCache!.lyricsAlignments = sqliteAlignments;
+  }
   return dbCache!;
 }
 
-function sqlEscape(str: string | undefined | null): string {
-  return `'${String(str ?? '').replace(/'/g, "''")}'`;
+let writer: Worker | undefined;
+let revision = 0;
+let pending: WriteRequest | undefined;
+let active: Promise<void> | undefined;
+
+function write(request: WriteRequest): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const thread = writer ??= new Worker(path.join(__dirname, 'dbWriter.js'));
+    const finish = (error?: Error) => {
+      thread.off('error', fail);
+      thread.off('exit', exit);
+      thread.off('message', done);
+      thread.unref();
+      if (error) reject(error);
+      else resolve();
+    };
+    const fail = (error: Error) => { writer = undefined; finish(error); };
+    const exit = (code: number) => fail(new Error(`DB writer exited with code ${code}`));
+    const done = (reply: { revision: number; error?: string }) => {
+      if (reply.revision !== request.revision) return;
+      finish(reply.error ? new Error(reply.error) : undefined);
+    };
+    thread.once('error', fail);
+    thread.once('exit', exit);
+    thread.on('message', done);
+    thread.ref();
+    try { thread.postMessage(request); } catch (error) { finish(error as Error); }
+  });
 }
 
-function syncToSqlite(db: DatabaseSchema): void {
-  const sqliteFile = getSqlitePath();
-  const statements: string[] = [];
-  if (!sqliteSyncedOnce) {
-    statements.push(
-      `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);`,
-      `CREATE TABLE IF NOT EXISTS liked_songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT, thumbnail TEXT, duration INTEGER, source TEXT, liked_at INTEGER);`,
-      `CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, source TEXT, track_count INTEGER, updated_at INTEGER, data TEXT);`,
-      `CREATE TABLE IF NOT EXISTS history (pos INTEGER PRIMARY KEY, id TEXT, title TEXT, artist TEXT, source TEXT, data TEXT);`,
-      `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`
-    );
-    sqliteSyncedOnce = true;
+async function drainWrites() {
+  while (pending) {
+    const request = pending;
+    pending = undefined;
+    try {
+      await write(request);
+    } catch (error) {
+      console.error('[DB] Failed to save revision', request.revision, error);
+    }
   }
-
-  statements.push(
-    `BEGIN IMMEDIATE TRANSACTION;`,
-    `INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ${sqlEscape(JSON.stringify(db.settings))});`,
-    `DELETE FROM liked_songs;`
-  );
-
-  for (const t of db.likedSongs.slice(0, 1500)) {
-    statements.push(
-      `INSERT OR REPLACE INTO liked_songs (id, title, artist, album, thumbnail, duration, source, liked_at) VALUES (${sqlEscape(t.id)}, ${sqlEscape(t.title)}, ${sqlEscape(t.artist)}, ${sqlEscape(t.album)}, ${sqlEscape(t.thumbnail)}, ${Math.round(t.duration || 0)}, ${sqlEscape(t.source)}, ${t.likedAt || Date.now()});`
-    );
-  }
-
-  statements.push(`DELETE FROM playlists;`);
-  for (const pl of db.playlists.slice(0, 300)) {
-    statements.push(
-      `INSERT OR REPLACE INTO playlists (id, name, source, track_count, updated_at, data) VALUES (${sqlEscape(pl.id)}, ${sqlEscape(pl.name)}, ${sqlEscape(pl.source)}, ${pl.tracks.length}, ${pl.updatedAt || Date.now()}, ${sqlEscape(JSON.stringify(pl))});`
-    );
-  }
-
-  statements.push(`COMMIT;`);
-  try {
-    const child = spawn('sqlite3', [sqliteFile], { stdio: ['pipe', 'ignore', 'ignore'] });
-    child.on('error', () => {});
-    child.stdin.on('error', () => {});
-    child.stdin.end(statements.join('\n'));
-  } catch {
-    /* ignore */
-  }
+  active = undefined;
 }
 
 function persistDb(updateSqlite: boolean): void {
   if (!dbCache) return;
-  try {
-    const dir = getDataDir();
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const target = getDbJsonPath();
-    const tmp = `${target}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(dbCache, null, 2), 'utf-8');
-    fs.renameSync(tmp, target);
-    if (updateSqlite || (!sqliteSyncedOnce && !fs.existsSync(getSqlitePath()))) {
-      syncToSqlite(dbCache);
-    }
-  } catch (err) {
-    console.error('[DB] Failed to save DB:', err);
-  }
+  // Keep at most one snapshot in flight. A newer save subsumes all queued mutations.
+  pending = { revision: ++revision, dir: getDataDir(), db: dbCache, mirror: updateSqlite || !!pending?.mirror };
+  active ??= drainWrites();
+}
+
+export async function flushDb(): Promise<void> {
+  saveDbImmediate();
+  while (active) await active;
 }
 
 export function saveDbImmediate(): void {
@@ -558,11 +688,29 @@ function scheduleSaveDb(delayMs: number, updateSqlite = true): void {
   }, delayMs);
 }
 
+export function pinMix(id: string, tracks: string[]): void {
+  if (!id || !Array.isArray(tracks) || tracks.some(track => typeof track !== 'string' || !track))
+    throw new Error('Invalid mix');
+  const db = getDb();
+  db.pinnedMixes = { ...db.pinnedMixes, [id]: [...new Set(tracks)] };
+  if (!tracks.length) delete db.pinnedMixes[id];
+  scheduleSaveDb(200, false);
+}
+
 export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   const db = getDb();
+  const nextThemeColorSource =
+    partial.themeColorSource !== undefined || partial.dynamicColorFromArt !== undefined
+      ? resolveThemeColorSource({
+          themeColorSource: partial.themeColorSource,
+          dynamicColorFromArt: partial.dynamicColorFromArt,
+        })
+      : db.settings.themeColorSource;
   db.settings = {
     ...db.settings,
     ...partial,
+    themeColorSource: nextThemeColorSource,
+    dynamicColorFromArt: nextThemeColorSource === 'song',
     enabledSources: partial.enabledSources
       ? { ...db.settings.enabledSources, ...partial.enabledSources }
       : db.settings.enabledSources,
@@ -571,32 +719,112 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   return db.settings;
 }
 
+function likedTrackKey(track: Pick<PersistedTrack, 'id' | 'source'>): string {
+  return `${track.source}:${track.id}`;
+}
+
+function collectReferenceTimestamps(tracks: readonly PersistedTrack[]): number[] {
+  // Estimates must never become reference dates for another bulk import.
+  return tracks.filter((t) => !t.timestampEstimated).map(getLikedTimestamp).filter((ts) => ts > 0);
+}
+
+function groupBySource(tracks: readonly PersistedTrack[]): Map<string, PersistedTrack[]> {
+  const groups = new Map<string, PersistedTrack[]>();
+  for (const track of tracks) {
+    const src = track.source || 'unknown';
+    const list = groups.get(src);
+    if (list) list.push(track);
+    else groups.set(src, [track]);
+  }
+  return groups;
+}
+
+function normalizeLikedTracks(
+  tracks: readonly PersistedTrack[],
+  previousByKey?: ReadonlyMap<string, PersistedTrack>,
+  now = Date.now(),
+): PersistedTrack[] {
+  if (tracks.length === 0) return [];
+  const referenceTimestamps = collectReferenceTimestamps(tracks);
+  const reconciled: PersistedTrack[] = [];
+  for (const sourceTracks of groupBySource(tracks).values()) {
+    reconciled.push(
+      ...reconcileLikedTimestamps(sourceTracks, {
+        previousByKey,
+        referenceTimestamps,
+        now,
+      }),
+    );
+  }
+  return sortLikedByAddedAt(reconciled);
+}
+
+function hasLikedChanges(before: readonly PersistedTrack[], after: readonly PersistedTrack[]): boolean {
+  if (before.length !== after.length) return true;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i];
+    const b = after[i];
+    if (
+      a.id !== b.id ||
+      a.source !== b.source ||
+      a.addedAt !== b.addedAt ||
+      a.likedAt !== b.likedAt ||
+      Boolean(a.timestampEstimated) !== Boolean(b.timestampEstimated)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = false): PersistedTrack[] {
   const db = getDb();
+  const now = Date.now();
+  const previous = new Map(db.likedSongs.map((track) => [likedTrackKey(track), track]));
+
   if (replaceAll) {
-    db.likedSongs = tracks.map((t, idx) => ({ ...t, likedAt: t.likedAt || Date.now() - idx * 1000 }));
+    db.likedSongs = normalizeLikedTracks(tracks, previous, now);
   } else {
-    // When incoming batch is from a single platform (e.g. all 'youtube' or all 'spotify'),
-    // replace existing tracks of that source with the authoritative ordered list from that platform,
-    // and keep other sources intact!
+    // Reconcile per-platform tracks chronologically (mirroring Android SyncUtils)
+    // and keep all platforms interleaved by date added.
     const sources = new Set(tracks.map((t) => t.source).filter(Boolean));
     if (sources.size === 1) {
       const src = Array.from(sources)[0];
       const otherTracks = db.likedSongs.filter((t) => t.source !== src);
-      const freshSourceTracks = tracks.map((t, idx) => ({
-        ...t,
-        likedAt: t.likedAt || Date.now() - idx * 1000,
-      }));
-      db.likedSongs = [...freshSourceTracks, ...otherTracks];
+      const otherRefs = collectReferenceTimestamps(otherTracks);
+      const reconciledIncoming = reconcileLikedTimestamps(tracks, {
+        previousByKey: previous,
+        referenceTimestamps: otherRefs,
+        now,
+      });
+
+      const combinedRefs = collectReferenceTimestamps([...reconciledIncoming, ...otherTracks]);
+      const updatedOther: PersistedTrack[] = [];
+      for (const otherGroup of groupBySource(otherTracks).values()) {
+        const hasEstimated = otherGroup.some((t) => t.timestampEstimated);
+        if (hasEstimated && combinedRefs.length > 0) {
+          updatedOther.push(
+            ...reconcileLikedTimestamps(otherGroup, {
+              previousByKey: previous,
+              referenceTimestamps: combinedRefs,
+              now,
+            }),
+          );
+        } else {
+          updatedOther.push(...otherGroup);
+        }
+      }
+      db.likedSongs = sortLikedByAddedAt([...reconciledIncoming, ...updatedOther]);
     } else {
-      const map = new Map<string, PersistedTrack>();
+      const merged = new Map<string, PersistedTrack>();
       for (const t of tracks) {
-        map.set(t.id, { ...t, likedAt: t.likedAt || Date.now() });
+        merged.set(likedTrackKey(t), t);
       }
       for (const existing of db.likedSongs) {
-        if (!map.has(existing.id)) map.set(existing.id, existing);
+        const key = likedTrackKey(existing);
+        if (!merged.has(key)) merged.set(key, existing);
       }
-      db.likedSongs = Array.from(map.values());
+      db.likedSongs = normalizeLikedTracks(Array.from(merged.values()), previous, now);
     }
   }
   saveDbImmediate();
@@ -605,13 +833,18 @@ export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = fal
 
 export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSongs: PersistedTrack[] } {
   const db = getDb();
-  const idx = db.likedSongs.findIndex((t) => t.id === track.id);
-  if (idx >= 0) {
-    db.likedSongs.splice(idx, 1);
+  const idx = db.likedSongs.findIndex((t) => t.id === track.id && t.source === track.source);
+  const fallbackIdx = idx >= 0 ? idx : db.likedSongs.findIndex((t) => t.id === track.id);
+  if (fallbackIdx >= 0) {
+    db.likedSongs.splice(fallbackIdx, 1);
     saveDbImmediate();
     return { liked: false, likedSongs: db.likedSongs };
   }
-  db.likedSongs.unshift({ ...track, likedAt: Date.now() });
+  const now = Date.now();
+  const nextTrack: PersistedTrack = { ...track, addedAt: now, likedAt: now };
+  delete nextTrack.timestampEstimated;
+  delete nextTrack.timestampEstimated;
+  db.likedSongs = sortLikedByAddedAt([nextTrack, ...db.likedSongs]);
   saveDbImmediate();
   return { liked: true, likedSongs: db.likedSongs };
 }
@@ -658,13 +891,56 @@ export function addRecognitionHistory(item: RecognitionHistoryItem): Recognition
 export const addRecognitionResult = addRecognitionHistory;
 export const saveDb = saveDbImmediate;
 
-export function setupDatabaseIPC(): void {
+export function getLyricsAlignment(trackId: string): LyricsAlignmentRecord | null {
+  if (!trackId) return null;
+  const db = getDb();
+  return db.lyricsAlignments?.[trackId] ?? null;
+}
+
+export function saveLyricsAlignment(
+  record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
+): LyricsAlignmentRecord {
+  const db = getDb();
+  if (!db.lyricsAlignments) db.lyricsAlignments = {};
+  const normalized: LyricsAlignmentRecord = {
+    trackId: record.trackId,
+    tempoRatio: clampTempoRatio(record.tempoRatio),
+    offsetMs: Math.round(record.offsetMs || 0),
+    alignmentSource: record.alignmentSource,
+    confidence: record.confidence,
+    ...(record.lyricsVersionKey ? { lyricsVersionKey: record.lyricsVersionKey } : {}),
+    updatedAt: record.updatedAt ?? Date.now(),
+  };
+  db.lyricsAlignments[record.trackId] = normalized;
+  saveDbImmediate();
+  return normalized;
+}
+
+export function deleteLyricsAlignment(trackId: string): boolean {
+  if (!trackId) return false;
+  const db = getDb();
+  if (!db.lyricsAlignments || !(trackId in db.lyricsAlignments)) return false;
+  delete db.lyricsAlignments[trackId];
+  saveDbImmediate();
+  return true;
+}
+
+function publicSettings<T extends Partial<AppSettings>>({ musicCredentials, ...settings }: T) {
+  return settings;
+}
+
+function publicState() {
+  const db = getDb();
+  return { ...db, settings: publicSettings(db.settings) };
+}
+
+export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void): void {
   ipcMain.handle('db:getInitialState', () => {
-    return getDb();
+    return publicState();
   });
 
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
-    return updateSettings(partial);
+    return publicSettings(updateSettings(publicSettings(partial)));
   });
 
   ipcMain.handle('db:saveQueueState', (_e, queueState: DatabaseSchema['queueState']) => {
@@ -696,7 +972,9 @@ export function setupDatabaseIPC(): void {
   });
 
   ipcMain.handle('db:toggleLike', (_e, track: PersistedTrack) => {
-    return toggleLikeSong(track);
+    const result = toggleLikeSong(track);
+    if (result.liked) onTrackLiked?.(track);
+    return result;
   });
 
   ipcMain.handle('db:upsertLikedBatch', (_e, tracks: PersistedTrack[], replaceAll = false) => {
@@ -763,6 +1041,24 @@ export function setupDatabaseIPC(): void {
     return db.stats;
   });
 
+  ipcMain.handle('db:getLyricsAlignment', (_e, trackId: string) => {
+    return getLyricsAlignment(trackId);
+  });
+
+  ipcMain.handle(
+    'db:saveLyricsAlignment',
+    (
+      _e,
+      record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
+    ) => {
+      return saveLyricsAlignment(record);
+    },
+  );
+
+  ipcMain.handle('db:deleteLyricsAlignment', (_e, trackId: string) => {
+    return deleteLyricsAlignment(trackId);
+  });
+
   ipcMain.handle('db:exportBackup', async () => {
     const result = await dialog.showSaveDialog({
       title: 'Export ArchiveTune Backup',
@@ -770,7 +1066,7 @@ export function setupDatabaseIPC(): void {
       filters: [{ name: 'ArchiveTune Backup JSON', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(result.filePath, JSON.stringify(getDb(), null, 2), 'utf-8');
+    await fs.promises.writeFile(result.filePath, JSON.stringify(publicState(), null, 2), 'utf-8');
     return { ok: true, filePath: result.filePath };
   });
 
@@ -782,18 +1078,19 @@ export function setupDatabaseIPC(): void {
     });
     if (result.canceled || result.filePaths.length === 0) return { ok: false, canceled: true };
     try {
-      const parsed = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf-8'));
-      if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
+      const parsed = JSON.parse(await fs.promises.readFile(result.filePaths[0], 'utf-8'));
+      if (!parsed || typeof parsed !== 'object' || !parsed.settings ||
+          typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)) {
         return { ok: false, error: 'Invalid backup file schema' };
       }
       const cur = getDb();
       dbCache = {
         ...cur,
         ...parsed,
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+        settings: { ...restoreSettings(parsed.settings), musicCredentials: cur.settings.musicCredentials },
       };
       saveDbImmediate();
-      return { ok: true, state: dbCache };
+      return { ok: true, state: publicState() };
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Import failed' };
     }

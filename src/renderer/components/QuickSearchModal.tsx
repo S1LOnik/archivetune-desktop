@@ -139,11 +139,11 @@ export default function QuickSearchModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center pt-20 px-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center pt-20 px-4 pb-4"
       onClick={() => setShowQuickSearch(false)}
     >
       <div
-        className="w-full max-w-2xl bg-surface-container rounded-2xl border border-outline-variant/40 shadow-2xl overflow-hidden"
+        className="glass-overlay flex flex-col w-full max-w-2xl max-h-full overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >

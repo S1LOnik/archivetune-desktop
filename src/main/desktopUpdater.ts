@@ -57,11 +57,11 @@ export function setupDesktopUpdater(mainWindow: () => BrowserWindow | null, mani
         redirect: 'error',
         signal: AbortSignal.timeout(12_000),
       });
-      if (response.status === 404) throw new Error('GitHub не нашёл опубликованный релиз ArchiveTune Desktop.');
+      if (response.status === 404) throw new Error('GitHub did not find a published ArchiveTune Desktop release.');
       if (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')) {
-        throw new Error('Достигнут лимит запросов GitHub. Повторите проверку позже.');
+        throw new Error('GitHub API rate limit reached. Please try again later.');
       }
-      if (!response.ok) throw new Error(`GitHub вернул ошибку HTTP ${response.status}.`);
+      if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`);
       latest = parseDesktopRelease(await response.json());
       const { version, title, notes, url } = latest;
       const available = compareVersions(version, currentVersion) > 0;
@@ -70,8 +70,8 @@ export function setupDesktopUpdater(mainWindow: () => BrowserWindow | null, mani
         release: { version, title, notes, url } });
     } catch (error) {
       const message = error instanceof Error && error.name === 'TimeoutError'
-        ? 'GitHub не ответил вовремя. Повторите проверку.'
-        : error instanceof TypeError ? 'Не удалось подключиться к GitHub. Проверьте подключение к интернету.'
+        ? 'GitHub timed out. Please try again.'
+        : error instanceof TypeError ? 'Could not connect to GitHub. Check your internet connection.'
           : error instanceof Error ? error.message : String(error);
       publish({ phase: 'error', message });
     }
@@ -87,12 +87,12 @@ export function setupDesktopUpdater(mainWindow: () => BrowserWindow | null, mani
         await buildCheckoutUpdate(gitRoot, release, report);
       } else {
         const asset = selectLinuxAsset(release, process.arch, format);
-        if (!asset) throw new Error('Для этой установки нет подходящего файла релиза.');
+        if (!asset) throw new Error('No compatible release asset found for this installation.');
         restartExecutable = appImage
           ? await installAppImage(await realpath(appImage), asset, userAgent, report)
           : await installTarball(app.getPath('userData'), release.version, asset, userAgent, report);
       }
-      publish({ phase: 'ready', message: 'Обновление готово. Перезапустите ArchiveTune.', progress: undefined });
+      publish({ phase: 'ready', message: 'Update ready. Restart ArchiveTune to apply.', progress: undefined });
     } catch (error) {
       console.error('Desktop update failed:', error);
       const detail = error instanceof Error ? error.message.trim() : String(error);

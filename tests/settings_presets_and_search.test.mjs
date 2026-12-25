@@ -36,10 +36,10 @@ function snapshotFromPreset(id) {
   };
 }
 
-test('SETTINGS_PRESETS defines Минимал, Баланс, and Максимум фич', () => {
+test('SETTINGS_PRESETS defines Minimal, Balanced, and Max Features', () => {
   assert.deepEqual(
     SETTINGS_PRESETS.map((p) => p.label),
-    ['Минимал', 'Баланс', 'Максимум фич']
+    ['Minimal', 'Balanced', 'Max Features']
   );
   assert.equal(getSettingsPresetById('minimal').values.homeDensity, 'compact');
   assert.equal(getSettingsPresetById('balanced').values.playerStyle, 'flamingo');
@@ -76,30 +76,27 @@ test('searchSettings keeps Advanced collapsed when query is empty', () => {
   assert.ok(ADVANCED_ITEM_COUNT >= 11);
 });
 
-test('searchSettings finds hidden Advanced options with RU and EN keywords', () => {
-  const eqRu = searchSettings('эквалайзер');
-  assert.equal(eqRu.isSearching, true);
-  assert.ok(eqRu.matchedAdvancedGroups.has('adv_eq'));
+test('searchSettings finds hidden Advanced options with English keywords', () => {
+  const eq = searchSettings('equalizer');
+  assert.equal(eq.isSearching, true);
+  assert.ok(eq.matchedAdvancedGroups.has('adv_eq'));
 
-  const eqEn = searchSettings('eq');
-  assert.ok(eqEn.matchedAdvancedGroups.has('adv_eq'));
+  const eqShort = searchSettings('eq');
+  assert.ok(eqShort.matchedAdvancedGroups.has('adv_eq'));
 
   const dsp = searchSettings('dsp');
   assert.ok(dsp.matchedAdvancedGroups.has('adv_dsp'));
 
-  const cacheRu = searchSettings('кэш');
-  assert.ok(cacheRu.matchedAdvancedGroups.has('adv_cache'));
+  const cache = searchSettings('cache');
+  assert.ok(cache.matchedAdvancedGroups.has('adv_cache'));
 
-  const cacheEn = searchSettings('cache');
-  assert.ok(cacheEn.matchedAdvancedGroups.has('adv_cache'));
-
-  const tray = searchSettings('трей');
+  const tray = searchSettings('tray');
   assert.ok(tray.matchedAdvancedGroups.has('adv_system'));
 
-  const home = searchSettings('главная');
+  const home = searchSettings('home');
   assert.ok(home.matchedGroups.has('daily_appearance'));
   assert.ok(home.matchedAdvancedGroups.has('adv_home'));
 
-  const none = searchSettings('несуществующая_настройка_xyz');
+  const none = searchSettings('nonexistent_setting_xyz');
   assert.equal(none.totalMatches, 0);
 });
