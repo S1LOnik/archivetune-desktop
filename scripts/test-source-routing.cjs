@@ -24,7 +24,7 @@ youtube.ytmusicGetStreamUrl = async (id) => { requested.push(id); return 'https:
 const { getDb } = require(path.join(base, 'db'));
 const spotify = require(path.join(base, 'spotify'));
 const native = require(path.join(base, 'spotifyNative'));
-const { resolveUniversalStream } = require(path.join(base, 'providers'));
+const { resolveUniversalStream, invalidateUniversalResolutionCache } = require(path.join(base, 'providers'));
 const youtubeAuth = require(path.join(base, 'youtubeAuth'));
 const { TitleMatch } = require(path.join(base, 'automix'));
 let spotifyRecording = null;
@@ -343,6 +343,7 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
     }
     assert.deepEqual(opens, [], 'Reject a different ISRC, version, or duration before opening audio');
     native.resolveNativeSpotify = async () => null;
+    invalidateUniversalResolutionCache();
     candidates = [candidate(167, `${track.title} (Slowed)`), candidate(167)];
     for (const options of [playback, download]) {
       assert.equal((await resolveUniversalStream(uncached, undefined, [], options)).actualSource, 'youtube');
@@ -547,6 +548,7 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
       };
       youtube.ytmusicGetStreamUrl = async (id) => `https://example.invalid/yt/${id}.m4a`;
       native.resolveNativeSpotify = async () => null;
+    invalidateUniversalResolutionCache();
 
       const ytResR3 = await resolveUniversalStream(ytTrackR3, undefined, [], { priority: 'playback' });
       assert.equal(ytResR3.actualSource, 'youtube');
@@ -594,6 +596,105 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
       const playbackFromCache = await resolveUniversalStream(prebufTrack, undefined, [], { priority: 'playback' });
       assert.equal(playbackFromCache.streamUrl, prebufRes.streamUrl);
       assert.equal(nativeOpenCount, 1, 'Playback after prebuffer must reuse cached native Spotify result');
+
+      // Round 4 regressions: Spotify version matching edge cases, fallback query, playback cache reuse & invalidation, non-blocking metadata
+      invalidateUniversalResolutionCache();
+      let replayNativeCalls = 0;
+      let metadataCalls = 0;
+      const origRecordingR4 = spotify.getSpotifyTrackRecording;
+      spotify.getSpotifyTrackRecording = async () => {
+        ++metadataCalls;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return null;
+      };
+      native.resolveNativeSpotify = async (id) => {
+        ++replayNativeCalls;
+        return { url: `http://127.0.0.1:4567/r4-${id}`, qualityLabel: 'Spotify Vorbis 320 kbps', codec: 'vorbis', lossless: false, actualSource: 'spotify' };
+      };
+      const replayTrack = {
+        id: 'spotify:track:4cOdK2wGLETKBW3PvgPWqT',
+        title: 'Never Gonna Give You Up',
+        artist: 'Rick Astley',
+        duration: 213,
+        source: 'spotify',
+      };
+      const tMeta0 = Date.now();
+      const firstPlay = await resolveUniversalStream(replayTrack, undefined, [], { priority: 'playback' });
+      const firstPlayMs = Date.now() - tMeta0;
+      assert.equal(firstPlay.actualSource, 'spotify');
+      assert.equal(metadataCalls, 0, 'Must not block native Spotify playback on getSpotifyTrackRecording when duration is known and lossless upgrade is off');
+      assert.ok(firstPlayMs < 150, `Expected non-blocking native playback start, got ${firstPlayMs}ms`);
+      assert.equal(replayNativeCalls, 1);
+      const secondPlay = await resolveUniversalStream(replayTrack, undefined, [], { priority: 'playback' });
+      assert.equal(secondPlay.streamUrl, firstPlay.streamUrl);
+      assert.equal(replayNativeCalls, 1, 'Second playback of the same track must hit WarmedStreamCache');
+      invalidateUniversalResolutionCache({ id: replayTrack.id });
+      const thirdPlay = await resolveUniversalStream(replayTrack, undefined, [], { priority: 'playback' });
+      assert.equal(thirdPlay.actualSource, 'spotify');
+      assert.equal(replayNativeCalls, 2, 'invalidateUniversalResolutionCache must also clear WarmedStreamCache');
+      spotify.getSpotifyTrackRecording = origRecordingR4;
+
+      // 2.1s-4s duration drift on non-versioned YouTube -> Spotify match succeeds
+      const driftYt = { id: 'driftVid001', title: 'Drift Song (Official HD Video) [4K]', artist: 'Drift Artist', duration: 200, source: 'youtube' };
+      spotify.spotifySearchCandidates = async () => [{
+        id: 'spotify:driftMatch001',
+        title: 'Drift Song',
+        artist: 'Drift Artist',
+        duration: 203,
+        source: 'spotify',
+      }];
+      const driftRes = await resolveUniversalStream(driftYt, undefined, [], { priority: 'playback' });
+      assert.equal(driftRes.actualSource, 'spotify', '3s duration drift on non-versioned YouTube track must match Spotify');
+      assert.equal(driftRes.spotifyId, 'driftMatch001');
+
+      // Covers, karaoke, sped-up, slowed, remix, live must still be rejected
+      for (const badTitle of [
+        'Drift Song (Cover)',
+        'Drift Song (Karaoke)',
+        'Drift Song (Sped Up)',
+        'Drift Song (Slowed)',
+        'Drift Song (Remix)',
+        'Drift Song (Live)',
+      ]) {
+        invalidateUniversalResolutionCache();
+        spotify.spotifySearchCandidates = async () => [{
+          id: 'spotify:badVer001',
+          title: badTitle,
+          artist: 'Drift Artist',
+          duration: 200,
+          source: 'spotify',
+        }];
+        const badRes = await resolveUniversalStream({ ...driftYt, id: `bad_${badTitle.length}`, title: 'Drift Song' }, undefined, [], { priority: 'playback' });
+        assert.equal(badRes.actualSource, 'youtube', `Must reject Spotify false positive: ${badTitle}`);
+      }
+
+      // Fallback search query strips feat. and secondary artists when primary query misses
+      invalidateUniversalResolutionCache();
+      const queriesSeen = [];
+      spotify.spotifySearchCandidates = async (q) => {
+        queriesSeen.push(q);
+        if (queriesSeen.length === 1) return [];
+        return [{
+          id: 'spotify:featMatch001',
+          title: 'Collab Song',
+          artist: 'Primary Artist',
+          duration: 185,
+          source: 'spotify',
+        }];
+      };
+      const featYt = { id: 'featVid0001', title: 'Collab Song (feat. Guest) (Music Video)', artist: 'Primary Artist, Guest', duration: 185, source: 'youtube' };
+      const featRes = await resolveUniversalStream(featYt, undefined, [], { priority: 'playback' });
+      assert.equal(featRes.actualSource, 'spotify', 'Fallback query must match Spotify when primary query misses');
+      assert.equal(queriesSeen.length, 2, 'Expected primary and fallback Spotify search queries');
+
+      // TitleMatch.cleanTitle strips junk tags without stripping version tags
+      assert.equal(TitleMatch.cleanTitle('Song (Official HD Video)'), 'Song');
+      assert.equal(TitleMatch.cleanTitle('Song [4K]'), 'Song');
+      assert.equal(TitleMatch.cleanTitle('Song (Music Video)'), 'Song');
+      assert.equal(TitleMatch.cleanTitle('Song (Клип)'), 'Song');
+      assert.equal(TitleMatch.cleanTitle('Song (Live)'), 'Song (Live)');
+      assert.equal(TitleMatch.cleanTitle('Song (Remix)'), 'Song (Remix)');
+      assert.equal(TitleMatch.cleanTitle('Song (Slowed)'), 'Song (Slowed)');
     } finally {
       Object.assign(settings, prevSettings);
       native.resolveNativeSpotify = origNativeR3;

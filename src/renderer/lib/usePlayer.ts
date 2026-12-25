@@ -124,7 +124,7 @@ function clearSlowLoadingTimer(): void {
   }
 }
 
-function schedulePrebufferUpcomingTrack(delayMs = 1800): void {
+function schedulePrebufferUpcomingTrack(delayMs = 900): void {
   cancelScheduledPrebuffer();
   const scheduledGen = prebufferGeneration;
   prebufferTimer = setTimeout(() => {

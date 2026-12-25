@@ -658,10 +658,19 @@ function findSpotifyLibraryId(track: StreamTrack, likedSongs: StreamTrack[]): st
   const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
   const title = normalize(track.title);
   const artist = normalize(track.artist);
-  const match = likedSongs.find(candidate =>
-    candidate.source === 'spotify' && isrcCompatible(track, candidate)
-    && antiRemixGuard(track, candidate)
-    && normalize(candidate.title) === title && normalize(candidate.artist) === artist && linkedSpotifyId(candidate));
+  const looseTitle = TitleMatch.normalize(TitleMatch.cleanTitle(track.title));
+  const looseArtist = TitleMatch.normalize(track.artist);
+  const match = likedSongs.find(candidate => {
+    if (candidate.source !== 'spotify' || !isrcCompatible(track, candidate) || !antiRemixGuard(track, candidate)) {
+      return false;
+    }
+    const id = linkedSpotifyId(candidate);
+    if (!id) return false;
+    if (normalize(candidate.title) === title && normalize(candidate.artist) === artist) return true;
+    return Boolean(looseTitle && looseArtist)
+      && TitleMatch.normalize(TitleMatch.cleanTitle(candidate.title)) === looseTitle
+      && TitleMatch.normalize(candidate.artist) === looseArtist;
+  });
   return match && linkedSpotifyId(match);
 }
 
@@ -685,14 +694,17 @@ function candidateScore(track: StreamTrack, candidate: MultiTrackCandidate, orig
       if (credit && key(wantedTrack.artist) && key(wantedTitle) &&
           key(credit[1]) === key(wantedTrack.artist) && key(credit[2]) === key(wantedTitle)) return VIDEO_BACKUP_SCORE;
     }
+    const softDriftAccepted = !strict && allowDurationDrift && candidate.source === 'spotify' &&
+      Boolean(wantedTrack.duration) &&
+      !recordingVersionTokens(wantedTrack).length && !normalizeIsrc(wantedTrack.isrc) &&
+      sameRecordingVersion(wantedTrack, candidate) &&
+      Math.abs((wantedTrack.duration ?? 0) - candidate.duration) > 2 &&
+      Math.abs((wantedTrack.duration ?? 0) - candidate.duration) <= Math.min(4, (wantedTrack.duration ?? 0) * 0.05);
     if (!strict) {
       const delta = Math.abs((wantedTrack.duration ?? 0) - candidate.duration);
-      const softDriftOk = allowDurationDrift && Boolean(wantedTrack.duration) &&
-        !recordingVersionTokens(wantedTrack).length && !normalizeIsrc(wantedTrack.isrc) &&
-        sameRecordingVersion(wantedTrack, candidate) && delta > 2 && delta <= Math.min(4, (wantedTrack.duration ?? 0) * 0.05);
       // A lyric video may trim a few seconds. Only use it after strict matches,
       // with exact credits and title, never for catalog upgrades or unknown lengths.
-      if (!softDriftOk && (!bridge || candidate.source !== 'youtube' || !wantedTrack.duration ||
+      if (!softDriftAccepted && (!bridge || candidate.source !== 'youtube' || !wantedTrack.duration ||
         !(delta > 2 && delta <= Math.min(4, wantedTrack.duration * 0.05)) || !key(wantedTitle) || key(wantedTitle) !== key(candidateTitle) ||
         key(wantedTrack.artist) !== key(artist) || !sameRecordingVersion(wantedTrack, candidate))) return 0;
     }
@@ -702,7 +714,9 @@ function candidateScore(track: StreamTrack, candidate: MultiTrackCandidate, orig
       candidateTitle, candidateArtist: artist, candidateAlbum: candidate.album,
       candidateDurationMs: candidate.duration ? candidate.duration * 1000 : undefined,
     });
-    return result.accepted ? (strict ? result.score : VIDEO_BACKUP_SCORE) : 0;
+    if (!result.accepted) return 0;
+    if (strict) return result.score;
+    return softDriftAccepted && result.score >= 0.88 ? result.score : VIDEO_BACKUP_SCORE;
   };
 
   const directScore = scoreWith(track, original);
@@ -729,7 +743,7 @@ async function resolveBySourceId(
   const versioned = recordingVersionTokens(track).length > 0;
 
   const rankCandidates = (candidates: MultiTrackCandidate[], requireCloseMatch = false, duration = track.duration): MultiTrackCandidate[] => {
-    const minScore = requireCloseMatch ? 0.90 : 0.72;
+    const minScore = requireCloseMatch ? 0.86 : 0.72;
     return candidates
       .map(candidate => ({
         candidate,
@@ -886,10 +900,24 @@ async function resolveBySourceId(
     if (!id) {
       const durationPromise = sourceTrackDuration(track, signal);
       const candidates = await spotifySearchCandidates(query, 10, signal);
-      if (signal?.aborted || candidates.length === 0) return null;
+      if (signal?.aborted) return null;
       const duration = await durationPromise;
       if (signal?.aborted) return null;
       id = pickBest(candidates, requireCloseMatch, duration)?.id;
+      if (!id && !signal?.aborted) {
+        const primaryArtist = (canonicalYouTubeMetadata(track)?.artist ?? track.artist)
+          .split(/\s*(?:,|&|\b(?:feat|ft|featuring)\b\.?)\s*/i)[0]
+          ?.trim();
+        const baseTitle = TitleMatch.cleanTitle(canonicalYouTubeMetadata(track)?.title ?? track.title)
+          .replace(/\s*\((?:feat|ft|featuring)\.?[^)]*\)/gi, '')
+          .trim();
+        const fallbackQuery = [baseTitle, primaryArtist].filter(Boolean).join(' ').trim();
+        if (fallbackQuery && fallbackQuery.toLowerCase() !== query.trim().toLowerCase()) {
+          const fallbackCandidates = await spotifySearchCandidates(fallbackQuery, 10, signal);
+          if (signal?.aborted) return null;
+          id = pickBest(fallbackCandidates, requireCloseMatch, duration)?.id;
+        }
+      }
     }
     if (id && !signal?.aborted) {
       const resolved = await resolveNativeSpotify(id, credentials, manual, signal);
@@ -907,6 +935,7 @@ let activePrebufferResolveController: AbortController | null = null;
 export function invalidateUniversalResolutionCache(trackOrId?: { id?: string; spotifyId?: string }, failedUrl?: string): void {
   if (!trackOrId && !failedUrl) {
     universalResolutionCache.clear();
+    getWarmedStreamCache().clear();
     return;
   }
   const id = trackOrId?.id;
@@ -919,6 +948,24 @@ export function invalidateUniversalResolutionCache(trackOrId?: { id?: string; sp
     ) {
       universalResolutionCache.delete(key);
     }
+  }
+  const warmed = getWarmedStreamCache();
+  const deleteWarmed = (target: { id: string; source: string }) => {
+    if (failedUrl) {
+      const entry = warmed.get(target);
+      if (entry && entry.result.streamUrl === failedUrl) {
+        warmed.delete(target);
+      }
+      return;
+    }
+    warmed.delete(target);
+  };
+  if (id) {
+    deleteWarmed({ id, source: 'spotify' });
+    deleteWarmed({ id, source: 'youtube' });
+  }
+  if (spId) {
+    deleteWarmed({ id: spId, source: 'spotify' });
   }
 }
 
@@ -1127,9 +1174,15 @@ export async function resolveUniversalStream(
       !forceSource && !knownIsrc && (origin === 'apple' || origin === 'yandex')
       ? await adapters[origin].lookup(track.id.slice(origin.length + 1), metadataSignal).catch(() => null)
       : undefined;
-    const recording = originSong ?? (originSpotifyId && !explicitYouTubeResolution && !forceSource && (!knownIsrc || !(track.duration && track.duration > 0))
+    const needsSpotifyRecordingMetadata = Boolean(
+      originSpotifyId && !explicitYouTubeResolution && !forceSource && (
+        !(track.duration && track.duration > 0) ||
+        (!knownIsrc && (autoLosslessSources.length > 0 || !preferNativeSpotify))
+      )
+    );
+    const recording = originSong ?? (needsSpotifyRecordingMetadata
       ? await Promise.race([
-        getSpotifyTrackRecording(originSpotifyId, metadataSignal).catch(() => null),
+        getSpotifyTrackRecording(originSpotifyId!, metadataSignal).catch(() => null),
         new Promise<null>(resolve => {
           if (metadataSignal.aborted) resolve(null);
           else metadataSignal.addEventListener('abort', () => resolve(null), { once: true });
@@ -1188,7 +1241,7 @@ export async function resolveUniversalStream(
       // Its result is only consumed if earlier sources (including Spotify) fail.
       fallbackTimer = setTimeout(() => {
         if (!fallback.signal.aborted) youtubeFallback = attempt('youtube', fallback.signal);
-      }, 400);
+      }, 150);
     }
 
     try {
@@ -1259,7 +1312,7 @@ export async function resolveUniversalStream(
             }
             universalResolutionCache.set(cacheKey, { res: outcome, expiresAt: Date.now() + ttlMs });
           }
-          if (priority === 'prebuffer' && (outcome.actualSource === 'spotify' || cacheableResult)) {
+          if ((priority === 'prebuffer' || priority === 'playback') && (outcome.actualSource === 'spotify' || cacheableResult)) {
             getWarmedStreamCache().set(track, outcome, ttlMs);
           }
         }

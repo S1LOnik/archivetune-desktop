@@ -639,7 +639,12 @@ export const TitleMatch = {
   },
 
   cleanTitle(title: string): string {
-    return title.replace(/\s*[([{\-–—|:]?\s*(?:official(?: music)? (?:audio|video)|official\s+lyrics?(?:\s+video)?|lyrics?(?:\s+video)?|official visuali[sz]er|официальное видео)\s*[)\]}]?\s*$/iu, '').trim();
+    return title
+      .replace(
+        /\s*(?:[([{]\s*(?:official(?:\s+(?:hd|4k|hq|music))?\s+(?:audio|video)|official\s+lyrics?(?:\s+video)?|lyrics?(?:\s+video)?|official\s+visuali[sz]er|music\s+video|audio|video|hd|hq|4k|explicit|clean|clip\s+officiel|официальное\s+видео|премьера(?:\s+клипа)?|клип)\s*[)\]}]|\s*[-–—|:]\s*(?:official(?:\s+(?:hd|4k|hq|music))?\s+(?:audio|video)|official\s+lyrics?(?:\s+video)?|lyrics?(?:\s+video)?|official\s+visuali[sz]er|официальное\s+видео|премьера(?:\s+клипа)?))\s*$/iu,
+        ''
+      )
+      .trim();
   },
 
   hasVersionMismatch(wanted: string, candidate: string): boolean {
