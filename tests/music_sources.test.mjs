@@ -263,3 +263,120 @@ test('exact YouTube handoff skips catalog requests even for an Apple origin', as
   assert.equal(stream.mock.calls[0].arguments[0], videoId);
   assert.equal(calls.length, 0);
 });
+
+test('Apple preview is deferred behind full-stream fallback on playback and forceSource=apple', async () => {
+  enable('apple', 'vk');
+  configureMusic('vk', 'secret');
+  respond((url) => {
+    if (url.hostname === 'itunes.apple.com') return { results: [item] };
+    if (url.hostname === 'api.vk.com') return { response: url.pathname.endsWith('search') ? { items: [vkItem] } : [vkItem] };
+    return null;
+  });
+
+  const autoRes = await resolve(track, 'playback');
+  assert.equal(autoRes.actualSource, 'vk');
+  assert.equal(autoRes.streamUrl, vkItem.url);
+  assert.ok(!autoRes.preview);
+
+  const forcedRes = await resolveUniversalStream(track, 'apple', [], { priority: 'playback' });
+  assert.equal(forcedRes.actualSource, 'vk');
+  assert.equal(forcedRes.streamUrl, vkItem.url);
+  assert.ok(!forcedRes.preview);
+});
+
+test('saveResolvedAudio rejects preview-only streams', async () => {
+  const { saveResolvedAudio } = require('../dist/main/downloadRouting');
+  let saveCalled = false;
+  const saved = await saveResolvedAudio(
+    async () => ({ streamUrl: preview, actualSource: 'apple', preview: true }),
+    async () => { saveCalled = true; return 'saved'; }
+  );
+  assert.equal(saved, undefined);
+  assert.equal(saveCalled, false);
+});
+
+test('ConnectPrefetcher does not cache preview-only stream resolutions', async () => {
+  const { WarmedStreamCache } = require('../dist/main/warmedStreamCache');
+  const { ConnectPrefetcher } = require('../dist/main/connectPrefetch');
+  const cache = new WarmedStreamCache();
+  const prefetcher = new ConnectPrefetcher({
+    cache,
+    debounceMs: 10,
+    nextTrackDelayMs: 500,
+    resolveStream: async () => ({
+      streamUrl: preview,
+      actualSource: 'apple',
+      originalSource: 'apple',
+      qualityLabel: 'Apple Music · 30s preview',
+      lossless: false,
+      preview: true,
+      switched: false,
+    }),
+  });
+  const remoteTrack = { id: 'apple:42', title: track.title, artist: track.artist, durationMs: 180000, source: 'apple' };
+  prefetcher.onPlaybackSnapshot(
+    new Map([['phone-1', {
+      deviceId: 'phone-1', deviceName: 'Phone', platform: 'android', isActive: true, isPlaying: true,
+      positionMs: 1000, durationMs: 180000, volume: 1, repeatMode: 'off', shuffle: false,
+      currentTrack: remoteTrack, queue: [], currentIndex: -1, updatedAtMs: Date.now(),
+    }]]),
+    {
+      deviceId: 'desktop-1', deviceName: 'Desktop', platform: 'linux', isActive: true, isPlaying: false,
+      positionMs: 0, durationMs: 0, volume: 1, repeatMode: 'off', shuffle: false,
+      currentTrack: null, queue: [], currentIndex: -1, updatedAtMs: Date.now(),
+    }
+  );
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(cache.get({ id: 'apple:42', source: 'apple' }), null);
+  prefetcher.dispose?.();
+});
+
+test('YouTube multi-candidate retry moves past the first failing candidate', async t => {
+  enable('youtube');
+  const yt = require('../dist/main/ytmusic');
+  const triedIds = [];
+  t.mock.method(yt, 'ytmusicSearchSongs', async () => [
+    { ...track, id: 'failCand001', source: 'youtube' },
+    { ...track, id: 'goodCand002', source: 'youtube' },
+  ]);
+  t.mock.method(yt, 'ytmusicSearchVideos', async () => []);
+  t.mock.method(yt, 'ytmusicGetStreamUrl', async (id) => {
+    triedIds.push(id);
+    return id === 'goodCand002' ? 'https://cdn.example/good.opus' : null;
+  });
+
+  const res = await resolve({ ...track, id: 'apple:999', source: 'apple' }, 'playback');
+  assert.equal(res.actualSource, 'youtube');
+  assert.equal(res.resolvedVideoId, 'goodCand002');
+  assert.deepEqual(triedIds, ['failCand001', 'goodCand002']);
+});
+
+test('YouTube uploader-style title resolves canonical fallback match while still rejecting remixes', async () => {
+  enable('vk');
+  configureMusic('vk', 'secret');
+  const ytTrack = {
+    id: '6Ejga4kJUts',
+    source: 'youtube',
+    title: 'The Cranberries - Zombie (Lyrics)',
+    artist: 'cold boy.',
+    duration: 306,
+  };
+  let vkItems = [
+    { owner_id: -1, id: 10, artist: 'The Cranberries', title: 'Zombie (Remix)', duration: 306, url: 'https://cdn.example/remix.mp3' },
+    { owner_id: -1, id: 11, artist: 'The Cranberries', title: 'Zombie', duration: 306, url: 'https://cdn.example/zombie.mp3' },
+  ];
+  respond((url) => {
+    if (url.hostname === 'api.vk.com') return { response: url.pathname.endsWith('search') ? { items: vkItems } : vkItems };
+    return null;
+  });
+
+  const ok = await resolve(ytTrack, 'playback');
+  assert.equal(ok.actualSource, 'vk');
+  assert.equal(ok.streamUrl, 'https://cdn.example/zombie.mp3');
+
+  vkItems = [
+    { owner_id: -1, id: 10, artist: 'The Cranberries', title: 'Zombie (Remix)', duration: 306, url: 'https://cdn.example/remix.mp3' },
+  ];
+  const remixOnly = await resolve({ ...ytTrack, id: '6Ejga4kJUtt' }, 'playback');
+  assert.equal(remixOnly.streamUrl, null);
+});

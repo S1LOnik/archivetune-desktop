@@ -239,8 +239,15 @@ function extractMusicResponsiveListItem(item: any): YTMusicTrack | null {
   };
 }
 
-function extractTwoRowOrListEntity(item: any, fallbackType: YTMusicEntity['type']): YTMusicEntity | null {
-  const renderer = item?.musicResponsiveListItemRenderer || item?.musicTwoRowItemRenderer;
+function extractTwoRowOrListEntity(
+  item: any,
+  fallbackType: YTMusicEntity['type'],
+  requireExplicitType = false
+): YTMusicEntity | null {
+  const renderer =
+    item?.musicResponsiveListItemRenderer ||
+    item?.musicTwoRowItemRenderer ||
+    item?.musicCardShelfRenderer;
   if (!renderer) return null;
   const browseId =
     renderer.navigationEndpoint?.browseEndpoint?.browseId ||
@@ -261,11 +268,26 @@ function extractTwoRowOrListEntity(item: any, fallbackType: YTMusicEntity['type'
     renderer.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
     renderer.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails;
 
-  const pageType = renderer.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
-  let type = fallbackType;
+  const pageType =
+    renderer.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType ||
+    renderer.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+  const trimmedSubtitle = subtitle.trim();
+  if (pageType?.includes('USER_CHANNEL') || /^profile\b/i.test(trimmedSubtitle)) {
+    return null;
+  }
+
+  let type: YTMusicEntity['type'] | null = null;
   if (pageType?.includes('ARTIST')) type = 'artist';
   else if (pageType?.includes('ALBUM')) type = 'album';
   else if (pageType?.includes('PLAYLIST')) type = 'playlist';
+  else if (/^playlist\b/i.test(trimmedSubtitle)) type = 'playlist';
+  else if (/^album\b/i.test(trimmedSubtitle)) type = 'album';
+  else if (/^artist\b/i.test(trimmedSubtitle)) type = 'artist';
+
+  if (!type) {
+    if (requireExplicitType) return null;
+    type = fallbackType;
+  }
 
   return {
     id: browseId,
@@ -315,6 +337,96 @@ export async function ytmusicSearchVideos(query: string, limit = 20, signal?: Ab
   return ytmusicSearchFiltered(query, limit, 'videos', signal);
 }
 
+export function parseYtmusicSearchSections(data: any, videos: YTMusicTrack[] = []): YTMusicSearchAllResult {
+  const empty: YTMusicSearchAllResult = { songs: [], albums: [], artists: [], playlists: [] };
+  const tabs = data?.contents?.tabbedSearchResultsRenderer?.tabs;
+  const sections = tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+
+  const seenSongs = new Set<string>();
+  const seenAlbums = new Set<string>();
+  const seenArtists = new Set<string>();
+  const seenPlaylists = new Set<string>();
+
+  const pushEntity = (ent: YTMusicEntity | null) => {
+    if (!ent) return;
+    if (ent.type === 'artist') {
+      if (!seenArtists.has(ent.id)) {
+        seenArtists.add(ent.id);
+        empty.artists.push(ent);
+      }
+    } else if (ent.type === 'album') {
+      if (!seenAlbums.has(ent.id)) {
+        seenAlbums.add(ent.id);
+        empty.albums.push(ent);
+      }
+    } else if (ent.type === 'playlist') {
+      if (!seenPlaylists.has(ent.id)) {
+        seenPlaylists.add(ent.id);
+        empty.playlists.push(ent);
+      }
+    }
+  };
+
+  const pushSong = (song: YTMusicTrack | null) => {
+    if (!song || seenSongs.has(song.id)) return;
+    seenSongs.add(song.id);
+    empty.songs.push(song);
+  };
+
+  const handleShelf = (shelf: any) => {
+    if (!shelf?.contents) return;
+    const catTitle = String(shelf.title?.runs?.[0]?.text || '').toLowerCase();
+    for (const item of shelf.contents) {
+      if (catTitle.includes('album')) {
+        pushEntity(extractTwoRowOrListEntity(item, 'album'));
+      } else if (catTitle.includes('artist')) {
+        pushEntity(extractTwoRowOrListEntity(item, 'artist'));
+      } else if (catTitle.includes('playlist')) {
+        pushEntity(extractTwoRowOrListEntity(item, 'playlist'));
+      } else {
+        const song = extractMusicResponsiveListItem(item);
+        if (song) {
+          pushSong(song);
+        } else {
+          pushEntity(extractTwoRowOrListEntity(item, 'artist', true));
+        }
+      }
+    }
+  };
+
+  for (const sec of sections) {
+    const card = sec?.musicCardShelfRenderer;
+    if (card?.title?.runs?.[0]) {
+      pushEntity(extractTwoRowOrListEntity({ musicCardShelfRenderer: card }, 'artist', true));
+    }
+    if (sec?.musicShelfRenderer) {
+      handleShelf(sec.musicShelfRenderer);
+    }
+    const itemContents = sec?.itemSectionRenderer?.contents;
+    if (Array.isArray(itemContents)) {
+      for (const item of itemContents) {
+        if (item?.musicCardShelfRenderer?.title?.runs?.[0]) {
+          pushEntity(extractTwoRowOrListEntity(item, 'artist', true));
+        } else if (item?.musicShelfRenderer) {
+          handleShelf(item.musicShelfRenderer);
+        } else {
+          const song = extractMusicResponsiveListItem(item);
+          if (song) {
+            pushSong(song);
+          } else {
+            pushEntity(extractTwoRowOrListEntity(item, 'playlist', true));
+          }
+        }
+      }
+    }
+  }
+
+  for (const video of videos) {
+    pushSong(video);
+  }
+  return empty;
+}
+
 export async function ytmusicSearchAll(query: string): Promise<YTMusicSearchAllResult> {
   const empty: YTMusicSearchAllResult = { songs: [], albums: [], artists: [], playlists: [] };
   if (!query.trim()) return empty;
@@ -323,46 +435,19 @@ export async function ytmusicSearchAll(query: string): Promise<YTMusicSearchAllR
     postInnerTube<any>(INNERTUBE_SEARCH_URL, { query }),
     ytmusicSearchFiltered(query, 24, 'videos').catch(() => []),
   ]);
-  const tabs = data?.contents?.tabbedSearchResultsRenderer?.tabs;
-  const sections = tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  const result = parseYtmusicSearchSections(data);
 
-  for (const sec of sections) {
-    const shelf = sec?.musicShelfRenderer;
-    const card = sec?.musicCardShelfRenderer;
-    if (card?.title?.runs?.[0]) {
-      const ent = extractTwoRowOrListEntity({ musicResponsiveListItemRenderer: card }, 'artist');
-      if (ent) {
-        if (ent.type === 'artist') empty.artists.push(ent);
-        else if (ent.type === 'album') empty.albums.push(ent);
-      }
-    }
-    if (!shelf?.contents) continue;
-    const catTitle = String(shelf.title?.runs?.[0]?.text || '').toLowerCase();
-    for (const item of shelf.contents) {
-      if (catTitle.includes('album')) {
-        const al = extractTwoRowOrListEntity(item, 'album');
-        if (al) empty.albums.push(al);
-      } else if (catTitle.includes('artist')) {
-        const ar = extractTwoRowOrListEntity(item, 'artist');
-        if (ar) empty.artists.push(ar);
-      } else if (catTitle.includes('playlist')) {
-        const pl = extractTwoRowOrListEntity(item, 'playlist');
-        if (pl) empty.playlists.push(pl);
-      } else {
-        const song = extractMusicResponsiveListItem(item);
-        if (song && !empty.songs.some((s) => s.id === song.id)) empty.songs.push(song);
-      }
-    }
+  if (result.songs.length === 0) {
+    result.songs = await ytmusicSearchSongs(query, 15);
   }
-
-  if (empty.songs.length === 0) {
-    empty.songs = await ytmusicSearchSongs(query, 15);
-  }
-  const seen = new Set(empty.songs.map((song) => song.id));
+  const seen = new Set(result.songs.map((song) => song.id));
   for (const video of videos) {
-    if (!seen.has(video.id)) { empty.songs.push(video); seen.add(video.id); }
+    if (!seen.has(video.id)) {
+      result.songs.push(video);
+      seen.add(video.id);
+    }
   }
-  return empty;
+  return result;
 }
 
 const watchNextRequests = new Map<string, Promise<any[]>>();
@@ -815,9 +900,15 @@ function classifyYouTubeError(text: string, status?: string): YouTubeStreamError
 function recordStreamError(videoId: string, text: string, status?: string): void {
   const detail = text.replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
   if (!detail && !status) return;
+  const code = classifyYouTubeError(detail, status);
+  const existing = lastStreamErrors.get(videoId);
+  // Preserve specific auth/bot errors when a later timeout or empty yt-dlp failure occurs.
+  if (existing && (existing.code === 'bot_check' || existing.code === 'auth_required') && code === 'unavailable') {
+    return;
+  }
   if (lastStreamErrors.size >= 150) lastStreamErrors.delete(lastStreamErrors.keys().next().value!);
   lastStreamErrors.set(videoId, {
-    code: classifyYouTubeError(detail, status),
+    code,
     detail: detail || String(status),
   });
 }
@@ -867,6 +958,7 @@ function extractStreamCandidates(
       ? 'youtube:skip=hls,dash'
       : 'youtube:player_client=visionos;skip=hls,dash';
     const args = [
+      '-4',
       '--cache-dir', cacheDir,
       ...(cookieFile ? ['--cookies', cookieFile] : []),
       '-J', '--no-playlist',
@@ -976,7 +1068,7 @@ export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSigna
           .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier, unverified, hasAuthCookies) : null)))
           .catch(() => null);
         const fallback = Promise.race([fast, delay(hasAuthCookies ? 13000 : 2000, null, { signal }).catch(() => null)])
-          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier, unverified, false) : url));
+          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier, unverified, hasAuthCookies) : url));
         const url = await firstAvailable([direct, fast, fallback]);
         if (signal.aborted) return null;
         if (url) {

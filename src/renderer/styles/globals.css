@@ -745,8 +745,12 @@ html[data-reduced-motion] *::after {
   flex: 1;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding: .125rem;
+}
+
+.home-section-nav-links::-webkit-scrollbar {
+  display: none;
 }
 
 .home-section-nav button {

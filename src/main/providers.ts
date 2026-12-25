@@ -69,6 +69,7 @@ export interface SmartStreamResolution {
   qualityLabel: string;
   codec?: string;
   lossless: boolean;
+  preview?: boolean;
   switched: boolean;
   switchedReason?: string;
   error?: string;
@@ -252,7 +253,7 @@ export async function searchTidal(query: string, limit = 10, signal?: AbortSigna
   return [];
 }
 
-type ProviderAudio = { url: string; qualityLabel: string; codec?: string; lossless: boolean };
+type ProviderAudio = { url: string; qualityLabel: string; codec?: string; lossless: boolean; preview?: boolean };
 
 function audioCodec(...hints: unknown[]): string | undefined {
   for (const hint of hints) {
@@ -414,7 +415,7 @@ async function deezerAudio(trackId: string, losslessOnly = false, signal?: Abort
   if (losslessOnly || signal?.aborted) return null;
   const trackInfo = await httpRequestJson<any>(`https://api.deezer.com/track/${cleanId}`, { signal });
   if (trackInfo?.duration && trackInfo.duration <= 30 && trackInfo.preview) {
-    return { url: trackInfo.preview, qualityLabel: 'Deezer MP3 Preview', codec: 'mp3', lossless: false };
+    return { url: trackInfo.preview, qualityLabel: 'Deezer MP3 Preview', codec: 'mp3', lossless: false, preview: true };
   }
   return null;
 }
@@ -609,8 +610,23 @@ function bridgeTitle(title: string): string {
   return TitleMatch.cleanTitle(title).replace(/\s*(?:[|–—-]\s*|[([{]\s*)(?:official\s+)?lyrics?(?:\s+video)?\s*[)\]}]?\s*$/iu, '').trim() || title;
 }
 
+// Parse "Artist - Title (Lyrics)" uploader-style YouTube titles into canonical metadata
+// so cross-provider fallback doesn't search for channel names like "cold boy.".
+function canonicalYouTubeMetadata(track: StreamTrack): { artist: string; title: string } | null {
+  if (track.source !== 'youtube' || !track.title) return null;
+  const cleaned = bridgeTitle(track.title);
+  const match = cleaned.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (!match) return null;
+  const artist = match[1].trim();
+  const title = match[2].trim();
+  if (!artist || !title || artist.length > 80) return null;
+  return { artist, title };
+}
+
 function sourceSearchQuery(track: StreamTrack): string {
   if (isSpotifyOrigin(track)) return `${bridgeTitle(track.title)} ${track.artist}`.trim();
+  const canonical = canonicalYouTubeMetadata(track);
+  if (canonical) return `${canonical.title} ${canonical.artist}`.trim();
   const title = recordingVersionTokens(track).length ? track.title : TitleMatch.cleanTitle(track.title);
   return `${title} ${track.artist}`.trim();
 }
@@ -651,36 +667,48 @@ function findSpotifyLibraryId(track: StreamTrack, likedSongs: StreamTrack[]): st
 // Below every accepted TitleMatch score (>= 0.74).
 const VIDEO_BACKUP_SCORE = 0.7;
 
-function candidateScore(track: StreamTrack, candidate: MultiTrackCandidate, original = false): number {
+function candidateScore(track: StreamTrack, candidate: MultiTrackCandidate, original = false, allowDurationDrift = false): number {
   const artist = candidate.source === 'youtube' ? youtubeArtistName(candidate.artist) : candidate.artist;
-  if (!track.artist || !artist || !isrcCompatible(track, candidate)) return 0;
-  const bridge = isSpotifyOrigin(track) && (candidate.source === 'youtube' || candidate.source === 'soundcloud');
-  const wantedTitle = bridge ? bridgeTitle(track.title) : track.title;
-  const candidateTitle = bridge ? bridgeTitle(candidate.title) : candidate.title;
-  const strict = original || antiRemixGuard(track, candidate);
-  const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  // Lyric channels often put the recording credit in the video title.
-  // Reserve these for last, behind matches with actual artist metadata.
-  if (strict && bridge && candidate.source === 'youtube') {
-    const credit = candidate.title.match(/^(.+?)\s*[-–—]\s*(.+?)\s*[-–—]\s*lyrics?\s*$/iu);
-    if (credit && key(track.artist) && key(wantedTitle) &&
-        key(credit[1]) === key(track.artist) && key(credit[2]) === key(wantedTitle)) return VIDEO_BACKUP_SCORE;
-  }
-  if (!strict) {
-    // A lyric video may trim a few seconds. Only use it after strict matches,
-    // with exact credits and title, never for catalog upgrades or unknown lengths.
-    const delta = Math.abs((track.duration ?? 0) - candidate.duration);
-    if (!bridge || candidate.source !== 'youtube' || !track.duration ||
-      !(delta > 2 && delta <= Math.min(4, track.duration * 0.05)) || !key(wantedTitle) || key(wantedTitle) !== key(candidateTitle) ||
-      key(track.artist) !== key(artist) || !sameRecordingVersion(track, candidate)) return 0;
-  }
-  const result = TitleMatch.evaluate({
-    wantedTitle, wantedArtists: [track.artist], wantedAlbum: track.album,
-    wantedDurationMs: track.duration ? track.duration * 1000 : undefined,
-    candidateTitle, candidateArtist: artist, candidateAlbum: candidate.album,
-    candidateDurationMs: candidate.duration ? candidate.duration * 1000 : undefined,
-  });
-  return result.accepted ? (strict ? result.score : VIDEO_BACKUP_SCORE) : 0;
+  if (!artist || !isrcCompatible(track, candidate)) return 0;
+  const scoreWith = (wantedTrack: StreamTrack, isStrictInput: boolean): number => {
+    if (!wantedTrack.artist) return 0;
+    const bridge = isSpotifyOrigin(wantedTrack) && (candidate.source === 'youtube' || candidate.source === 'soundcloud');
+    const wantedTitle = bridge ? bridgeTitle(wantedTrack.title) : wantedTrack.title;
+    const candidateTitle = bridge ? bridgeTitle(candidate.title) : candidate.title;
+    const strict = isStrictInput || antiRemixGuard(wantedTrack, candidate);
+    const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    // Lyric channels often put the recording credit in the video title.
+    // Reserve these for last, behind matches with actual artist metadata.
+    if (strict && bridge && candidate.source === 'youtube') {
+      const credit = candidate.title.match(/^(.+?)\s*[-–—]\s*(.+?)\s*[-–—]\s*lyrics?\s*$/iu);
+      if (credit && key(wantedTrack.artist) && key(wantedTitle) &&
+          key(credit[1]) === key(wantedTrack.artist) && key(credit[2]) === key(wantedTitle)) return VIDEO_BACKUP_SCORE;
+    }
+    if (!strict) {
+      const delta = Math.abs((wantedTrack.duration ?? 0) - candidate.duration);
+      const softDriftOk = allowDurationDrift && Boolean(wantedTrack.duration) &&
+        !recordingVersionTokens(wantedTrack).length && !normalizeIsrc(wantedTrack.isrc) &&
+        sameRecordingVersion(wantedTrack, candidate) && delta > 2 && delta <= Math.min(4, (wantedTrack.duration ?? 0) * 0.05);
+      // A lyric video may trim a few seconds. Only use it after strict matches,
+      // with exact credits and title, never for catalog upgrades or unknown lengths.
+      if (!softDriftOk && (!bridge || candidate.source !== 'youtube' || !wantedTrack.duration ||
+        !(delta > 2 && delta <= Math.min(4, wantedTrack.duration * 0.05)) || !key(wantedTitle) || key(wantedTitle) !== key(candidateTitle) ||
+        key(wantedTrack.artist) !== key(artist) || !sameRecordingVersion(wantedTrack, candidate))) return 0;
+    }
+    const result = TitleMatch.evaluate({
+      wantedTitle, wantedArtists: [wantedTrack.artist], wantedAlbum: wantedTrack.album,
+      wantedDurationMs: wantedTrack.duration ? wantedTrack.duration * 1000 : undefined,
+      candidateTitle, candidateArtist: artist, candidateAlbum: candidate.album,
+      candidateDurationMs: candidate.duration ? candidate.duration * 1000 : undefined,
+    });
+    return result.accepted ? (strict ? result.score : VIDEO_BACKUP_SCORE) : 0;
+  };
+
+  const directScore = scoreWith(track, original);
+  if (directScore > 0 || candidate.source === 'youtube') return directScore;
+  const canonical = canonicalYouTubeMetadata(track);
+  if (!canonical) return 0;
+  return scoreWith({ ...track, artist: canonical.artist, title: canonical.title }, original);
 }
 
 async function resolveBySourceId(
@@ -694,14 +722,25 @@ async function resolveBySourceId(
   exactIsrc?: string,
   tier: QualityStatus['tier'] = 'manual',
   originSong?: Song | null,
+  allowDurationDrift = false,
 ): Promise<ProviderAudio & { actualSource?: AudioSourceId; headers?: Record<string, string>; spotifyId?: string; resolvedVideoId?: string } | null> {
   const query = sourceSearchQuery(track);
   const versioned = recordingVersionTokens(track).length > 0;
 
+  const rankCandidates = (candidates: MultiTrackCandidate[], requireCloseMatch = false, duration = track.duration): MultiTrackCandidate[] => {
+    const minScore = requireCloseMatch ? 0.90 : 0.72;
+    return candidates
+      .map(candidate => ({
+        candidate,
+        score: candidateScore({ ...track, duration }, candidate, false, allowDurationDrift),
+      }))
+      .filter(({ score }) => score >= minScore || (score === VIDEO_BACKUP_SCORE && !requireCloseMatch))
+      .sort((a, b) => b.score - a.score)
+      .map(({ candidate }) => candidate);
+  };
+
   const pickBest = (candidates: MultiTrackCandidate[], requireCloseMatch = false, duration = track.duration): MultiTrackCandidate | null => {
-    return candidates.map(candidate => ({ candidate, score: candidateScore({ ...track, duration }, candidate) }))
-      .filter(({ score }) => score > (requireCloseMatch ? 0.90 : 0.72))
-      .sort((a, b) => b.score - a.score)[0]?.candidate ?? null;
+    return rankCandidates(candidates, requireCloseMatch, duration)[0] ?? null;
   };
 
   if (isMusicSource(source)) {
@@ -739,11 +778,23 @@ async function resolveBySourceId(
         const audio = await open(match.id);
         if (audio) return audio;
       }
+      if (!signal?.aborted) {
+        const fuzzy = rankCandidates(await search(query, 8, signal), false).slice(0, 3);
+        for (const match of fuzzy) {
+          if (signal?.aborted) return null;
+          const audio = await open(match.id);
+          if (audio) return audio;
+        }
+      }
     } else if (track.id.startsWith(`${source}:`)) {
       return open(track.id);
     } else {
-      const match = pickBest(await search(query, 6, signal), track.source === 'apple');
-      if (match) return open(match.id);
+      const matches = rankCandidates(await search(query, 8, signal), false).slice(0, 3);
+      for (const match of matches) {
+        if (signal?.aborted) return null;
+        const audio = await open(match.id);
+        if (audio) return audio;
+      }
     }
   } else if (source === 'jiosaavn') {
     if (track.id.startsWith('jiosaavn:')) {
@@ -799,11 +850,12 @@ async function resolveBySourceId(
       if (signal?.aborted) return null;
       // Signed-in results can put covers ahead of the album track. Rank the
       // full first page already returned by InnerTube before switching searches.
-      const results = await search(text, bridge ? 20 : 5, signal).catch(() => []);
+      const results = await search(text, bridge ? 20 : 10, signal).catch(() => []);
       const ranked = results.map(y => ({
         id: y.id,
-        score: candidateScore(track, { ...y, source: 'youtube', qualityLabel: 'YouTube Audio' }),
+        score: candidateScore(track, { ...y, source: 'youtube', qualityLabel: 'YouTube Audio' }, false, allowDurationDrift),
       })).sort((a, b) => b.score - a.score);
+      let attempts = 0;
       for (const { id, score } of ranked) {
         if (signal?.aborted) return null;
         if (!score || tried.has(id)) continue;
@@ -813,7 +865,7 @@ async function resolveBySourceId(
         }
         const audio = await open(id);
         if (audio) return audio;
-        if (!bridge) break;
+        if (++attempts >= (bridge ? 20 : 5)) break;
       }
     }
     for (const id of backups) {
@@ -963,13 +1015,19 @@ export async function resolveUniversalStream(
       (source === 'deezer' && settings.deezerQuality === 'FLAC'))
     : [];
   const originalProvider = losslessSources.find(source => source === track.source && track.id.startsWith(`${source}:`));
-  const fallbacks = new Set<AudioSourceId>(['spotify', 'youtube', 'yandex', 'vk', 'zvuk']);
+  const fallbacks = new Set<AudioSourceId>(['spotify', 'youtube', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'yandex', 'vk', 'zvuk']);
   if (!guardedYouTube) fallbacks.add('soundcloud');
   const orderedFallbacks = [...new Set([...settings.sourceOrder, ...fallbacks])].filter(id => fallbacks.has(id));
   const manualSources: AudioSourceId[] = forceSource ? [forceSource] : [];
   if (preferSpotify || (forceSource && priority === 'playback' && !options?.recovery)) {
-    if (forceSource !== 'youtube') manualSources.push('youtube');
-    if (forceSource !== 'soundcloud') manualSources.push('soundcloud');
+    if (forceSource === 'apple') {
+      for (const id of orderedFallbacks) {
+        if (id !== 'apple') manualSources.push(id);
+      }
+    } else {
+      if (forceSource !== 'youtube') manualSources.push('youtube');
+      if (forceSource !== 'soundcloud') manualSources.push('soundcloud');
+    }
   }
   const chain = (forceSource ? manualSources : [
     ...new Set<AudioSourceId>([
@@ -1001,14 +1059,14 @@ export async function resolveUniversalStream(
     track.album, track.duration, normalizeIsrc(track.isrc), spotifyId, settings.tidalQuality, settings.deezerQuality, settings.qobuzQuality]);
   if (!forceSource && excludedSources.length === 0 && priority !== 'download') {
     const warmed = getWarmedStreamCache().get(track);
-    if (warmed?.result.streamUrl && (warmed.result.qualityTier ?? 'manual') === tier && warmed.result.actualSource === chain[0] &&
+    if (warmed?.result.streamUrl && !warmed.result.preview && (warmed.result.qualityTier ?? 'manual') === tier && warmed.result.actualSource === chain[0] &&
       warmed.result.actualSource === normalizedTrack.source &&
       warmed.result.actualSource !== 'spotify' && !isMusicSource(warmed.result.actualSource) && !guardedYouTube && !strictRoute) {
       releaseOwned();
       return warmed.result as SmartStreamResolution;
     }
     const cached = universalResolutionCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (cached && cached.expiresAt > Date.now() && !cached.res.preview) {
       releaseOwned();
       return cached.res;
     }
@@ -1055,8 +1113,9 @@ export async function resolveUniversalStream(
         : losslessOnly ? (strictRoute ? 5000 : 3200) : 15000;
       const timeout = AbortSignal.timeout(source === 'apple' ? 4000 : Math.max(0, Math.min(budget, deadline - Date.now())));
       const scopedSignal = AbortSignal.any([signal, timeout]);
+      const allowDurationDrift = priority !== 'download' && !losslessOnly && !guardedYouTube;
       const result = resolveBySourceId(source, routeTrack, settings, Boolean(forceSource), scopedSignal,
-        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined, tier, originSong)
+        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined, tier, originSong, allowDurationDrift)
         .catch(() => null);
       let onAbort: () => void = () => {};
       try {
@@ -1097,16 +1156,14 @@ export async function resolveUniversalStream(
       if (strictRoute && originalProvider && chain.includes(originalProvider)) {
         steps.splice(losslessChecks.size, 0, { source: originalProvider, canonical: true });
       }
-      for (const { source, canonical } of steps) {
-        if (fallback.signal.aborted) break;
-        if (Date.now() >= deadline && source !== 'apple') continue;
-        if (source === 'youtube' && fallbackTimer) clearTimeout(fallbackTimer);
-        const resolved = await (source === 'youtube' && youtubeFallback
-          ? youtubeFallback
-          : (!canonical ? losslessChecks.get(source) : undefined) ?? attempt(source, fallback.signal, canonical));
-        if (fallback.signal.aborted) break;
-        if (!resolved?.url) continue;
-
+      if (autoLosslessSources.length > 0 && priority !== 'download') {
+        const retryAt = Math.min(steps.length, losslessChecks.size + (originalProvider ? 1 : 0));
+        const retries = losslessSources
+          .filter(source => source !== originalProvider && chain.includes(source) && autoLosslessSources.includes(source))
+          .map(source => ({ source, canonical: true }));
+        steps.splice(retryAt, 0, ...retries);
+      }
+      const buildOutcome = (source: AudioSourceId, resolved: NonNullable<SourceResult>): SmartStreamResolution => {
         const actualSource = resolved.actualSource || source;
         const switched = actualSource !== track.source;
         let switchedReason: string | undefined;
@@ -1121,7 +1178,7 @@ export async function resolveUniversalStream(
         } else if (forceSource) switchedReason = `Manual switch → ${resolved.qualityLabel}`;
         else if (switched && actualSource === 'spotify' && source === chain[0]) switchedReason = 'Playing from Spotify';
         else if (switched) switchedReason = `${resolved.lossless ? 'Auto-upgrade' : 'Fallback'} → ${resolved.qualityLabel}`;
-        const outcome: SmartStreamResolution = {
+        return {
           qualityTier: tier,
           streamUrl: resolved.url,
           spotifyId: resolved.spotifyId ?? originSpotifyId,
@@ -1132,17 +1189,40 @@ export async function resolveUniversalStream(
           qualityLabel: resolved.qualityLabel,
           codec: resolved.codec,
           lossless: resolved.lossless,
+          preview: resolved.preview,
           switched,
           switchedReason,
         };
+      };
+      let deferredPreview: { source: AudioSourceId; resolved: NonNullable<SourceResult> } | null = null;
+      for (const { source, canonical } of steps) {
+        if (fallback.signal.aborted) break;
+        if (Date.now() >= deadline && source !== 'apple') continue;
+        if (source === 'youtube' && fallbackTimer) clearTimeout(fallbackTimer);
+        const resolved = await (source === 'youtube' && youtubeFallback
+          ? youtubeFallback
+          : (!canonical ? losslessChecks.get(source) : undefined) ?? attempt(source, fallback.signal, canonical));
+        if (fallback.signal.aborted) break;
+        if (!resolved?.url) continue;
+
+        if (resolved.preview) {
+          if (priority === 'download') continue;
+          if (!deferredPreview) deferredPreview = { source, resolved };
+          continue;
+        }
+
+        const outcome = buildOutcome(source, resolved);
         if (!forceSource && excludedSources.length === 0 && !canonical && source === chain[0] &&
-          actualSource !== 'spotify' && !isMusicSource(actualSource) && (strictRoute ? resolved.lossless : !switched)) {
+          outcome.actualSource !== 'spotify' && !isMusicSource(outcome.actualSource) && (strictRoute ? resolved.lossless : !outcome.switched)) {
           if (universalResolutionCache.size >= 200) {
             universalResolutionCache.delete(universalResolutionCache.keys().next().value!);
           }
           universalResolutionCache.set(cacheKey, { res: outcome, expiresAt: Date.now() + 15 * 60 * 1000 });
         }
         return outcome;
+      }
+      if (deferredPreview && priority !== 'download' && !fallback.signal.aborted) {
+        return buildOutcome(deferredPreview.source, deferredPreview.resolved);
       }
     } finally {
       if (fallbackTimer) clearTimeout(fallbackTimer);

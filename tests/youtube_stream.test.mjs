@@ -135,3 +135,83 @@ test('Bot-check failure records sanitized error when extraction fails without co
   assert.ok(extract.mock.callCount() >= 1);
   assert.equal(yt.ytmusicGetLastStreamError('zoUGq5m8PEY')?.code, 'bot_check');
 });
+
+test('yt-dlp always passes -4 and forwards cookies to the fallback run', async t => {
+  const load = Module._load;
+  t.mock.method(Module, '_load', function (name, ...args) {
+    if (name === 'electron') return { app: { getPath: () => '/tmp', on() {} }, ipcMain: { handle() {} } };
+    return load.call(this, name, ...args);
+  });
+  const dbMod = require('../dist/main/db.js');
+  t.mock.method(dbMod, 'getDb', () => ({
+    youtubeAuth: {
+      activeAccountId: 'acc-1',
+      savedAccounts: [{ id: 'acc-1', cookie: 'SAPISID=s1; LOGIN_INFO=l1; SID=d1' }],
+    },
+    settings: {},
+  }));
+  const yt = require('../dist/main/ytmusic.js');
+
+  t.mock.method(https, 'request', (_, options, callback) => {
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.end = () => callback(Readable.from([JSON.stringify({ playabilityStatus: { status: 'LOGIN_REQUIRED' } })]));
+    return req;
+  });
+
+  const calls = [];
+  t.mock.method(childProcess, 'execFile', (_, args, options, callback) => {
+    calls.push(args);
+    if (calls.length === 1) {
+      callback(new Error('Command failed'), '', 'ERROR: temporary failure\n');
+    } else {
+      callback(null, JSON.stringify({ formats: [{ vcodec: 'none', acodec: 'opus', protocol: 'https', url }] }));
+    }
+  });
+
+  t.mock.method(https, 'get', (_, options, callback) => {
+    const req = new EventEmitter();
+    queueMicrotask(() => callback({ statusCode: 206, headers: {}, destroy() {} }));
+    return req;
+  });
+
+  yt.ytmusicInvalidateStreamCache('cookiesFb01');
+  assert.equal(await yt.ytmusicGetStreamUrl('cookiesFb01'), url);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].includes('-4'), 'fast yt-dlp run must include -4');
+  assert.ok(calls[1].includes('-4'), 'fallback yt-dlp run must include -4');
+  assert.ok(calls[0].includes('--cookies'), 'fast yt-dlp run must include --cookies');
+  assert.ok(calls[1].includes('--cookies'), 'fallback yt-dlp run must include --cookies');
+});
+
+test('generic unavailable yt-dlp failure does not overwrite bot_check error', async t => {
+  const load = Module._load;
+  t.mock.method(Module, '_load', function (name, ...args) {
+    if (name === 'electron') return { app: { getPath: () => '/tmp', on() {} }, ipcMain: { handle() {} } };
+    return load.call(this, name, ...args);
+  });
+  const dbMod = require('../dist/main/db.js');
+  t.mock.method(dbMod, 'getDb', () => ({
+    youtubeAuth: { activeAccountId: null, savedAccounts: [] },
+    settings: {},
+  }));
+  const yt = require('../dist/main/ytmusic.js');
+
+  t.mock.method(https, 'request', (_, options, callback) => {
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.end = () => callback(Readable.from([JSON.stringify({
+      playabilityStatus: { status: 'LOGIN_REQUIRED', reason: "Sign in to confirm you're not a bot" },
+    })]));
+    return req;
+  });
+
+  t.mock.method(childProcess, 'execFile', (_, args, options, callback) => {
+    // Empty stderr / timeout maps to generic 'unavailable' in classifyYouTubeError.
+    callback(new Error('ETIMEDOUT'), '', '');
+  });
+
+  yt.ytmusicInvalidateStreamCache('botPreserve');
+  assert.equal(await yt.ytmusicGetStreamUrl('botPreserve'), null);
+  assert.equal(yt.ytmusicGetLastStreamError('botPreserve')?.code, 'bot_check');
+});

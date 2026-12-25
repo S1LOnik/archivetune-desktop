@@ -13,6 +13,7 @@ export interface WarmedStreamResult {
   qualityLabel: string;
   codec?: string;
   lossless: boolean;
+  preview?: boolean;
   switched: boolean;
   switchedReason?: string;
   error?: string;

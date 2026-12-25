@@ -259,6 +259,12 @@ export class ConnectPrefetcher {
         return;
       }
 
+      if (result.preview) {
+        this.consecutiveFailures = 0;
+        this.backoffUntil = 0;
+        return;
+      }
+
       this.cache.set(key, result);
       this.consecutiveFailures = 0;
       this.backoffUntil = 0;

@@ -25,7 +25,7 @@ export async function saveResolvedAudio<T>(
   let excluded: string[] = [];
   while (true) {
     const stream = await resolve(excluded);
-    if (!stream.streamUrl || excluded.includes(stream.actualSource)) return undefined;
+    if (!stream.streamUrl || stream.preview || excluded.includes(stream.actualSource)) return undefined;
     try {
       return { value: await save(stream.streamUrl, stream.headers, stream), stream };
     } catch (error) {

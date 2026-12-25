@@ -54,7 +54,7 @@ export const apple: Adapter = {
     return track;
   },
   async stream(song) {
-    return song.preview ? { url: song.preview, codec: 'aac', lossless: false, qualityLabel: 'Apple Music · 30s preview' } : null;
+    return song.preview ? { url: song.preview, codec: 'aac', lossless: false, qualityLabel: 'Apple Music · 30s preview', preview: true } : null;
   },
 };
 

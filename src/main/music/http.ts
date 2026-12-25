@@ -1,7 +1,7 @@
 import type { MultiTrackCandidate } from '../providers';
 
 export type Song = MultiTrackCandidate & { preview?: string; streamUrl?: string };
-export type Audio = { url: string; codec: string; lossless: boolean; qualityLabel: string };
+export type Audio = { url: string; codec: string; lossless: boolean; qualityLabel: string; preview?: boolean };
 export interface Adapter {
   search(query: string, limit: number, signal?: AbortSignal): Promise<Song[]>;
   lookup(id: string, signal?: AbortSignal): Promise<Song | null>;

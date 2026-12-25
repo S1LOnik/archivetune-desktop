@@ -115,6 +115,7 @@ export interface SmartStreamResolution {
   originalSource: string;
   qualityLabel: string;
   lossless: boolean;
+  preview?: boolean;
   switched: boolean;
   switchedReason?: string;
   error?: string;
