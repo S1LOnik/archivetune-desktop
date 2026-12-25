@@ -1,7 +1,8 @@
-import SonicTransitionDialog from './SonicTransitionDialog';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
+
+const SonicTransitionDialog = lazy(() => import('./SonicTransitionDialog'));
 import { AnimatePresence, motion } from 'framer-motion';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import {
@@ -108,7 +109,11 @@ export default function QueueDrawer() {
             className="mx-3 flex items-center justify-center gap-2 rounded-xl py-2 bg-primary/10 text-primary text-sm font-semibold">
             <Disc3 size={16} /> Build a DJ transition
           </button>
-          {sonicOpen && <SonicTransitionDialog close={() => setSonicOpen(false)} />}
+          {sonicOpen && (
+            <Suspense fallback={null}>
+              <SonicTransitionDialog close={() => setSonicOpen(false)} />
+            </Suspense>
+          )}
 
           {/* Live Smart DJ Automix Plan Card */}
           {smartDjAutomix && automixPlan && (

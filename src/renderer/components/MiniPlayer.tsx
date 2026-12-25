@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import {
@@ -31,8 +31,9 @@ import { REPEAT_LABELS } from '../lib/interfaceText';
 import PlaybackPulse from './PlaybackPulse';
 import SeekBar from './SeekBar';
 import { usePlayer } from '../lib/usePlayer';
-import VisualizerCanvas from './VisualizerCanvas';
 import ConnectDevicePopover from './ConnectDevicePopover';
+
+const VisualizerCanvas = lazy(() => import('./VisualizerCanvas'));
 
 function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -540,7 +541,9 @@ export default function MiniPlayer() {
 
           {/* Compact Rust WASM Spectrum */}
           <div className="hidden xl:flex items-center shrink-0">
-            <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
+            <Suspense fallback={null}>
+              <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
+            </Suspense>
           </div>
 
           <span className="text-xs text-on-surface-variant hidden lg:block tabular-nums font-mono">

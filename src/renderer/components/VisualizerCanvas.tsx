@@ -1,11 +1,8 @@
 import { resolveVisualizerColor } from '../lib/visualizerColor';
 import React, { useEffect, useRef } from 'react';
 import { usePlayerStore, useUIStore } from '../store';
-import {
-  hashTrackId,
-  initWasmVisualizer,
-  stepWasmVisualizer,
-} from '../lib/wasmVisualizer';
+
+type WasmVisualizerModule = typeof import('../lib/wasmVisualizer');
 
 interface VisualizerCanvasProps {
   variant?: 'full' | 'mini';
@@ -27,8 +24,7 @@ export default function VisualizerCanvas({
     let rafId = 0;
     let lastTs = performance.now();
     const numBands = variant === 'mini' ? 16 : 48;
-
-    initWasmVisualizer(numBands);
+    let wasmMod: WasmVisualizerModule | null = null;
 
     const draw = (now: number) => {
       if (cancelled) return;
@@ -36,7 +32,7 @@ export default function VisualizerCanvas({
       lastTs = now;
 
       const canvas = canvasRef.current;
-      if (canvas) {
+      if (canvas && wasmMod) {
         const dpr = window.devicePixelRatio || 1;
         const rect = canvas.getBoundingClientRect();
         const w = Math.max(1, Math.floor(rect.width));
@@ -54,13 +50,13 @@ export default function VisualizerCanvas({
 
           const st = usePlayerStore.getState();
           const trackKey = st.currentTrack ? `${st.currentTrack.id}:${st.currentTrack.title}` : 'idle';
-          const frame = stepWasmVisualizer(
+          const frame = wasmMod.stepWasmVisualizer(
             dt,
             st.isPlaying,
             st.position,
             st.volume,
             st.speed,
-            hashTrackId(trackKey),
+            wasmMod.hashTrackId(trackKey),
             numBands
           );
 
@@ -85,7 +81,18 @@ export default function VisualizerCanvas({
       rafId = requestAnimationFrame(draw);
     };
 
-    rafId = requestAnimationFrame(draw);
+    void import('../lib/wasmVisualizer')
+      .then((mod) => {
+        if (cancelled) return;
+        wasmMod = mod;
+        void mod.initWasmVisualizer(numBands);
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(draw);
+      })
+      .catch(() => {
+        // Ignore dynamic visualizer load failures cleanly
+      });
+
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);

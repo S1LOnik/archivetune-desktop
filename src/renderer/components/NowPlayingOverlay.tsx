@@ -3,7 +3,7 @@ import { LYRICS_ARCHIVE_SOURCE } from '../../shared/lyricsArchiveConfig';
 import { shouldInvalidateLyricsCacheEntry } from '../../shared/lyricsCachePolicy';
 import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
 import { resolveEffectiveThemeColor } from '../../shared/themeColorSource';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useRef } from 'react';
 import {
   X,
   Play,
@@ -48,8 +48,9 @@ import { useRemotePlayback } from '../lib/useRemotePlayback';
 import { fromConnectTrack, usePlayer } from '../lib/usePlayer';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
 import { useSmoothPlaybackPosition } from '../lib/useSmoothPlaybackPosition';
-import AudioVisualizer from './AudioVisualizer';
 import ConnectDevicePopover from './ConnectDevicePopover';
+
+const AudioVisualizer = lazy(() => import('./AudioVisualizer'));
 
 interface LyricWord {
   text: string;
@@ -1774,7 +1775,9 @@ export default function NowPlayingOverlay() {
               {renderSeekSlider('text-primary')}
               <div className="flex items-center justify-between flex-wrap gap-2">
                 {renderSecondaryPills()}
-                <AudioVisualizer height={28} className="w-48 opacity-85" />
+                <Suspense fallback={null}>
+                  <AudioVisualizer height={28} className="w-48 opacity-85" />
+                </Suspense>
               </div>
             </div>
           </div>
@@ -1910,7 +1913,9 @@ export default function NowPlayingOverlay() {
                     <p className="text-xs text-primary/80 truncate font-sans">
                       {currentTrack.artist}
                     </p>
-                    <AudioVisualizer height={30} className="pt-1" />
+                    <Suspense fallback={null}>
+                      <AudioVisualizer height={30} className="pt-1" />
+                    </Suspense>
                   </div>
                 </div>
 
@@ -2219,7 +2224,9 @@ export default function NowPlayingOverlay() {
                 </p>
               )}
 
-              <AudioVisualizer height={38} className="mt-1 opacity-85" />
+              <Suspense fallback={null}>
+                <AudioVisualizer height={38} className="mt-1 opacity-85" />
+              </Suspense>
             </div>
 
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-surface-container/[0.64] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-5">

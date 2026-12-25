@@ -1,5 +1,5 @@
 import type { LyricsFetchResult } from './types/electron';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -9,28 +9,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Sidebar from './components/Sidebar';
 import TitleBar from './components/TitleBar';
 import MiniPlayer from './components/MiniPlayer';
-import QuickSearchModal from './components/QuickSearchModal';
-import QueueDrawer from './components/QueueDrawer';
-import NowPlayingSidePanel from './components/NowPlayingSidePanel';
-import TrackContextMenu from './components/TrackContextMenu';
-import SourceSwitcherModal from './components/SourceSwitcherModal';
-import AcousticAuditModal from './components/AcousticAuditModal';
-import TagEditorModal from './components/TagEditorModal';
 import ToastContainer from './components/ToastContainer';
 import HomePage from './pages/HomePage';
-import NowPlayingOverlay from './components/NowPlayingOverlay';
 import ModalErrorBoundary from './components/ModalErrorBoundary';
 import RouteErrorBoundary from './components/RouteErrorBoundary';
-import ExplorePage from './pages/ExplorePage';
-import AlbumPage from './pages/AlbumPage';
-import ArtistPage from './pages/ArtistPage';
-import PlaylistDetailPage from './pages/PlaylistDetailPage';
-import SearchPage from './pages/SearchPage';
-import IntegrationsPage from './pages/IntegrationsPage';
-import LibraryPage from './pages/LibraryPage';
-import TogetherPage from './pages/TogetherPage';
-import StatsPage from './pages/StatsPage';
-import SettingsPage from './pages/SettingsPage';
 import {
   useUIStore,
   usePlayerStore,
@@ -39,6 +21,36 @@ import {
 } from './store';
 import { useConnectStore } from './store/connectStore';
 import { usePlayerEvents } from './lib/usePlayer';
+
+// Lazy-loaded secondary routes (kept out of the initial boot chunk)
+const ExplorePage = lazy(() => import('./pages/ExplorePage'));
+const AlbumPage = lazy(() => import('./pages/AlbumPage'));
+const ArtistPage = lazy(() => import('./pages/ArtistPage'));
+const PlaylistDetailPage = lazy(() => import('./pages/PlaylistDetailPage'));
+const SearchPage = lazy(() => import('./pages/SearchPage'));
+const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage'));
+const LibraryPage = lazy(() => import('./pages/LibraryPage'));
+const TogetherPage = lazy(() => import('./pages/TogetherPage'));
+const StatsPage = lazy(() => import('./pages/StatsPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+
+// Lazy-loaded heavy overlays, drawers, and secondary modals
+const NowPlayingOverlay = lazy(() => import('./components/NowPlayingOverlay'));
+const QuickSearchModal = lazy(() => import('./components/QuickSearchModal'));
+const QueueDrawer = lazy(() => import('./components/QueueDrawer'));
+const NowPlayingSidePanel = lazy(() => import('./components/NowPlayingSidePanel'));
+const TrackContextMenu = lazy(() => import('./components/TrackContextMenu'));
+const SourceSwitcherModal = lazy(() => import('./components/SourceSwitcherModal'));
+const AcousticAuditModal = lazy(() => import('./components/AcousticAuditModal'));
+const TagEditorModal = lazy(() => import('./components/TagEditorModal'));
+
+function useLazyMount(active: boolean): boolean {
+  const [mounted, setMounted] = useState(active);
+  useEffect(() => {
+    if (active) setMounted(true);
+  }, [active]);
+  return mounted || active;
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -63,6 +75,13 @@ function AppContent() {
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [location.pathname]);
   usePlayerEvents();
   const showNowPlaying = useUIStore((s) => s.showNowPlaying);
+  const showQuickSearch = useUIStore((s) => s.showQuickSearch);
+  const queueDrawerOpen = useUIStore((s) => s.queueDrawerOpen);
+  const nowPlayingPanelIntent = useUIStore((s) => s.nowPlayingPanelIntent);
+  const contextMenuOpen = useUIStore((s) => s.contextMenu !== null);
+  const sourceSwitcherOpen = useUIStore((s) => s.sourceSwitcherTrack !== null);
+  const auditModalOpen = useUIStore((s) => s.auditTarget !== null);
+  const tagEditorOpen = useUIStore((s) => s.tagEditorTrack !== null);
   const setShowQuickSearch = useUIStore((s) => s.setShowQuickSearch);
   const syncShellMetrics = useUIStore((s) => s.syncShellMetrics);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -74,6 +93,13 @@ function AppContent() {
       : undefined;
   const remoteActiveTrack = remoteActiveState?.currentTrack;
   const showMiniPlayer = Boolean(currentTrack || remoteActiveTrack);
+  const mountQuickSearch = useLazyMount(showQuickSearch);
+  const mountQueueDrawer = useLazyMount(queueDrawerOpen);
+  const mountSidePanel = useLazyMount(showMiniPlayer && nowPlayingPanelIntent !== 'closed');
+  const mountContextMenu = useLazyMount(contextMenuOpen);
+  const mountSourceSwitcher = useLazyMount(sourceSwitcherOpen);
+  const mountAuditModal = useLazyMount(auditModalOpen);
+  const mountTagEditor = useLazyMount(tagEditorOpen);
   const effectiveShellPlaying = Boolean(
     remoteActiveTrack ? remoteActiveState?.isPlaying : localIsPlaying
   );
@@ -254,6 +280,7 @@ function AppContent() {
             transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.14 } }}
           >
             <RouteErrorBoundary resetKey={location.pathname} onGoHome={() => navigate('/')}>
+            <Suspense fallback={null}>
             <Routes location={location}>
               <Route path="/" element={<HomePage />} />
               <Route path="/home" element={<HomePage />} />
@@ -270,16 +297,25 @@ function AppContent() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </Suspense>
             </RouteErrorBoundary>
           </motion.div>
           </main>
         </div>
 
         {/* Right Now Playing Side Panel */}
-        <NowPlayingSidePanel />
+        {mountSidePanel && (
+          <Suspense fallback={null}>
+            <NowPlayingSidePanel />
+          </Suspense>
+        )}
 
         {/* Right Queue Drawer */}
-        <QueueDrawer />
+        {mountQueueDrawer && (
+          <Suspense fallback={null}>
+            <QueueDrawer />
+          </Suspense>
+        )}
       </div>
 
       {/* Playback bar */}
@@ -295,27 +331,49 @@ function AppContent() {
           ui.pushToast('Could not open Now Playing view', 'error');
         }}
       >
-        <AnimatePresence>
-          {showNowPlaying && <NowPlayingOverlay key="now-playing-overlay" />}
-        </AnimatePresence>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {showNowPlaying && <NowPlayingOverlay key="now-playing-overlay" />}
+          </AnimatePresence>
+        </Suspense>
       </ModalErrorBoundary>
 
       {/* Global Ctrl+K Hybrid Quick Search, Context Menu, Modals & Smart Switch Toasts */}
-      <ModalErrorBoundary label="QuickSearchModal" onReset={() => useUIStore.getState().setShowQuickSearch(false)}>
-        <QuickSearchModal />
-      </ModalErrorBoundary>
-      <ModalErrorBoundary label="TrackContextMenu" onReset={() => useUIStore.getState().setContextMenu(null)}>
-        <TrackContextMenu />
-      </ModalErrorBoundary>
-      <ModalErrorBoundary label="SourceSwitcherModal" onReset={() => useUIStore.getState().setSourceSwitcherTrack(null)}>
-        <SourceSwitcherModal />
-      </ModalErrorBoundary>
-      <ModalErrorBoundary label="AcousticAuditModal" onReset={() => useUIStore.getState().setAuditTarget(null)}>
-        <AcousticAuditModal />
-      </ModalErrorBoundary>
-      <ModalErrorBoundary label="TagEditorModal" onReset={() => useUIStore.getState().setTagEditorTrack(null)}>
-        <TagEditorModal />
-      </ModalErrorBoundary>
+      {mountQuickSearch && (
+        <ModalErrorBoundary label="QuickSearchModal" onReset={() => useUIStore.getState().setShowQuickSearch(false)}>
+          <Suspense fallback={null}>
+            <QuickSearchModal />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
+      {mountContextMenu && (
+        <ModalErrorBoundary label="TrackContextMenu" onReset={() => useUIStore.getState().setContextMenu(null)}>
+          <Suspense fallback={null}>
+            <TrackContextMenu />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
+      {mountSourceSwitcher && (
+        <ModalErrorBoundary label="SourceSwitcherModal" onReset={() => useUIStore.getState().setSourceSwitcherTrack(null)}>
+          <Suspense fallback={null}>
+            <SourceSwitcherModal />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
+      {mountAuditModal && (
+        <ModalErrorBoundary label="AcousticAuditModal" onReset={() => useUIStore.getState().setAuditTarget(null)}>
+          <Suspense fallback={null}>
+            <AcousticAuditModal />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
+      {mountTagEditor && (
+        <ModalErrorBoundary label="TagEditorModal" onReset={() => useUIStore.getState().setTagEditorTrack(null)}>
+          <Suspense fallback={null}>
+            <TagEditorModal />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
       <ToastContainer />
     </div>
   );
