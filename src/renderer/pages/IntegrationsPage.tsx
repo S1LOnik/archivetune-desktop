@@ -225,7 +225,7 @@ export default function IntegrationsPage() {
       {/* Primary Trio: Spotify & YouTube Music */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* SPOTIFY CARD */}
-        <div className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-5 flex flex-col justify-between">
+        <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5">
@@ -302,7 +302,7 @@ export default function IntegrationsPage() {
         </div>
 
         {/* YOUTUBE MUSIC CARD */}
-        <div className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-5 flex flex-col justify-between">
+        <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5">
@@ -409,7 +409,7 @@ export default function IntegrationsPage() {
       {/* SoundCloud & Lossless Providers */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* SOUNDCLOUD */}
-        <div className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4 flex flex-col justify-between">
+        <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3.5">
@@ -475,7 +475,7 @@ export default function IntegrationsPage() {
         </div>
 
         {/* TIDAL / QOBUZ / DEEZER HI-RES */}
-        <div className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4">
+        <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4">
           <h3 className="text-sm font-bold text-on-surface flex items-center gap-2.5">
             <Sparkles size={17} className="text-cyan-400" />
             <span>Hi-Res & Lossless Providers (Tidal, Qobuz, Deezer)</span>
@@ -547,7 +547,7 @@ export default function IntegrationsPage() {
       {/* SMART ROUTING PRIORITY + LATENCY MONITOR */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* PRIORITY ROUTING */}
-        <section className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-5">
+        <section className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
               <Shield size={18} className="text-primary" />
@@ -637,7 +637,7 @@ export default function IntegrationsPage() {
 
         {/* LATENCY MONITOR + PLAYLIST IMPORTER */}
         <div className="space-y-6">
-          <section className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4">
+          <section className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
               <Activity size={18} className="text-primary" />
               <span>Server Latency</span>
@@ -674,7 +674,7 @@ export default function IntegrationsPage() {
             </div>
           </section>
 
-          <section className="p-6 rounded-3xl bg-surface-container/70 backdrop-blur-xl shadow-md space-y-4">
+          <section className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
               <Link2 size={18} className="text-primary" />
               <span>Import Playlists (URL / M3U8 / JSON)</span>

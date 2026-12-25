@@ -244,7 +244,7 @@ export default function MiniPlayer() {
     <div className="player-bar flex flex-col gap-1.5 flex-shrink-0 select-none">
       {/* Remote Control Mode banner */}
       {isRemoteControl && activeDevice && (
-        <div className="flex items-center justify-between px-3 py-1 rounded-[20px] bg-tertiary/15 border border-tertiary/30 text-xs">
+        <div className="flex items-center justify-between px-3 py-1 rounded-[14px] bg-tertiary/15 border border-tertiary/30 text-xs">
           <div className="flex items-center gap-2 text-tertiary font-medium">
             <Smartphone size={13} />
             <span>Playing on {activeDevice.deviceName}</span>

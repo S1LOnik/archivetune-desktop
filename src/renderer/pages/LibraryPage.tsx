@@ -704,7 +704,7 @@ export default function LibraryPage() {
               onEditTags={activeTab === 'local' ? setTagEditorTrack : undefined}
             />
           ) : !scanning ? (
-            <div className="flex flex-col items-center justify-center py-20 text-on-surface-variant gap-4 bg-surface-container/40 rounded-3xl">
+            <div className="flex flex-col items-center justify-center py-20 text-on-surface-variant gap-4 bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
               {activeTab === 'liked' ? (
                 <Heart size={44} className="text-primary/40" />
               ) : activeTab === 'local' ? (
@@ -1023,7 +1023,7 @@ export default function LibraryPage() {
       {activeTab === 'spotify' && (
         <div className="space-y-4">
           {!spotifyConnected ? (
-            <div className="p-10 rounded-3xl bg-surface-container/60 text-center space-y-4">
+            <div className="p-10 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] text-center space-y-4">
               <Disc3 size={44} className="mx-auto text-emerald-400" />
               <div>
                 <h2 className="text-lg font-black text-on-surface">Spotify not connected</h2>
@@ -1199,7 +1199,7 @@ export default function LibraryPage() {
       {activeTab === 'ytmusic' && (
         <div className="space-y-4">
           {!ytmConnected ? (
-            <div className="p-10 rounded-3xl bg-surface-container/60 text-center space-y-4">
+            <div className="p-10 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] text-center space-y-4">
               <Radio size={44} className="mx-auto text-rose-400" />
               <div>
                 <h2 className="text-lg font-black text-on-surface">YouTube Music not connected</h2>
@@ -1351,7 +1351,7 @@ export default function LibraryPage() {
           </div>
 
           {scSubTab !== 'charts' && !scConnected ? (
-            <div className="p-10 rounded-3xl bg-surface-container/60 text-center space-y-4">
+            <div className="p-10 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] text-center space-y-4">
               <Music2 size={44} className="mx-auto text-orange-400" />
               <div>
                 <h2 className="text-lg font-black text-on-surface">SoundCloud not connected</h2>

@@ -1489,8 +1489,8 @@ export default function NowPlayingOverlay() {
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 28, scale: 0.986 }}
         transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.20 } }}
-        className="fixed top-9 left-0 right-0 bottom-0 z-40 flex flex-col bg-surface overflow-hidden select-none"
-        style={{ backgroundColor: 'var(--md-surface)' }}
+        className={`fixed ${window.electronAPI?.platform === 'linux' ? 'top-0' : 'top-9'} left-0 right-0 bottom-0 z-40 flex flex-col overflow-hidden select-none`}
+        style={{ backgroundColor: 'color-mix(in srgb, var(--md-surface) var(--overlay-opacity, 72%), transparent)' }}
       >
         {/* Dynamic Background Layer */}
         {ambientBackgroundBlur && (fullscreenCanvas ? (
@@ -1524,11 +1524,11 @@ export default function NowPlayingOverlay() {
         <div
           className={`absolute inset-0 pointer-events-none ${
             playerStyle === 'v8_immersive'
-              ? 'bg-gradient-to-b from-surface/30 via-surface/60 to-surface/95'
+              ? 'bg-gradient-to-b from-surface/25 via-surface/50 to-surface/75'
               : playerStyle === 'bitchord'
-                ? 'bg-surface/95'
-                : ambientBackgroundBlur ? 'bg-gradient-to-b from-surface/30 via-surface/45 to-surface/75'
-                  : 'bg-gradient-to-b from-surface/65 via-surface/75 to-surface/95'
+                ? 'bg-surface/75'
+                : ambientBackgroundBlur ? 'bg-gradient-to-b from-surface/25 via-surface/40 to-surface/70'
+                  : 'bg-gradient-to-b from-surface/50 via-surface/65 to-surface/75'
           }`}
         />
         {ambientBackgroundBlur && playerStyle !== 'bitchord' && (
@@ -1536,7 +1536,7 @@ export default function NowPlayingOverlay() {
         )}
 
         {/* Top Header Bar: ONLY ONE Collapse Button on Left + 8 Style Switcher in Center + Tools on Right */}
-        <div className="relative z-20 flex-shrink-0 flex items-center justify-between px-6 pt-3 pb-2 gap-3 flex-wrap   bg-surface-container/60 backdrop-blur-xl">
+        <div className="relative z-20 flex-shrink-0 flex items-center justify-between px-6 pt-3 pb-2 gap-3 flex-wrap border-b border-[var(--glass-edge)] bg-surface-container/[0.68] backdrop-blur-md">
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={() => setShowNowPlaying(false)}
@@ -1704,7 +1704,7 @@ export default function NowPlayingOverlay() {
             {/* Upper Cinema Stage: Floating Centered Karaoke Lyrics */}
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-6">
               {showDspModal || showQueue ? (
-                <div className="w-full max-w-3xl h-full bg-surface-container/80 backdrop-blur-2xl rounded-[22px] p-5 overflow-hidden">
+                <div className="w-full max-w-3xl h-full bg-surface-container/[0.72] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-5 overflow-hidden">
                   {renderRightDrawerOrLyrics()}
                 </div>
               ) : lyrics.length > 0 ? (
@@ -1732,7 +1732,7 @@ export default function NowPlayingOverlay() {
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-4">
-                  <div className="w-52 h-52 rounded-[20px] overflow-hidden shadow-2xl">
+                  <div className="w-52 h-52 rounded-[14px] overflow-hidden shadow-2xl">
                     {renderArtworkMedia()}
                   </div>
                 </div>
@@ -1740,7 +1740,7 @@ export default function NowPlayingOverlay() {
             </div>
 
             {/* Bottom Glassmorphic Cinema Control Deck */}
-            <div className="w-full max-w-4xl mx-auto rounded-[22px] bg-surface-container/80 backdrop-blur-2xl p-5 shadow-2xl space-y-4">
+            <div className="w-full max-w-4xl mx-auto rounded-[14px] bg-surface-container/[0.72] backdrop-blur-xl border border-[var(--glass-edge)] p-5 shadow-2xl space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-4 min-w-0">
                   <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 shadow-lg">
@@ -1783,7 +1783,7 @@ export default function NowPlayingOverlay() {
         {/* STYLE 2: V10 EXPRESSIVE (Material 3 Expressive Squircle Hero + Pill Controls) */}
         {playerStyle === 'v10_expressive' && (
           <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-8 py-4 overflow-y-auto">
-            <div className="w-full max-w-2xl flex flex-col items-center gap-4 bg-surface-container/75 backdrop-blur-2xl rounded-[22px] p-7 shadow-2xl">
+            <div className="w-full max-w-2xl flex flex-col items-center gap-4 bg-surface-container/[0.72] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-7 shadow-2xl">
               <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest px-3 py-1 rounded-full bg-primary/20 text-primary">
                 <Sparkles size={12} /> Material 3 Expressive • V10
               </div>
@@ -1812,7 +1812,7 @@ export default function NowPlayingOverlay() {
               {lyrics.length > 0 && (
                 <div
                   onClick={() => setPlayerStyle('flamingo')}
-                  className="w-full rounded-[20px] bg-primary/10 px-5 py-3 text-center cursor-pointer hover:bg-primary/15 transition"
+                  className="w-full rounded-[14px] bg-primary/10 px-5 py-3 text-center cursor-pointer hover:bg-primary/15 transition"
                   title="Click for full lyrics"
                 >
                   <p className="text-base font-extrabold text-on-surface truncate">
@@ -1840,7 +1840,7 @@ export default function NowPlayingOverlay() {
                 </button>
                 <button
                   onClick={handleInstantPrev}
-                  className="px-6 py-4 rounded-[20px] bg-surface-container-highest hover:bg-primary/20 text-on-surface font-bold"
+                  className="px-6 py-4 rounded-[14px] bg-surface-container-highest hover:bg-primary/20 text-on-surface font-bold"
                 >
                   <SkipBack size={24} />
                 </button>
@@ -1848,7 +1848,7 @@ export default function NowPlayingOverlay() {
                   onClick={() => (isPlaying ? pause() : resume())}
                   disabled={loading}
                   aria-busy={loading}
-                  className="playback-trigger px-10 py-4 rounded-[22px] bg-primary text-on-primary font-black text-sm flex items-center gap-2 shadow-xl shadow-primary/30"
+                  className="playback-trigger px-10 py-4 rounded-[14px] bg-primary text-on-primary font-black text-sm flex items-center gap-2 shadow-xl shadow-primary/30"
                 >
                   <PlaybackPulse />
                   {loading ? <span className="w-6 h-6 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" />
@@ -1857,7 +1857,7 @@ export default function NowPlayingOverlay() {
                 </button>
                 <button
                   onClick={handleInstantNext}
-                  className="px-6 py-4 rounded-[20px] bg-surface-container-highest hover:bg-primary/20 text-on-surface font-bold"
+                  className="px-6 py-4 rounded-[14px] bg-surface-container-highest hover:bg-primary/20 text-on-surface font-bold"
                 >
                   <SkipForward size={24} />
                 </button>
@@ -1895,7 +1895,7 @@ export default function NowPlayingOverlay() {
 
             <div className="flex-1 min-h-0 grid grid-cols-12 gap-6 overflow-hidden">
               {/* Left Studio Deck */}
-              <div className="col-span-5 flex flex-col justify-between bg-surface-container rounded-[20px] p-6 shadow-2xl">
+              <div className="col-span-5 flex flex-col justify-between bg-surface-container/[0.72] border border-[var(--glass-edge)] rounded-[14px] p-6 shadow-2xl">
                 <div className="flex items-center gap-5">
                   <div className="relative w-36 h-36 rounded-2xl overflow-hidden shrink-0 shadow-lg">
                     {renderArtworkMedia()}
@@ -1950,7 +1950,7 @@ export default function NowPlayingOverlay() {
               </div>
 
               {/* Right Studio Timecode Lyrics Monitor */}
-              <div className="col-span-7 min-h-0 flex flex-col overflow-hidden bg-surface-container/90 rounded-[20px] p-5">
+              <div className="col-span-7 min-h-0 flex flex-col overflow-hidden bg-surface-container/[0.72] border border-[var(--glass-edge)] rounded-[14px] p-5">
                 {renderRightDrawerOrLyrics('timecode')}
               </div>
             </div>
@@ -1962,7 +1962,7 @@ export default function NowPlayingOverlay() {
           <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-8 py-4 overflow-hidden">
             <div className="w-full max-w-6xl h-full grid grid-cols-12 gap-6 overflow-hidden">
               {/* SimpMusic Left Elevated Card */}
-              <div className="col-span-5 bg-surface-container rounded-[22px] p-6 shadow-2xl flex flex-col justify-between">
+              <div className="col-span-5 bg-surface-container/[0.72] border border-[var(--glass-edge)] rounded-[14px] p-6 shadow-2xl flex flex-col justify-between">
                 <div className="relative aspect-square max-h-72 mx-auto w-full rounded-2xl overflow-hidden shadow-xl">
                   {renderArtworkMedia()}
                   <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-surface/95 via-surface/55 to-transparent p-4 flex items-end justify-between">
@@ -1996,7 +1996,7 @@ export default function NowPlayingOverlay() {
               </div>
 
               {/* SimpMusic Right Tinted Lyrics Card */}
-              <div className="col-span-7 min-h-0 flex flex-col overflow-hidden bg-surface-container/85 backdrop-blur-xl rounded-[22px] p-6 shadow-2xl">
+              <div className="col-span-7 min-h-0 flex flex-col overflow-hidden bg-surface-container/[0.72] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-6 shadow-2xl">
                 {renderRightDrawerOrLyrics('card')}
               </div>
             </div>
@@ -2016,13 +2016,13 @@ export default function NowPlayingOverlay() {
                     scale: reducedMotion ? 1 : coverCompressed ? 0.88 : 1.02,
                   }}
                   transition={panelTransition}
-                  className="w-72 h-72 rounded-[22px] overflow-hidden shadow-[0_30px_70px_rgba(0,0,0,0.75)] relative"
+                  className="w-72 h-72 rounded-[14px] overflow-hidden shadow-[0_30px_70px_rgba(0,0,0,0.75)] relative"
                 >
                   {renderArtworkMedia()}
                 </motion.div>
               </div>
 
-              <div className="w-full bg-surface-container/70 backdrop-blur-2xl rounded-[22px] p-5 space-y-3 shadow-2xl">
+              <div className="w-full bg-surface-container/[0.72] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-5 space-y-3 shadow-2xl">
                 <div className="flex items-center justify-between">
                   <div className="min-w-0">
                     <span className="text-[10px] font-black uppercase tracking-widest text-primary">
@@ -2054,7 +2054,7 @@ export default function NowPlayingOverlay() {
             >
               <div
                 style={{ transform: 'rotateY(-8deg)' }}
-                className="flex-1 min-h-0 flex flex-col overflow-hidden bg-surface-container/60 backdrop-blur-2xl rounded-[22px] p-6 shadow-2xl"
+                className="flex-1 min-h-0 flex flex-col overflow-hidden bg-surface-container/[0.64] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-6 shadow-2xl"
               >
                 {renderRightDrawerOrLyrics('spatial_3d')}
               </div>
@@ -2066,7 +2066,7 @@ export default function NowPlayingOverlay() {
         {playerStyle === 'tiktok' && (
           <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center gap-6 px-6 py-3 overflow-hidden">
             {/* Vertical 9:16 Cinema Card */}
-            <div className="relative w-[390px] h-full max-h-[760px] rounded-[22px] overflow-hidden shadow-2xl bg-surface flex flex-col justify-between">
+            <div className="relative w-[390px] h-full max-h-[760px] rounded-[14px] overflow-hidden shadow-2xl bg-surface border border-[var(--glass-edge)] flex flex-col justify-between">
               <div className="absolute inset-0">{renderArtworkMedia()}</div>
               <div className="absolute inset-0 bg-gradient-to-b from-surface/40 via-surface/25 to-surface/90" />
 
@@ -2083,7 +2083,7 @@ export default function NowPlayingOverlay() {
               {/* Center-Lower Live Karaoke Caption Overlay */}
               <div className="relative z-10 px-5 my-auto text-center space-y-2">
                 {lyrics.length > 0 && (
-                  <div className="bg-surface/70 backdrop-blur-md rounded-[20px] p-4">
+                  <div className="bg-surface/70 backdrop-blur-md rounded-[14px] border border-[var(--glass-edge)] p-4">
                     <p className="text-lg font-black text-on-surface drop-shadow">
                       {lyrics[activeIndex]?.text || currentTrack.title}
                     </p>
@@ -2222,7 +2222,7 @@ export default function NowPlayingOverlay() {
               <AudioVisualizer height={38} className="mt-1 opacity-85" />
             </div>
 
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-surface-container/50 backdrop-blur-xl rounded-[22px] p-5">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-surface-container/[0.64] backdrop-blur-xl border border-[var(--glass-edge)] rounded-[14px] p-5">
               {renderRightDrawerOrLyrics(playerStyle === 'flamingo' ? 'apple_blur' : 'default')}
             </div>
           </div>

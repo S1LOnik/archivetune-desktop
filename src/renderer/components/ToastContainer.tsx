@@ -16,17 +16,17 @@ export default function ToastContainer() {
       case 'switch':
         return {
           icon: <ArrowLeftRight size={16} className="text-amber-300" />,
-          surface: ' bg-surface-container-highest/95 text-on-surface',
+          surface: ' bg-surface-container-high/[0.94] text-on-surface',
         };
       case 'sponsorblock':
         return {
           icon: <ShieldCheck size={16} className="text-sky-400" />,
-          surface: ' bg-surface-container-highest/95 text-on-surface',
+          surface: ' bg-surface-container-high/[0.94] text-on-surface',
         };
       case 'automix':
         return {
           icon: <Disc3 size={16} className="text-primary animate-spin" />,
-          surface: ' bg-surface-container-highest/95 text-on-surface',
+          surface: ' bg-surface-container-high/[0.94] text-on-surface',
         };
       case 'error':
         return {
@@ -36,7 +36,7 @@ export default function ToastContainer() {
       default:
         return {
           icon: <Sparkles size={16} className="text-primary" />,
-          surface: ' bg-surface-container-highest/95 text-on-surface',
+          surface: ' bg-surface-container-high/[0.94] text-on-surface',
         };
     }
   };
@@ -48,7 +48,7 @@ export default function ToastContainer() {
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2.5 rounded-2xl  shadow-2xl backdrop-blur-xl text-xs font-medium transition-all ${s.surface}`}
+            className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] border border-[var(--glass-edge)] shadow-2xl backdrop-blur-xl text-xs font-medium transition-all ${s.surface}`}
           >
             <span className="flex-shrink-0">{s.icon}</span>
             <span className="flex-1 leading-snug">{t.message}</span>

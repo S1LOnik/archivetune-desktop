@@ -109,7 +109,7 @@ const DesktopWidgetTile = React.memo(function DesktopWidgetTile({
       title={`${track.title} — ${track.artist}`}
       style={glowStyle}
       data-has-glow={glowStyle ? 'true' : undefined}
-      className="home-widget-tile group min-w-0 p-2 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-left border border-outline-variant/15"
+      className="home-widget-tile group min-w-0 p-2 rounded-[14px] bg-surface-container/[0.42] hover:bg-surface-container-high/[0.68] transition-colors text-left border border-[var(--glass-edge)]"
     >
       <div className="home-widget-artwork relative aspect-square rounded-lg overflow-hidden bg-surface-container-highest">
         {track.thumbnail ? (
@@ -554,7 +554,7 @@ export default function HomePage() {
               </div>
 
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                <div className="flex items-center gap-1 bg-surface-container-high p-1 rounded-xl">
+                <div className="flex items-center gap-1 bg-surface-container-high/[0.48] border border-[var(--glass-edge)] p-1 rounded-xl">
                   {(['30', '60', '90'] as const).map((label, idx) => (
                     <button
                       key={label}
@@ -572,7 +572,7 @@ export default function HomePage() {
 
                 <button
                   onClick={() => setMixesSeed((s) => s + 1)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-xs font-semibold text-on-surface transition-colors"
                   title="Shuffle Mixes for you"
                 >
                   <Shuffle size={13} />
@@ -626,7 +626,7 @@ export default function HomePage() {
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
                 <button
                   onClick={() => setSpeedDialPage((p) => (p + 2) % 3)}
-                  className="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
+                  className="p-1.5 rounded-lg bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface transition-colors"
                   aria-label="Previous Speed dial page"
                 >
                   <ChevronLeft size={14} />
@@ -649,7 +649,7 @@ export default function HomePage() {
 
                 <button
                   onClick={() => setSpeedDialPage((p) => (p + 1) % 3)}
-                  className="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
+                  className="p-1.5 rounded-lg bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface transition-colors"
                   aria-label="Next Speed dial page"
                 >
                   <ChevronRight size={14} />
@@ -657,7 +657,7 @@ export default function HomePage() {
 
                 <button
                   onClick={() => setSpeedDialSeed((s) => s + 1)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-xs font-semibold text-on-surface transition-colors"
                   title="Re-roll Speed dial"
                 >
                   <Shuffle size={13} />
@@ -751,7 +751,7 @@ export default function HomePage() {
             className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
               selectedChip === null
                 ? 'bg-primary text-on-primary shadow-lg shadow-primary/20'
-                : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+                : 'bg-surface-container/[0.45] border border-[var(--glass-edge)] text-on-surface-variant hover:bg-surface-container-high/[0.68] hover:text-on-surface'
             }`}
           >
             All recommendations
@@ -765,7 +765,7 @@ export default function HomePage() {
                 className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
                   active
                     ? 'bg-primary text-on-primary shadow-lg shadow-primary/20'
-                    : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+                    : 'bg-surface-container/[0.45] border border-[var(--glass-edge)] text-on-surface-variant hover:bg-surface-container-high/[0.68] hover:text-on-surface'
                 }`}
               >
                 {chip.title}
@@ -884,7 +884,7 @@ export default function HomePage() {
                     const track = shelfSongs.find(song => song.id === item.id);
                     if (track) openTrackContextMenu(event, track);
                   }}
-                  className="group w-40 shrink-0 p-3 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
+                  className="group w-40 shrink-0 p-3 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] hover:bg-surface-container-high/[0.78] transition-all cursor-pointer flex flex-col gap-2"
                 >
                   <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                     {item.thumbnail ? (
@@ -921,7 +921,7 @@ export default function HomePage() {
       })}
 
       {!isLoading && !homeData?.ytmShelves?.length && !quickPicks.length && (
-        <div className="p-5 rounded-[20px] bg-surface-container text-sm text-on-surface-variant">
+        <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] text-sm text-on-surface-variant">
           {ytmConnected ? 'Failed to load YouTube Music recommendations. Refresh or reconnect your account.' : 'Connect YouTube Music in Integrations to see your recommendations.'}
         </div>
       )}
@@ -951,7 +951,7 @@ export default function HomePage() {
                 <div
                   key={mix.id}
                   onClick={() => handlePlayQueue(mix.tracks, 0)}
-                  className="group p-3.5 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col justify-between gap-3 shadow-sm"
+                  className="group p-3.5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] hover:bg-surface-container-high/[0.78] transition-all cursor-pointer flex flex-col justify-between gap-3 shadow-sm"
                 >
                   <div className="flex items-start gap-3">
                     {/* 2x2 Cover Collage */}
@@ -1040,7 +1040,7 @@ export default function HomePage() {
               <div
                 key={pl.id}
                 onClick={() => void handlePlaySpotifyPlaylist(pl)}
-                className="group w-40 shrink-0 p-3 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
+                className="group w-40 shrink-0 p-3 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] hover:bg-surface-container-high/[0.78] transition-all cursor-pointer flex flex-col gap-2"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                   {pl.thumbnail ? (
@@ -1097,7 +1097,7 @@ export default function HomePage() {
                 key={`sp-top-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(spotifyTracks, i)}
                   onContextMenu={(event) => openTrackContextMenu(event, track)}
-                className="group w-36 shrink-0 p-2.5 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all cursor-pointer flex flex-col gap-2"
+                className="group w-36 shrink-0 p-2.5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] hover:bg-surface-container-high/[0.78] transition-all cursor-pointer flex flex-col gap-2"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                   {track.thumbnail ? (
@@ -1162,7 +1162,7 @@ export default function HomePage() {
                 key={`keep-${track.id}-${i}`}
                 onClick={() => handlePlayQueue(keepListening, i)}
                   onContextMenu={(event) => openTrackContextMenu(event, track)}
-                className="group w-36 shrink-0 p-2.5 rounded-[20px] bg-surface-container hover:bg-surface-container-high transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
+                className="group w-36 shrink-0 p-2.5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] hover:bg-surface-container-high/[0.78] transition-all duration-200 cursor-pointer flex flex-col gap-2 shadow-sm"
               >
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                   {track.thumbnail ? (
@@ -1231,13 +1231,13 @@ export default function HomePage() {
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={() => navigate('/explore')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container/[0.45] hover:bg-surface-container-high/[0.68] border border-[var(--glass-edge)] text-xs font-semibold text-on-surface transition-all"
             >
               <Compass size={14} className="text-primary" /> Explore
             </button>
             <button
               onClick={() => navigate('/together')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface transition-all"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container/[0.45] hover:bg-surface-container-high/[0.68] border border-[var(--glass-edge)] text-xs font-semibold text-on-surface transition-all"
             >
               <Users size={14} className="text-primary" /> Together
             </button>
@@ -1268,7 +1268,7 @@ export default function HomePage() {
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
               showBlendControls
                 ? 'bg-primary/15 text-primary border-primary/40'
-                : 'bg-surface-container text-on-surface-variant border-outline-variant/20 hover:text-on-surface'
+                : 'bg-surface-container/[0.45] text-on-surface-variant border-[var(--glass-edge)] hover:bg-surface-container-high/[0.68] hover:text-on-surface'
             }`}
             title="Adjust Spotify / YouTube blend"
           >
@@ -1279,7 +1279,7 @@ export default function HomePage() {
 
         {/* Spotify <-> YouTube Blend Slider Popover */}
         {showBlendControls && (
-          <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30 space-y-3">
+          <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)] space-y-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-tertiary">Spotify {spotifyRatio}%</span>
               <span className="text-on-surface-variant">Source Blend Ratio</span>
@@ -1308,7 +1308,7 @@ export default function HomePage() {
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                     spotifyRatio === preset.val
                       ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                      : 'bg-surface-container-high/[0.48] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
                   {preset.label}
@@ -1326,7 +1326,7 @@ export default function HomePage() {
       {visibleSectionIds.length > 0 ? (
         visibleSectionIds.map((id) => <Fragment key={id}>{renderSection[id]()}</Fragment>)
       ) : (
-        <div className="p-8 rounded-[20px] bg-surface-container border border-outline-variant/20 text-center space-y-3">
+        <div className="p-8 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] text-center space-y-3">
           <p className="text-base font-bold text-on-surface">All sections hidden</p>
           <p className="text-xs text-on-surface-variant">
             Enable the sections you want to customize your Home screen.

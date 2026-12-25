@@ -61,7 +61,7 @@ export default function SpotifyNativeStatus({ onStatusChange }: { onStatusChange
   const canVerify = !isEnabled || !state?.connected;
 
   return (
-    <div className="p-4 rounded-2xl bg-surface-container-high/60 backdrop-blur-md space-y-3 transition-all">
+    <div className="p-4 rounded-[14px] bg-surface-container-high/[0.55] border border-[var(--glass-edge)] space-y-3 transition-all">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">

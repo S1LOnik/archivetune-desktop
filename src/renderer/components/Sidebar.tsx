@@ -115,7 +115,7 @@ export default function Sidebar() {
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="app-sidebar-compact-btn flex-1 min-w-0 flex items-center gap-2.5 pl-[10px] pr-2 py-1.5 rounded-[20px] hover:bg-surface-container-high/60 active:scale-[0.985] transition-all text-left"
+            className="app-sidebar-compact-btn flex-1 min-w-0 flex items-center gap-2.5 pl-[10px] pr-2 py-1.5 rounded-[14px] hover:bg-surface-container-high/60 active:scale-[0.985] transition-all text-left"
           >
             <div className="w-8 h-8 shrink-0 rounded-xl bg-gradient-to-br from-primary/30 to-tertiary/20 text-primary flex items-center justify-center shadow-sm">
               <Sparkles size={17} aria-hidden="true" />
@@ -134,7 +134,7 @@ export default function Sidebar() {
             className={`app-sidebar-compact-btn shrink-0 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/70 transition-all duration-200 ${
               collapsed
                 ? 'w-0 h-7 opacity-0 pointer-events-none overflow-hidden'
-                : 'w-7 h-7 opacity-80 hover:opacity-100'
+                : 'w-7 h-7 opacity-100'
             }`}
           >
             <PanelLeftClose size={15} aria-hidden="true" />
@@ -161,7 +161,7 @@ export default function Sidebar() {
             )
           }
           onBlur={hideRailTooltip}
-          className="app-sidebar-compact-btn relative w-full h-9 mb-3 rounded-[20px] bg-surface-container-high/60 hover:bg-surface-container-highest/80 cursor-pointer transition-all shadow-sm overflow-hidden"
+          className="app-sidebar-compact-btn relative w-full h-9 mb-3 rounded-[14px] bg-surface-container-high/60 hover:bg-surface-container-highest/80 cursor-pointer transition-all shadow-sm overflow-hidden"
           aria-label="Music service connections"
         >
           {/* Expanded layout */}
@@ -271,7 +271,7 @@ export default function Sidebar() {
                 onMouseLeave={hideRailTooltip}
                 onFocus={(e) => showRailTooltip(e, label)}
                 onBlur={hideRailTooltip}
-                className={`relative w-full flex items-center justify-between pl-[17px] pr-3 py-2.5 rounded-[20px] text-sm font-semibold transition-all duration-150 overflow-hidden ${
+                className={`relative w-full flex items-center justify-between pl-[17px] pr-3 py-2.5 rounded-[14px] text-sm font-semibold transition-all duration-150 overflow-hidden ${
                   active
                     ? 'bg-primary/15 text-primary shadow-sm'
                     : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/60'
@@ -281,7 +281,7 @@ export default function Sidebar() {
                   <Icon
                     size={18}
                     strokeWidth={active ? 2.5 : 2}
-                    className={`shrink-0 ${active ? 'text-primary' : 'opacity-75'}`}
+                    className={`shrink-0 ${active ? 'text-primary' : ''}`}
                     aria-hidden="true"
                   />
                   <span className="app-sidebar-label">{label}</span>
@@ -337,7 +337,7 @@ export default function Sidebar() {
             onBlur={hideRailTooltip}
             aria-label={`Queue (${queueLen} tracks)`}
             aria-expanded={queueDrawerOpen}
-            className={`relative w-full flex items-center justify-between pl-[17px] pr-3 py-2.5 rounded-[20px] text-xs font-semibold transition-all shadow-sm overflow-hidden ${
+            className={`relative w-full flex items-center justify-between pl-[17px] pr-3 py-2.5 rounded-[14px] text-xs font-semibold transition-all shadow-sm overflow-hidden ${
               queueDrawerOpen
                 ? 'bg-primary text-on-primary'
                 : 'bg-surface-container-high/80 text-on-surface hover:bg-surface-container-highest'
@@ -380,7 +380,7 @@ export default function Sidebar() {
           <div
             role="tooltip"
             style={{ top: tooltip.top, left: tooltip.left }}
-            className="fixed -translate-y-1/2 z-[120] pointer-events-none px-2.5 py-1.5 rounded-xl bg-surface-container-highest/95 backdrop-blur-md text-on-surface border border-outline-variant/50 shadow-lg flex flex-col"
+            className="fixed -translate-y-1/2 z-[120] pointer-events-none px-2.5 py-1.5 text-on-surface flex flex-col"
           >
             <span className="text-xs font-semibold leading-tight whitespace-nowrap">
               {tooltip.label}

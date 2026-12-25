@@ -255,7 +255,7 @@ export default function StatsPage() {
         <>
           {/* Overview Cards */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Clock size={14} className="text-primary" />
                 Total Listening Time
@@ -265,7 +265,7 @@ export default function StatsPage() {
               </div>
             </div>
 
-            <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Music2 size={14} className="text-primary" />
                 Total Plays
@@ -273,7 +273,7 @@ export default function StatsPage() {
               <div className="text-2xl font-bold text-on-surface">{summary.totalEvents}</div>
             </div>
 
-            <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Monitor size={14} className="text-primary" />
                 Desktop Plays
@@ -281,7 +281,7 @@ export default function StatsPage() {
               <div className="text-2xl font-bold text-on-surface">{summary.desktopEvents}</div>
             </div>
 
-            <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Smartphone size={14} className="text-tertiary" />
                 Phone Plays
@@ -289,7 +289,7 @@ export default function StatsPage() {
               <div className="text-2xl font-bold text-on-surface">{summary.androidEvents}</div>
             </div>
 
-            <div className="bg-surface-container rounded-[20px] p-4 border border-outline-variant/30">
+            <div className="bg-surface-container/[0.55] rounded-[14px] p-4 border border-[var(--glass-edge)]">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant mb-1">
                 <Globe size={14} className="text-secondary" />
                 Remote (Spotify + YT)
@@ -303,7 +303,7 @@ export default function StatsPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Top Tracks */}
-            <section className="bg-surface-container rounded-[20px] p-5 border border-outline-variant/30 space-y-3">
+            <section className="bg-surface-container/[0.55] rounded-[14px] p-5 border border-[var(--glass-edge)] space-y-3">
               <h2 className="text-base font-semibold text-on-surface flex items-center gap-2">
                 <Disc3 size={18} className="text-primary" />
                 Top Tracks
@@ -411,7 +411,7 @@ export default function StatsPage() {
             </section>
 
             {/* Top Artists */}
-            <section className="bg-surface-container rounded-[20px] p-5 border border-outline-variant/30 space-y-3">
+            <section className="bg-surface-container/[0.55] rounded-[14px] p-5 border border-[var(--glass-edge)] space-y-3">
               <h2 className="text-base font-semibold text-on-surface flex items-center gap-2">
                 <User size={18} className="text-primary" />
                 Top Artists
@@ -462,7 +462,7 @@ export default function StatsPage() {
           </div>
 
           {/* Recent Plays */}
-          <section className="bg-surface-container rounded-[20px] p-5 border border-outline-variant/30 space-y-3">
+          <section className="bg-surface-container/[0.55] rounded-[14px] p-5 border border-[var(--glass-edge)] space-y-3">
             <h2 className="text-base font-semibold text-on-surface">Recent Plays</h2>
             {summary.recentEvents.length === 0 ? (
               <p className="text-sm text-on-surface-variant py-4 text-center">No recent plays yet.</p>
@@ -578,13 +578,13 @@ export default function StatsPage() {
         <>
           {/* KPI Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-5 rounded-[20px] bg-gradient-to-br from-primary/25 to-surface-container">
+            <div className="p-5 rounded-[14px] bg-gradient-to-br from-primary/25 to-surface-container/[0.55] border border-[var(--glass-edge)]">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
                 <Flame size={14} className="text-primary" /> Total Plays
               </div>
               <div className="text-3xl font-black text-on-surface mt-1">{localStats?.totalPlays || 0}</div>
             </div>
-            <div className="p-5 rounded-[20px] bg-surface-container">
+            <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)]">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
                 <Clock size={14} className="text-primary" /> Listening Time
               </div>
@@ -592,7 +592,7 @@ export default function StatsPage() {
                 {totalMins >= 60 ? `${Math.floor(totalMins / 60)}h ${totalMins % 60}m` : `${totalMins}m`}
               </div>
             </div>
-            <div className="p-5 rounded-[20px] bg-surface-container">
+            <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)]">
               <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
                 <Trophy size={14} className="text-tertiary" /> Top Artist
               </div>
@@ -603,7 +603,7 @@ export default function StatsPage() {
           </div>
 
           {/* Hourly Heatmap */}
-          <section className="p-5 rounded-[20px] bg-surface-container space-y-3">
+          <section className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-3">
             <h2 className="text-sm font-bold text-on-surface">Hourly Activity</h2>
             <div className="flex items-end gap-1.5 h-32 pt-4">
               {hourly.map((val, hour) => {
@@ -623,7 +623,7 @@ export default function StatsPage() {
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <section className="p-5 rounded-[20px] bg-surface-container space-y-3">
+            <section className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-3">
               <h2 className="text-base font-bold text-on-surface">Top Tracks</h2>
               {localTopTracks.length === 0 ? (
                 <p className="text-xs text-on-surface-variant">Listen to a few tracks to see your top picks.</p>
@@ -657,7 +657,7 @@ export default function StatsPage() {
               )}
             </section>
 
-            <section className="p-5 rounded-[20px] bg-surface-container space-y-3">
+            <section className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-3">
               <h2 className="text-base font-bold text-on-surface">Top Artists</h2>
               {localTopArtists.length === 0 ? (
                 <p className="text-xs text-on-surface-variant">Not enough data yet.</p>

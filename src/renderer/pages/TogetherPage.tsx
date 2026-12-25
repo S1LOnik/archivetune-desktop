@@ -54,7 +54,7 @@ export default function TogetherPage() {
 
       {together.role === 'idle' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div className="p-5 rounded-3xl bg-surface-container   space-y-4">
+          <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4">
             <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <Radio size={17} className="text-primary" /> Create Room
             </h2>
@@ -81,7 +81,7 @@ export default function TogetherPage() {
             </div>
           </div>
 
-          <div className="p-5 rounded-3xl bg-surface-container   space-y-4">
+          <div className="p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4">
             <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <Link2 size={17} className="text-primary" /> Join a Friend (Guest)
             </h2>
@@ -109,7 +109,7 @@ export default function TogetherPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="lg:col-span-1 p-5 rounded-3xl bg-surface-container   space-y-4">
+          <div className="lg:col-span-1 p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4">
             <div className="flex items-center justify-between">
               <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold uppercase">
                 {together.role} • {together.roomCode}
@@ -156,7 +156,7 @@ export default function TogetherPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-2 p-5 rounded-3xl bg-surface-container   flex flex-col h-[420px]">
+          <div className="lg:col-span-2 p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] flex flex-col h-[420px]">
             <h3 className="text-sm font-bold text-on-surface mb-3">Room Chat</h3>
             <div className="flex-1 overflow-y-auto space-y-2 pr-2">
               {together.chat.length === 0 ? (

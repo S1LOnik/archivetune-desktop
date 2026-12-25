@@ -42,7 +42,7 @@ export default function OfflineLibrary({ query }: { query: string }) {
     finally { setBusy(null); }
   };
   return <section className="space-y-5">
-    <div className="flex items-center justify-between gap-4 p-5 rounded-3xl bg-surface-container">
+    <div className="flex items-center justify-between gap-4 p-5 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)]">
       <div><h2 className="font-bold flex items-center gap-2"><HardDrive size={18} /> Saved on Device</h2>
         <p className="text-xs text-on-surface-variant mt-2">{entries.length} {entries.length === 1 ? 'track' : 'tracks'} · {(entries.reduce((sum, e) => sum + e.bytes, 0) / 1024 / 1024).toFixed(1)} MB · available offline</p>
       </div>

@@ -74,7 +74,7 @@ export default function RecognitionPage() {
       </div>
 
       {/* Radar Action Panel */}
-      <div className="p-8 rounded-3xl bg-surface-container   flex flex-col items-center text-center space-y-5">
+      <div className="p-8 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] flex flex-col items-center text-center space-y-5">
         <button
           onClick={() => void handleRecognizeLive('system')}
           disabled={Boolean(listening)}

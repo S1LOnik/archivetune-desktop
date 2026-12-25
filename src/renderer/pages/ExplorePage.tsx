@@ -126,7 +126,7 @@ export default function ExplorePage() {
 
       {/* YTM charts */}
       <div className="grid grid-cols-1 gap-6">
-        <section className="bg-surface-container rounded-3xl p-4 space-y-2">
+        <section className="bg-surface-container/[0.55] border border-[var(--glass-edge)] rounded-[14px] p-4 space-y-2">
           <div className="flex items-center justify-between px-2 pb-1">
             <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <Flame size={17} className="text-red-400" /> YouTube Music Global Charts

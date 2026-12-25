@@ -521,7 +521,7 @@ export default function NowPlayingSidePanel() {
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold transition hover:brightness-110 max-w-[210px] ${
                       isLosslessActive
                         ? 'bg-emerald-500/18 text-emerald-300'
-                        : 'bg-surface-container-high text-primary'
+                        : 'bg-surface-container-high/[0.55] text-primary border border-[var(--glass-edge)]'
                     }`}
                   >
                     <ArrowLeftRight size={10} className="shrink-0" aria-hidden="true" />
@@ -542,7 +542,7 @@ export default function NowPlayingSidePanel() {
               <div
                 role="tablist"
                 aria-label="Now Playing views"
-                className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-surface-container-high/75 border border-outline-variant/35"
+                className="grid grid-cols-3 gap-1 p-1 rounded-[14px] bg-surface-container-high/[0.35] border border-[var(--glass-edge)]"
               >
                 {(
                   [
@@ -559,7 +559,7 @@ export default function NowPlayingSidePanel() {
                       role="tab"
                       aria-selected={selected}
                       onClick={() => setManualTab(tab.id)}
-                      className={`py-1.5 px-2 rounded-xl text-[11px] font-semibold transition-all ${
+                      className={`py-1.5 px-2 rounded-[10px] text-[11px] font-semibold transition-all ${
                         selected
                           ? 'bg-primary/18 text-primary shadow-sm'
                           : 'text-on-surface-variant hover:text-on-surface'
@@ -575,7 +575,7 @@ export default function NowPlayingSidePanel() {
             {/* Tab Content Area */}
             <div className="flex-1 min-h-0 flex flex-col px-4 pb-3">
               {activeTab === 'lyrics' && (
-                <div className="relative flex-1 min-h-0 flex flex-col rounded-2xl bg-surface-container/70 border border-outline-variant/30 overflow-clip">
+                <div className="relative flex-1 min-h-0 flex flex-col rounded-[14px] bg-surface-container/[0.28] border border-[var(--glass-edge)] overflow-clip">
                   {userScrolledLyrics && synced.length > 0 && (
                     <div className="absolute bottom-2.5 inset-x-0 flex justify-center z-10 pointer-events-none">
                       <button
@@ -725,7 +725,7 @@ export default function NowPlayingSidePanel() {
                         <button
                           type="button"
                           onClick={() => setManualTab('upnext')}
-                          className="mt-3 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-[11px] font-semibold text-primary transition"
+                          className="mt-3 px-3 py-1.5 rounded-[10px] bg-surface-container-high/[0.55] hover:bg-surface-container-highest/[0.78] border border-[var(--glass-edge)] text-[11px] font-semibold text-primary transition"
                         >
                           View Up Next
                         </button>
@@ -736,7 +736,7 @@ export default function NowPlayingSidePanel() {
               )}
 
               {activeTab === 'upnext' && (
-                <div className="flex-1 min-h-0 flex flex-col rounded-2xl bg-surface-container/70 border border-outline-variant/30 overflow-clip">
+                <div className="flex-1 min-h-0 flex flex-col rounded-[14px] bg-surface-container/[0.28] border border-[var(--glass-edge)] overflow-clip">
                   <div className="px-3.5 py-2.5 border-b border-outline-variant/25 flex items-center justify-between shrink-0">
                     <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
                       Next in Queue ({upcomingTracks.length})
@@ -819,7 +819,7 @@ export default function NowPlayingSidePanel() {
               )}
 
               {activeTab === 'details' && (
-                <div className="flex-1 min-h-0 overflow-y-auto rounded-2xl bg-surface-container/70 border border-outline-variant/30 p-3.5 space-y-3">
+                <div className="flex-1 min-h-0 overflow-y-auto rounded-[14px] bg-surface-container/[0.28] border border-[var(--glass-edge)] p-3.5 space-y-3">
                   {displayTrack.album && (
                     <div>
                       <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
@@ -842,7 +842,7 @@ export default function NowPlayingSidePanel() {
                   )}
 
                   <div className="grid grid-cols-2 gap-2.5">
-                    <div className="p-2.5 rounded-xl bg-surface-container-high/55">
+                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)]">
                       <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
                         Duration
                       </p>
@@ -850,7 +850,7 @@ export default function NowPlayingSidePanel() {
                         {formatTime(effectiveDuration)}
                       </p>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-surface-container-high/55">
+                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)]">
                       <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
                         Source
                       </p>
@@ -864,7 +864,7 @@ export default function NowPlayingSidePanel() {
                     displayTrack.bitrate ||
                     displayTrack.sampleRate ||
                     displayTrack.bitDepth) && (
-                    <div className="p-2.5 rounded-xl bg-surface-container-high/55 space-y-1">
+                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)] space-y-1">
                       <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
                         Audio Format
                       </p>
@@ -884,7 +884,7 @@ export default function NowPlayingSidePanel() {
                   )}
 
                   {displayTrack.isrc && (
-                    <div className="p-2.5 rounded-xl bg-surface-container-high/55">
+                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)]">
                       <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
                         ISRC
                       </p>
@@ -906,7 +906,7 @@ export default function NowPlayingSidePanel() {
                       <button
                         type="button"
                         onClick={() => setSourceSwitcherTrack(currentTrack)}
-                        className="py-2 px-3 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface text-xs font-semibold transition"
+                        className="py-2 px-3 rounded-[10px] bg-surface-container-high/[0.55] hover:bg-surface-container-highest/[0.78] border border-[var(--glass-edge)] text-on-surface text-xs font-semibold transition"
                       >
                         Switch Source
                       </button>

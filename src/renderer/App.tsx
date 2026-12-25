@@ -236,7 +236,6 @@ function AppContent() {
 
   return (
     <div className="app-shell relative isolate flex flex-col h-full text-on-surface overflow-hidden select-none">
-      <AppAmbientLight />
       {/* Custom Titlebar */}
       <TitleBar />
 
@@ -245,7 +244,9 @@ function AppContent() {
         <Sidebar />
 
         {/* Main Content Area */}
-        <main ref={mainRef} className="app-content flex-1 overflow-y-auto overflow-x-hidden relative">
+        <div className="app-content-wrap relative flex-1 min-w-0 overflow-hidden">
+          <AppAmbientLight />
+          <main ref={mainRef} className="app-content w-full h-full overflow-y-auto overflow-x-hidden relative">
           <motion.div
             key={location.pathname}
             initial={reducedMotion ? false : { opacity: 0, y: 8 }}
@@ -271,7 +272,8 @@ function AppContent() {
             </Routes>
             </RouteErrorBoundary>
           </motion.div>
-        </main>
+          </main>
+        </div>
 
         {/* Right Now Playing Side Panel */}
         <NowPlayingSidePanel />
