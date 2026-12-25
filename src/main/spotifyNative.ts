@@ -12,7 +12,12 @@ let requestId = 0;
 let cooldownUntil = 0;
 let lastError = '';
 let connected = false;
+let warmedUp = false;
 let bridgeRevision = 0;
+const NATIVE_URL_CACHE_TTL_MS = 4 * 60 * 1000;
+const NATIVE_ERROR_CACHE_TTL_MS = 60 * 1000;
+const nativeUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const nativeTrackErrorCache = new Map<string, { code: string; expiresAt: number }>();
 type SpotifyCredentials = { token: string };
 type BridgeResponse = { protocol: number; ok: boolean; code?: string; url?: string; codec?: string; bitrate?: number };
 let nativeQueue: Promise<void> = Promise.resolve();
@@ -41,6 +46,9 @@ export function shutdownNativeSpotify(): void {
   const current = child;
   child = null;
   connected = false;
+  warmedUp = false;
+  nativeUrlCache.clear();
+  nativeTrackErrorCache.clear();
   current?.kill('SIGKILL');
   for (const request of pending.values()) {
     clearTimeout(request.timer);
@@ -108,6 +116,7 @@ export function resetNativeSpotifyAccount(): void {
 
 export function playbackAuthorizationMissing(): void {
   connected = false;
+  warmedUp = false;
   lastError = errors.SignIn;
 }
 
@@ -117,6 +126,10 @@ export function nativeSpotifyNeedsLogin(): boolean {
 
 export function isNativeSpotifyConnected(): boolean {
   return connected;
+}
+
+export function getNativeSpotifyLastError(): string {
+  return lastError;
 }
 
 export function spotifyTrackId(value?: string): string | undefined {
@@ -143,7 +156,7 @@ function requestNative(
         lastError = errors.Timeout;
         cooldownUntil = Date.now() + 10000;
         shutdownNativeSpotify();
-      }, 12000);
+      }, 4500);
       pending.set(number, { resolve, timer, signal: options.signal });
       proc.stdin!.write(JSON.stringify({ ...payload, requestId: number, token: credentials.token }) + '\n', (error) => {
         if (error && child === proc) shutdownNativeSpotify();
@@ -191,15 +204,41 @@ export async function resolveNativeSpotify(
   const clean = spotifyTrackId(id);
   if (!clean || !credentials) return null;
   if (!credentials.token) return null;
+  const now = Date.now();
+  if (!manual) {
+    const cachedErr = nativeTrackErrorCache.get(clean);
+    if (cachedErr && cachedErr.expiresAt > now) {
+      lastError = errors[cachedErr.code] || lastError;
+      return null;
+    }
+    const cachedUrl = nativeUrlCache.get(clean);
+    if (cachedUrl && cachedUrl.expiresAt > now) {
+      connected = true;
+      return { url: cachedUrl.url, codec: 'vorbis', qualityLabel: 'Spotify Vorbis 320 kbps', lossless: false, actualSource: 'spotify' };
+    }
+  } else {
+    nativeTrackErrorCache.delete(clean);
+  }
   const revision = bridgeRevision;
   const result = await requestNative({ uri: `spotify:track:${clean}` }, credentials, { manual, signal });
-  if (!result?.ok || revision !== bridgeRevision || signal?.aborted) return null;
+  if (revision !== bridgeRevision || signal?.aborted) return null;
+  if (!result?.ok) {
+    if (result?.code === 'TrackUnavailable' || result?.code === 'VorbisUnavailable' || result?.code === 'AudioKeyDenied') {
+      if (nativeTrackErrorCache.size >= 64) nativeTrackErrorCache.delete(nativeTrackErrorCache.keys().next().value!);
+      nativeTrackErrorCache.set(clean, { code: result.code, expiresAt: Date.now() + NATIVE_ERROR_CACHE_TTL_MS });
+    }
+    return null;
+  }
   if (result.codec !== 'vorbis' || result.bitrate !== 320 ||
       !result.url || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.url)) {
     lastError = 'The Spotify audio engine returned an invalid Vorbis stream.';
     return null;
   }
   connected = true;
+  warmedUp = true;
+  nativeTrackErrorCache.delete(clean);
+  if (nativeUrlCache.size >= 64) nativeUrlCache.delete(nativeUrlCache.keys().next().value!);
+  nativeUrlCache.set(clean, { url: result.url, expiresAt: Date.now() + NATIVE_URL_CACHE_TTL_MS });
   return { url: result.url, codec: 'vorbis', qualityLabel: 'Spotify Vorbis 320 kbps', lossless: false, actualSource: 'spotify' };
 }
 
@@ -213,12 +252,14 @@ export function setupNativeSpotifyIPC(credentials: (interactive?: boolean) => Pr
         return;
       }
       // A warmup checks Login5. Only opening a verified track sets connected.
-      await requestNative({ warmup: true }, auth);
+      const res = await requestNative({ warmup: true }, auth);
+      if (res?.ok && revision === bridgeRevision) warmedUp = true;
     }).catch(() => {});
   }
   ipcMain.handle('spotify:nativeStatus', () => ({
     enabled: getDb().settings.nativeSpotifyEnabled ?? false,
     connected,
+    warmedUp,
     needsLogin: nativeSpotifyNeedsLogin(),
     lastError,
     bundled: isNativeSpotifyBundled(),

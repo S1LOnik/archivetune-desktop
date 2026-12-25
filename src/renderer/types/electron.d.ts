@@ -507,7 +507,7 @@ declare global {
       spotify: {
         nativeConnect: () => Promise<{ok:boolean;error?:string}>;
         nativeDisable: () => Promise<{ok:boolean}>;
-        nativeStatus: () => Promise<{ enabled: boolean; connected: boolean; needsLogin: boolean; lastError: string; bundled: boolean }>;
+        nativeStatus: () => Promise<{ enabled: boolean; connected: boolean; warmedUp?: boolean; needsLogin: boolean; lastError: string; bundled: boolean }>;
         getStatus: () => Promise<{ connected: boolean; user?: any }>;
         login: () => Promise<{ ok: boolean; user?: any; error?: string }>;
         connectManual: (spDc: string) => Promise<{ ok: boolean; user?: any; error?: string }>;

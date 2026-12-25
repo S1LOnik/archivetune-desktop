@@ -470,5 +470,140 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
     settings.preferredAudioSource = 'spotify';
   }
 
+  // Round 3 regressions: native Spotify priority, no canonical lossless duplicates, hanging lossless timeout, prebuffer cache reuse
+  {
+    const { invalidateUniversalResolutionCache } = require('../dist/main/providers.js');
+    const origNativeR3 = native.resolveNativeSpotify;
+    const origYtSongsR3 = youtube.ytmusicSearchSongs;
+    const origYtVideosR3 = youtube.ytmusicSearchVideos;
+    const origYtStreamR3 = youtube.ytmusicGetStreamUrl;
+    const origRequestR3 = https.request;
+    const origSpotifyCandidatesR3 = spotify.spotifySearchCandidates;
+    const prevSettings = { ...settings, enabledSources: { ...settings.enabledSources }, sourceOrder: [...settings.sourceOrder] };
+
+    try {
+      invalidateUniversalResolutionCache();
+
+      // 1. Spotify-origin with nativeSpotifyEnabled=true & auto mode (no autoUpgradeLossless) hits native Spotify FIRST without hitting lossless
+      settings.nativeSpotifyEnabled = true;
+      settings.preferredAudioSource = 'auto';
+      settings.autoUpgradeLossless = false;
+      settings.enabledSources = { ...settings.enabledSources, spotify: true, qobuz: true, tidal: true, deezer: true, youtube: true };
+      settings.sourceOrder = ['tidal', 'qobuz', 'deezer', 'jiosaavn', 'youtube', 'soundcloud', 'apple', 'spotify'];
+
+      const spTrackR3 = {
+        id: 'spotify:track:7ouMYWpwJ422jRcDASZB7P',
+        title: 'Knights of Cydonia',
+        artist: 'Muse',
+        duration: 366,
+        source: 'spotify',
+      };
+      const orderR3 = [];
+      https.request = (url, _options, callback) => {
+        orderR3.push(`http:${url.hostname}`);
+        const req = new EventEmitter();
+        req.setTimeout = () => req;
+        req.destroy = () => {};
+        req.end = () => {
+          const response = Readable.from([Buffer.from('{}')]);
+          response.statusCode = 404;
+          callback(response);
+        };
+        return req;
+      };
+      native.resolveNativeSpotify = async (id) => {
+        orderR3.push(`native:${id}`);
+        return { url: 'http://127.0.0.1:4567/11111111-1111-1111-1111-111111111111', qualityLabel: 'Spotify Vorbis 320 kbps', codec: 'vorbis', lossless: false, actualSource: 'spotify' };
+      };
+      youtube.ytmusicSearchSongs = async () => { orderR3.push('yt:search'); return []; };
+      youtube.ytmusicSearchVideos = async () => [];
+      spotify.spotifySearchCandidates = async () => [];
+
+      const spResR3 = await resolveUniversalStream(spTrackR3, undefined, [], { priority: 'playback' });
+      assert.equal(spResR3.actualSource, 'spotify', 'Spotify-origin with native enabled must resolve via native Spotify');
+      assert.equal(orderR3[0], 'native:7ouMYWpwJ422jRcDASZB7P', 'Native Spotify must be called first');
+      assert.ok(!orderR3.some(x => x.startsWith('http:')), 'Lossless HTTP endpoints must not be hit when autoUpgradeLossless is off');
+
+      // 2. YouTube track with autoUpgradeLossless=true calls each lossless provider AT MOST once (no canonical retries)
+      invalidateUniversalResolutionCache();
+      settings.autoUpgradeLossless = true;
+      settings.tidalQuality = 'LOSSLESS';
+      settings.qobuzQuality = 'LOSSLESS';
+      settings.deezerQuality = 'FLAC';
+      const losslessHits = new Map();
+      const ytTrackR3 = { id: 'dQw4w9WgXcQ', title: 'Fast Track', artist: 'Test Artist', duration: 200, source: 'youtube' };
+      https.request = (url, _options, callback) => {
+        const host = url.hostname;
+        losslessHits.set(host, (losslessHits.get(host) || 0) + 1);
+        const req = new EventEmitter();
+        req.setTimeout = () => req;
+        req.destroy = () => {};
+        req.end = () => {
+          const response = Readable.from([Buffer.from('{}')]);
+          response.statusCode = 200;
+          callback(response);
+        };
+        return req;
+      };
+      youtube.ytmusicGetStreamUrl = async (id) => `https://example.invalid/yt/${id}.m4a`;
+      native.resolveNativeSpotify = async () => null;
+
+      const ytResR3 = await resolveUniversalStream(ytTrackR3, undefined, [], { priority: 'playback' });
+      assert.equal(ytResR3.actualSource, 'youtube');
+      for (const [host, count] of losslessHits.entries()) {
+        assert.ok(count <= 1, `Lossless host ${host} must be called at most once during playback (got ${count})`);
+      }
+
+      // 3. Hanging lossless endpoints do not block YouTube longer than ~2.2s
+      invalidateUniversalResolutionCache();
+      const ytHangTrack = { id: 'abcdefghijK', title: 'Hang Test', artist: 'Test Artist', duration: 180, source: 'youtube' };
+      https.request = (_url, options) => {
+        const req = new EventEmitter();
+        req.setTimeout = () => req;
+        req.destroy = () => {};
+        req.end = () => {};
+        if (options?.signal) {
+          options.signal.addEventListener('abort', () => req.emit('error', new Error('aborted')), { once: true });
+        }
+        return req;
+      };
+      const t0 = Date.now();
+      const hangRes = await resolveUniversalStream(ytHangTrack, undefined, [], { priority: 'playback' });
+      const elapsed = Date.now() - t0;
+      assert.equal(hangRes.actualSource, 'youtube');
+      assert.ok(elapsed < 2200, `Hanging lossless endpoints blocked YouTube for ${elapsed}ms (expected < 2200ms)`);
+
+      // 4. Prebuffer caches result (including native Spotify) and next playback reuses it without re-opening
+      invalidateUniversalResolutionCache();
+      settings.autoUpgradeLossless = false;
+      let nativeOpenCount = 0;
+      const prebufTrack = {
+        id: 'spotify:track:35SRuRfp5BvD1yArmXKNHO',
+        title: 'Prebuffer Test',
+        artist: 'Test Artist',
+        duration: 210,
+        source: 'spotify',
+      };
+      native.resolveNativeSpotify = async () => {
+        ++nativeOpenCount;
+        return { url: 'http://127.0.0.1:4567/22222222-2222-2222-2222-222222222222', qualityLabel: 'Spotify Vorbis 320 kbps', codec: 'vorbis', lossless: false, actualSource: 'spotify' };
+      };
+      const prebufRes = await resolveUniversalStream(prebufTrack, undefined, [], { priority: 'prebuffer' });
+      assert.equal(prebufRes.actualSource, 'spotify');
+      assert.equal(nativeOpenCount, 1);
+      const playbackFromCache = await resolveUniversalStream(prebufTrack, undefined, [], { priority: 'playback' });
+      assert.equal(playbackFromCache.streamUrl, prebufRes.streamUrl);
+      assert.equal(nativeOpenCount, 1, 'Playback after prebuffer must reuse cached native Spotify result');
+    } finally {
+      Object.assign(settings, prevSettings);
+      native.resolveNativeSpotify = origNativeR3;
+      youtube.ytmusicSearchSongs = origYtSongsR3;
+      youtube.ytmusicSearchVideos = origYtVideosR3;
+      youtube.ytmusicGetStreamUrl = origYtStreamR3;
+      https.request = origRequestR3;
+      spotify.spotifySearchCandidates = origSpotifyCandidatesR3;
+    }
+  }
+
   console.log('Source routing: recording checks, FLAC/native/YouTube/SoundCloud URN priority, and native download fallback passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -492,11 +492,12 @@ const spotifyRecordingCache = new Map<string, { value: { title: string; artist: 
 export async function getSpotifyTrackRecording(id: string, signal?: AbortSignal): Promise<{
   title: string; artist: string; duration: number; isrc?: string;
 } | null> {
-  const token = await getValidSpotifyTokenOrNull();
-  if (!token || signal?.aborted || !/^[A-Za-z0-9]{22}$/.test(id)) return null;
+  if (signal?.aborted || !/^[A-Za-z0-9]{22}$/.test(id)) return null;
   const cached = spotifyRecordingCache.get(id);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
   if (isSpotifyRestInCooldown()) return null;
+  const token = await getValidSpotifyTokenOrNull();
+  if (!token || signal?.aborted) return null;
   try {
     const response = await fetch(`https://api.spotify.com/v1/tracks/${id}`, {
       headers: { Authorization: `Bearer ${token}` },

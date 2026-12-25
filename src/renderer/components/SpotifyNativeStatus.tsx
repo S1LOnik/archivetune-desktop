@@ -5,6 +5,7 @@ export default function SpotifyNativeStatus({ onStatusChange }: { onStatusChange
   const [state, setState] = useState<{
     enabled: boolean;
     connected: boolean;
+    warmedUp?: boolean;
     needsLogin: boolean;
     lastError: string;
     bundled: boolean;
@@ -76,7 +77,7 @@ export default function SpotifyNativeStatus({ onStatusChange }: { onStatusChange
                 </span>
               ) : (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
-                  {isEnabled ? state?.needsLogin ? 'Sign in again' : 'Waiting for audio' : 'Disabled'}
+                  {isEnabled ? state?.needsLogin ? 'Sign in again' : state?.warmedUp ? 'Authorized' : 'Waiting for audio' : 'Disabled'}
                 </span>
               )}
             </h4>

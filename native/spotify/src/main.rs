@@ -72,7 +72,7 @@ impl Engine {
             None,
         );
         match timeout(
-            Duration::from_secs(6),
+            Duration::from_secs(4),
             session.connect(Credentials::with_access_token(token), false),
         )
         .await
@@ -286,7 +286,7 @@ async fn main() -> io::Result<()> {
         let Ok(request) = serde_json::from_str::<Request>(&line) else {
             continue;
         };
-        let result = timeout(Duration::from_secs(11), engine.open(&request))
+        let result = timeout(Duration::from_secs(5), engine.open(&request))
             .await
             .unwrap_or(Err("Timeout"));
         let response = reply(

@@ -25,7 +25,7 @@ import {
   auditTrackAcousticQuality,
 } from './automix';
 import { getDb, updateSettings } from './db';
-import { resolveUniversalStream, cancelPlaybackResolution, cancelPrebufferResolution } from './providers';
+import { resolveUniversalStream, cancelPlaybackResolution, cancelPrebufferResolution, invalidateUniversalResolutionCache } from './providers';
 import { STREAM_USER_AGENT, ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
 import { setupOfflineIPC } from './offline';
@@ -695,7 +695,8 @@ class DualDeckMpvPlayer {
 
       let active = this.getActiveDeck();
       const standby = this.getStandbyDeck();
-      const prepared = standby.prepared && standby.currentTrackId === meta.id && standby.currentUrl === url;
+      const prepared = standby.prepared && standby.currentTrackId === meta.id &&
+        (standby.currentUrl === url || meta.source === 'spotify');
       if (prepared) {
         await this.sendDeckCommand(active, ['stop']);
         if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
@@ -785,6 +786,7 @@ class DualDeckMpvPlayer {
         const cache = getWarmedStreamCache();
         const key = { id: meta.id, source: meta.originalSource || meta.source };
         if (cache.get(key)?.result.streamUrl === url) cache.delete(key);
+        invalidateUniversalResolutionCache({ id: meta.id, spotifyId: meta.spotifyId }, url);
         const failedDeck = this.getActiveDeck();
         failedDeck.paused = true;
         if (meta.source === 'youtube') ytmusicInvalidateStreamCache(playingVideoId(meta) ?? meta.id, url);
