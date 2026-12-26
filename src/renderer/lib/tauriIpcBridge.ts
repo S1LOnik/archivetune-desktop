@@ -8,6 +8,8 @@
  * is a strict no-op.
  */
 
+import type { LyricsFetchResult } from '../types/electron';
+
 interface TauriEventPayload<T = unknown> {
   event: string;
   id: number;
@@ -352,7 +354,7 @@ export function createTauriElectronAPI(): Window['electronAPI'] {
       get: (title, artist, duration, trackId, spotifyId, isrc, preview) => {
         const id = preview ? crypto.randomUUID() : undefined;
         const unsubscribe = preview && id ? subscribeEvent(`lyrics:preview:${id}`, preview) : undefined;
-        return invokeChannel('lyrics:get', title, artist, duration, trackId, spotifyId, isrc, id).finally(
+        return invokeChannel<LyricsFetchResult>('lyrics:get', title, artist, duration, trackId, spotifyId, isrc, id).finally(
           () => unsubscribe?.(),
         );
       },

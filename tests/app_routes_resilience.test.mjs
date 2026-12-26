@@ -60,14 +60,10 @@ function findElements(node, predicate, acc = []) {
   return acc;
 }
 
-test('App.tsx eliminates React.lazy across all routes and wraps Routes in RouteErrorBoundary', () => {
+test('App.tsx lazy-loads secondary routes inside Suspense and wraps Routes in RouteErrorBoundary', () => {
   const appSource = fs.readFileSync(path.join(ROOT, 'src/renderer/App.tsx'), 'utf8');
 
-  assert.equal(/\bReact\.lazy\s*\(/.test(appSource), false, 'React.lazy must not exist in App.tsx');
-  assert.equal(/\blazy\s*\(/.test(appSource), false, 'lazy() must not exist in App.tsx');
-  assert.equal(/<Suspense\b/.test(appSource), false, 'Suspense route wrapper must be removed from App.tsx');
-
-  const staticPages = [
+  const lazyPages = [
     'ExplorePage',
     'AlbumPage',
     'ArtistPage',
@@ -79,29 +75,19 @@ test('App.tsx eliminates React.lazy across all routes and wraps Routes in RouteE
     'StatsPage',
     'SettingsPage',
   ];
-  for (const page of staticPages) {
+  for (const page of lazyPages) {
     assert.match(
       appSource,
-      new RegExp(`import\\s+${page}\\s+from\\s+['"]\\./pages/${page}['"]`),
-      `${page} must be statically imported`,
+      new RegExp(`const\\s+${page}\\s*=\\s*lazy\\(\\s*\\(\\)\\s*=>\\s*import\\(['"]\\./pages/${page}['"]\\)\\s*\\)`),
+      `${page} must be lazy-loaded`,
     );
   }
 
   assert.match(
     appSource,
-    /<RouteErrorBoundary\b[^>]*resetKey=\{location\.pathname\}[^>]*>[\s\S]*?<Routes\b[\s\S]*?<\/Routes>[\s\S]*?<\/RouteErrorBoundary>/,
-    'Routes must be mounted inside RouteErrorBoundary with resetKey={location.pathname}',
+    /<RouteErrorBoundary\b[^>]*resetKey=\{location\.pathname\}[^>]*>[\s\S]*?<Suspense\b[^>]*>[\s\S]*?<Routes\b[\s\S]*?<\/Routes>[\s\S]*?<\/Suspense>[\s\S]*?<\/RouteErrorBoundary>/,
+    'Routes must be mounted inside RouteErrorBoundary with Suspense and resetKey={location.pathname}',
   );
-
-  // Verify no React.lazy / lazy() exists anywhere under src/renderer
-  for (const file of walkTsFiles(path.join(ROOT, 'src/renderer'))) {
-    const content = fs.readFileSync(file, 'utf8');
-    assert.equal(
-      /\b(?:React\.)?lazy\s*\(/.test(content),
-      false,
-      `Found forbidden lazy() import in ${path.relative(ROOT, file)}`,
-    );
-  }
 });
 
 test('RouteErrorBoundary catches route errors, renders Go Home / Reload recovery UI, and resets on navigation or action', () => {
