@@ -35,18 +35,17 @@ function loadModalErrorBoundary() {
   return module.exports.ModalErrorBoundary;
 }
 
-test('App statically imports NowPlayingOverlay and isolates global overlays inside ModalErrorBoundary', () => {
+test('App lazy-loads NowPlayingOverlay inside Suspense and isolates global overlays inside ModalErrorBoundary', () => {
   const appSource = fs.readFileSync(path.resolve('src/renderer/App.tsx'), 'utf8');
 
-  assert.match(appSource, /import\s+NowPlayingOverlay\s+from\s+['"]\.\/components\/NowPlayingOverlay['"]/);
-  assert.doesNotMatch(appSource, /lazy\(\s*\(\)\s*=>\s*import\(\s*['"]\.\/components\/NowPlayingOverlay['"]\s*\)\s*\)/);
-  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="NowPlayingOverlay"[\s\S]*resetKey=\{showNowPlaying\}/);
+  assert.match(appSource, /const\s+NowPlayingOverlay\s*=\s*lazy\(\s*\(\)\s*=>\s*import\(\s*['"]\.\/components\/NowPlayingOverlay['"]\s*\)\s*\)/);
+  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="NowPlayingOverlay"[\s\S]*resetKey=\{showNowPlaying\}[\s\S]*<Suspense\b/);
   assert.match(appSource, /setShowNowPlaying\(false\)/);
-  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="QuickSearchModal"/);
-  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="TrackContextMenu"/);
-  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="SourceSwitcherModal"/);
-  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="AcousticAuditModal"/);
-  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="TagEditorModal"/);
+  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="QuickSearchModal"[\s\S]*<Suspense\b/);
+  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="TrackContextMenu"[\s\S]*<Suspense\b/);
+  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="SourceSwitcherModal"[\s\S]*<Suspense\b/);
+  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="AcousticAuditModal"[\s\S]*<Suspense\b/);
+  assert.match(appSource, /<ModalErrorBoundary[\s\S]*label="TagEditorModal"[\s\S]*<Suspense\b/);
 });
 
 test('NowPlayingOverlay guards optional electronAPI bridges and missing track source labels', () => {
