@@ -20,13 +20,13 @@ import {
   resolveShellLayout,
 } from '../../shared/desktopShellLayout';
 import { resolvePlaybackDuration } from '../../shared/playerHelpers';
+import { effectiveLyricPositionSec, findActiveLyricIndex } from '../../shared/lyricsTempoSync';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { usePlayer } from '../lib/usePlayer';
 import { useRemotePlayback } from '../lib/useRemotePlayback';
 import { useSmoothPlaybackPosition } from '../lib/useSmoothPlaybackPosition';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
 import { usePlayerStore, useSearchStore, useUIStore, type Track } from '../store';
-import type { LyricsSyncLine } from '../types/electron';
 
 type SidePanelTab = 'lyrics' | 'upnext' | 'details';
 
@@ -68,19 +68,6 @@ function formatSourceLabel(source?: string): string {
     default:
       return source ? source.toUpperCase() : 'Stream';
   }
-}
-
-function findActiveLyricIndex(lines: LyricsSyncLine[], posSec: number): number {
-  if (lines.length === 0) return -1;
-  let active = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].time <= posSec + 0.08) {
-      active = i;
-    } else {
-      break;
-    }
-  }
-  return active;
 }
 
 export default function NowPlayingSidePanel() {
@@ -222,11 +209,12 @@ export default function NowPlayingSidePanel() {
     isBuffering: !isRemoteControl && loading,
     playbackSpeed: isRemoteControl ? 1 : speed,
     active: panelOpen && activeTab === 'lyrics' && synced.length > 0,
+    minIntervalMs: lyricsWordByWord ? 50 : 120,
   });
 
-  const adjustedPosSec = smoothPosSec + (lyricsOffset || 0) / 1000;
+  const adjustedPosSec = effectiveLyricPositionSec(smoothPosSec, lyricsOffset || 0);
   const activeLineIndex = useMemo(
-    () => findActiveLyricIndex(synced, adjustedPosSec),
+    () => findActiveLyricIndex(synced, adjustedPosSec, 0.08),
     [synced, adjustedPosSec]
   );
 
@@ -289,7 +277,7 @@ export default function NowPlayingSidePanel() {
         reducedMotion ? 'auto' : 'smooth'
       );
     }
-    const targetSec = Math.max(0, lineTimeSec - (lyricsOffset || 0) / 1000);
+    const targetSec = Math.max(0, lineTimeSec + (lyricsOffset || 0) / 1000);
     if (isRemoteControl && activeDevice) {
       setRemotePosSec(targetSec);
       void window.electronAPI?.connect?.sendCommand(

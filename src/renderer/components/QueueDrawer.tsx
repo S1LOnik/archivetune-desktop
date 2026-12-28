@@ -49,8 +49,10 @@ export default function QueueDrawer() {
   React.useEffect(() => {
     if (!queueDrawerOpen || sonicOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         setQueueDrawerOpen(false);
       }
     };

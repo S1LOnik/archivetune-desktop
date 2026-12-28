@@ -43,9 +43,11 @@ test('EOF during MIX commits the incoming clock once, even with a late outgoing 
 
 test('same-track retry interrupts Starting and a later click wins over both stale requests', async () => {
   const pending = [], plays = [], toasts = [];
+  let pauses = 0;
   let stops = 0;
   const api = {
     player: {
+      pause: async () => { pauses++; },
       stop: async () => { stops++; },
       play: async (_, meta) => { plays.push(meta); return { ok: true }; },
     },
@@ -76,7 +78,8 @@ test('same-track retry interrupts Starting and a later click wins over both stal
   const first = playTrack({ id: 'old' }, undefined, false);
   const retry = playTrack({ id: 'old' }, undefined, false);
   const clicked = playTrack({ id: 'nirvana' }, 'spotify', false);
-  assert.equal(stops, 3);
+  assert.equal(pauses, 3);
+  assert.equal(stops, 0);
   assert.equal(state.currentTrack.id, 'nirvana');
   assert.equal(state.playbackError, null);
   assert.equal(state.loading, true);

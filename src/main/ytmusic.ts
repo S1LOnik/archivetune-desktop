@@ -10,6 +10,7 @@
  */
 
 import { rankAudio, type QualityStatus } from '../shared/smartAutoQuality';
+import { YTM_CLIENT_VERSION, YTM_WEB_USER_AGENT } from '../shared/youtubeClients';
 type StreamTier = QualityStatus['tier'];
 import { appleCollection } from './music/apple';
 import { ipcMain, app } from 'electron';
@@ -67,20 +68,25 @@ const INNERTUBE_SUGGEST_URL = 'https://music.youtube.com/youtubei/v1/music/get_s
 const INNERTUBE_CONTEXT = {
   client: {
     clientName: 'WEB_REMIX',
-    clientVersion: '1.20250401.01.00',
+    clientVersion: YTM_CLIENT_VERSION,
     hl: 'en',
     gl: 'US',
   },
 };
 
-export const STREAM_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+export const STREAM_USER_AGENT = YTM_WEB_USER_AGENT;
 
 const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const failedStreamCache = new Map<string, number>();
+const FAILED_STREAM_CACHE_MAX = 150;
 
 export function ytmusicInvalidateStreamCache(videoId: string, failedUrl?: string): void {
   if (videoId) {
     for (const key of streamUrlCache.keys()) {
       if (key.startsWith(videoId + ':') || streamUrlCache.get(key)?.url === failedUrl) streamUrlCache.delete(key);
+    }
+    for (const key of failedStreamCache.keys()) {
+      if (key.startsWith(videoId + ':')) failedStreamCache.delete(key);
     }
   }
 }
@@ -844,7 +850,7 @@ const DIRECT_INNERTUBE_CLIENTS: DirectInnerTubeClient[] = [
       },
     },
     headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+      'User-Agent': YTM_WEB_USER_AGENT,
       'X-YouTube-Client-Name': '67',
       'X-YouTube-Client-Version': INNERTUBE_CONTEXT.client.clientVersion,
     },
@@ -991,13 +997,27 @@ function classifyYouTubeError(text: string, status?: string): YouTubeStreamError
   return 'unavailable';
 }
 
+const STREAM_ERROR_PRIORITY: Record<YouTubeStreamErrorCode, number> = {
+  unavailable: 1,
+  unplayable: 2,
+  auth_required: 3,
+  bot_check: 4,
+};
+
+const FAILED_STREAM_TTL_MS: Record<YouTubeStreamErrorCode, number> = {
+  unavailable: 30 * 1000,
+  unplayable: 60 * 1000,
+  auth_required: 120 * 1000,
+  bot_check: 120 * 1000,
+};
+
 function recordStreamError(videoId: string, text: string, status?: string): void {
   const detail = text.replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
   if (!detail && !status) return;
   const code = classifyYouTubeError(detail, status);
   const existing = lastStreamErrors.get(videoId);
-  // Preserve specific auth/bot errors when a later timeout or empty yt-dlp failure occurs.
-  if (existing && (existing.code === 'bot_check' || existing.code === 'auth_required') && code === 'unavailable') {
+  // Keep higher-severity errors (bot_check > auth_required > unplayable > unavailable).
+  if (existing && STREAM_ERROR_PRIORITY[code] < STREAM_ERROR_PRIORITY[existing.code]) {
     return;
   }
   if (lastStreamErrors.size >= 150) lastStreamErrors.delete(lastStreamErrors.keys().next().value!);
@@ -1051,8 +1071,17 @@ function extractStreamCandidates(
     const extractorArgs = cookieFile || !fast
       ? 'youtube:skip=hls,dash'
       : 'youtube:player_client=visionos;skip=hls,dash';
+    const proxyUrl =
+      process.env.HTTPS_PROXY ||
+      process.env.https_proxy ||
+      process.env.HTTP_PROXY ||
+      process.env.http_proxy ||
+      process.env.ALL_PROXY ||
+      process.env.all_proxy ||
+      '';
     const args = [
-      '-4',
+      ...(process.env.ARCHIVETUNE_YTDLP_FORCE_IPV4 === '1' ? ['-4'] : []),
+      ...(proxyUrl ? ['--proxy', proxyUrl] : []),
       '--cache-dir', cacheDir,
       ...(cookieFile ? ['--cookies', cookieFile] : []),
       '-J', '--no-playlist',
@@ -1147,6 +1176,9 @@ export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSigna
   const key = videoId + ':' + tier;
   const cached = streamUrlCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.url);
+  const failedUntil = failedStreamCache.get(key);
+  if (failedUntil && failedUntil > Date.now()) return Promise.resolve(null);
+  if (failedUntil) failedStreamCache.delete(key);
 
   let entry = pendingStreams.get(key);
   if (!entry || entry.controller.signal.aborted) {
@@ -1169,6 +1201,13 @@ export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSigna
         if (signal.aborted) return null;
         if (url) {
           lastStreamErrors.delete(videoId);
+          failedStreamCache.delete(key);
+        } else {
+          const code = lastStreamErrors.get(videoId)?.code ?? 'unavailable';
+          if (failedStreamCache.size >= FAILED_STREAM_CACHE_MAX) {
+            failedStreamCache.delete(failedStreamCache.keys().next().value!);
+          }
+          failedStreamCache.set(key, Date.now() + FAILED_STREAM_TTL_MS[code]);
         }
         if (url && !unverified.has(url)) {
           if (streamUrlCache.size >= 150) streamUrlCache.delete(streamUrlCache.keys().next().value!);

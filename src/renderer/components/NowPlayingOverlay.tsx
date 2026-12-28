@@ -45,6 +45,7 @@ import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import { usePlayerStore, useUIStore, PlayerStyleId, generateMaterialYouScheme, hexToRgb } from '../store';
 import type { RemoteAction } from '../../shared/connectProtocol';
 import { resolvePlaybackDuration } from '../../shared/playerHelpers';
+import { effectiveLyricPositionSec, findActiveLyricIndex } from '../../shared/lyricsTempoSync';
 import { useRemotePlayback } from '../lib/useRemotePlayback';
 import { fromConnectTrack, usePlayer } from '../lib/usePlayer';
 import { useSpotifyLyricsId } from '../lib/useSpotifyLyricsId';
@@ -152,6 +153,7 @@ export default function NowPlayingOverlay() {
     lyricsRomanize,
     lyricsTranslate,
     queue,
+    queueIndex,
     setRepeat,
     toggleShuffle,
     setSmartDjAutomix,
@@ -189,6 +191,7 @@ export default function NowPlayingOverlay() {
     pause: localPause,
     resume: localResume,
     retryCurrentTrack,
+    playFromQueue,
     seek: localSeek,
     skipNext: localSkipNext,
     skipPrev: localSkipPrev,
@@ -291,14 +294,12 @@ export default function NowPlayingOverlay() {
     isBuffering: loading,
     playbackSpeed: remoteState ? 1 : speed,
     active: !showQueue && scrubPosition === null && lyrics.length > 0,
+    minIntervalMs: lyricsWordByWord ? 50 : 120,
   });
 
   const displayPosition = scrubPosition ?? smoothPosition;
-  const effectivePosition = displayPosition + lyricsOffset / 1000;
-  const activeIndex = showQueue ? -1 : lyrics.reduce((acc, line, i) => {
-    if (line.time <= effectivePosition) return i;
-    return acc;
-  }, -1);
+  const effectivePosition = effectiveLyricPositionSec(displayPosition, lyricsOffset);
+  const activeIndex = showQueue ? -1 : findActiveLyricIndex(lyrics, effectivePosition);
 
   const lyricsPolicy = usePlayerStore(s => JSON.stringify([s.lyricsPreferredProvider, s.lyricsPrioritizeWords, s.lyricsGithubEnabled, s.lyricsGithubRepo]));
   const spotifyLyricsId = useSpotifyLyricsId(showQueue ? null : currentTrack);
@@ -408,8 +409,10 @@ export default function NowPlayingOverlay() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         if (showShareModal) setShowShareModal(false);
         else if (showDspModal) setShowDspModal(false);
         else if (showQueue) setShowQueue(false);
@@ -1145,14 +1148,11 @@ export default function NowPlayingOverlay() {
           </div>
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-2">
             {queue.map((track, idx) => {
-              const isCurrent = idx === usePlayerStore.getState().queueIndex;
+              const isCurrent = idx === queueIndex;
               return (
                 <div
                   key={`${track.id}-${idx}`}
-                  onClick={() => {
-                    usePlayerStore.setState({ queueIndex: idx });
-                    void usePlayerStore.getState().setCurrentTrack(track);
-                  }}
+                  onClick={() => void playFromQueue(queue, idx)}
                   className={`group flex items-center gap-3 p-2.5 rounded-xl transition-colors cursor-pointer ${
                     isCurrent
                       ? 'bg-primary/20  '
@@ -1429,7 +1429,7 @@ export default function NowPlayingOverlay() {
                   key={i}
                   ref={isActive ? activeLyricRef : undefined}
                   aria-current={isActive ? "true" : undefined}
-                  onClick={() => void seek(Math.max(0, line.time - lyricsOffset / 1000))}
+                  onClick={() => void seek(Math.max(0, line.time + lyricsOffset / 1000))}
                   style={
                     variant === 'spatial_3d'
                       ? {

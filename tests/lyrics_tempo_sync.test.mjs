@@ -377,7 +377,11 @@ test('Waybar displays offset-adjusted lyrics only while a consumer is polling', 
     markWaybarLyricsRequested(1000);
     assert.equal(isWaybarLyricsActive(), true);
     updateWaybarLyricsSnapshot(lines);
+    // Positive offset delays lyrics (matches scaleTimestampMs: +300ms pushes line at 3.0s to 3.3s).
     updateWaybarPlayback(true, 2.8, 10, 300);
+    assert.equal(getWaybarStateSnapshot().lyric, 'First line');
+    // Negative offset advances lyrics (-300ms pulls line at 3.0s to 2.7s).
+    updateWaybarPlayback(true, 2.8, 10, -300);
     assert.equal(getWaybarStateSnapshot().lyric, 'Second line');
 
     t.mock.timers.tick(500);

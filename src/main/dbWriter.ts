@@ -6,6 +6,38 @@ import { getLikedTimestamp } from '../shared/libraryHelpers';
 import { clampTempoRatio } from '../shared/lyricsTempoSync';
 import type { DatabaseSchema } from './db';
 
+const SECRET_SETTING_KEYS = [
+  'musicCredentials',
+  'tidalToken',
+  'qobuzToken',
+  'deezerArl',
+  'soundcloudToken',
+  'youtubeCookie',
+  'lastfmApiKey',
+  'lastfmSecret',
+  'lastfmSessionKey',
+  'listenBrainzToken',
+  'poToken',
+] as const;
+
+function stripSecretSettings(settings: DatabaseSchema['settings']): Record<string, unknown> {
+  const clean: Record<string, unknown> = { ...settings };
+  for (const key of SECRET_SETTING_KEYS) {
+    delete clean[key];
+  }
+  return clean;
+}
+
+function ensurePrivateFileMode(filePath: string): void {
+  for (const candidate of [filePath, `${filePath}-wal`, `${filePath}-shm`]) {
+    try {
+      if (fs.existsSync(candidate)) fs.chmodSync(candidate, 0o600);
+    } catch {
+      // Non-fatal on filesystems without POSIX mode support
+    }
+  }
+}
+
 export interface WriteRequest {
   revision: number;
   dir: string;
@@ -72,7 +104,7 @@ function syncMirror(file: string, db: DatabaseSchema) {
     }
   }
 
-  table('settings', ['key', 'value'], [['app_settings', JSON.stringify(db.settings)]]);
+  table('settings', ['key', 'value'], [['app_settings', JSON.stringify(stripSecretSettings(db.settings))]]);
   table('liked_songs', ['id','title','artist','album','thumbnail','duration','source','liked_at'],
     db.likedSongs.slice(0, 5000).map(t => {
       const timestamp = getLikedTimestamp(t);
@@ -105,6 +137,7 @@ parentPort!.on('message', ({ revision, dir, db, mirror }: WriteRequest) => {
     if (directory !== dir || !fs.existsSync(file)) previous.clear();
     directory = dir;
     if (mirror || !previous.size) syncMirror(file, db);
+    ensurePrivateFileMode(file);
     parentPort!.postMessage({ revision });
   } catch (error) {
     previous.clear();

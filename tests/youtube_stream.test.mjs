@@ -128,7 +128,14 @@ test('Bot-check failure records sanitized error when extraction fails without co
   assert.equal(yt.ytmusicGetLastStreamError('zoUGq5m8PEY')?.code, 'bot_check');
 });
 
-test('yt-dlp always passes -4 and uses cookies only on the fallback run', async t => {
+test('yt-dlp gates -4 behind ARCHIVETUNE_YTDLP_FORCE_IPV4 and uses cookies only on the fallback run', async t => {
+  const prevForceIpv4 = process.env.ARCHIVETUNE_YTDLP_FORCE_IPV4;
+  delete process.env.ARCHIVETUNE_YTDLP_FORCE_IPV4;
+  t.after(() => {
+    if (prevForceIpv4 === undefined) delete process.env.ARCHIVETUNE_YTDLP_FORCE_IPV4;
+    else process.env.ARCHIVETUNE_YTDLP_FORCE_IPV4 = prevForceIpv4;
+  });
+
   const load = Module._load;
   t.mock.method(Module, '_load', function (name, ...args) {
     if (name === 'electron') return { app: { getPath: () => '/tmp', on() {} }, ipcMain: { handle() {} } };
@@ -177,8 +184,8 @@ test('yt-dlp always passes -4 and uses cookies only on the fallback run', async 
   yt.ytmusicInvalidateStreamCache('cookiesFb01');
   assert.equal(await yt.ytmusicGetStreamUrl('cookiesFb01'), url);
   assert.equal(calls.length, 2);
-  assert.ok(calls[0].includes('-4'), 'fast yt-dlp run must include -4');
-  assert.ok(calls[1].includes('-4'), 'fallback yt-dlp run must include -4');
+  assert.equal(calls[0].includes('-4'), false, 'fast yt-dlp run omits -4 by default');
+  assert.equal(calls[1].includes('-4'), false, 'fallback yt-dlp run omits -4 by default');
   assert.equal(calls[0].includes('--cookies'), false, 'fast visionos run must not include --cookies');
   assert.equal(calls[0][calls[0].indexOf('--extractor-args') + 1], 'youtube:player_client=visionos;skip=hls,dash');
   assert.ok(calls[1].includes('--cookies'), 'fallback yt-dlp run must include --cookies');
@@ -187,6 +194,14 @@ test('yt-dlp always passes -4 and uses cookies only on the fallback run', async 
   assert.match(seenCookieContent, /^\.youtube\.com\tTRUE\t\/\tTRUE\t\d+\tLOGIN_INFO\tl1$/m);
   assert.equal(fs.existsSync(seenCookiePath), false, 'temporary cookie file must be deleted after yt-dlp finishes');
   assert.equal(yt.ytmusicGetLastStreamError('cookiesFb01'), null);
+
+  calls.length = 0;
+  process.env.ARCHIVETUNE_YTDLP_FORCE_IPV4 = '1';
+  yt.ytmusicInvalidateStreamCache('cookiesFb02');
+  assert.equal(await yt.ytmusicGetStreamUrl('cookiesFb02'), url);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].includes('-4'), 'fast yt-dlp run includes -4 when ARCHIVETUNE_YTDLP_FORCE_IPV4=1');
+  assert.ok(calls[1].includes('-4'), 'fallback yt-dlp run includes -4 when ARCHIVETUNE_YTDLP_FORCE_IPV4=1');
 });
 
 test('generic unavailable yt-dlp failure does not overwrite bot_check error', async t => {

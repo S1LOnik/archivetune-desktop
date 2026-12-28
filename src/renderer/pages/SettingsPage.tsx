@@ -378,13 +378,15 @@ export default function SettingsPage() {
   const handleSaveScrobble = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const secretPatch: Record<string, string> = {};
+      if (apiKey.trim()) secretPatch.lastfmApiKey = apiKey.trim();
+      if (apiSecret.trim()) secretPatch.lastfmSecret = apiSecret.trim();
+      if (sessionKey.trim()) secretPatch.lastfmSessionKey = sessionKey.trim();
+      if (lbToken.trim()) secretPatch.listenBrainzToken = lbToken.trim();
       const res = await window.electronAPI?.scrobble?.configure(apiKey, apiSecret, sessionKey);
-      setDesktopSetting({
-        lastfmApiKey: apiKey,
-        lastfmSecret: apiSecret,
-        lastfmSessionKey: sessionKey,
-        listenBrainzToken: lbToken,
-      });
+      if (Object.keys(secretPatch).length > 0) {
+        setDesktopSetting(secretPatch);
+      }
       if (res?.ok) {
         pushToast('Last.fm & ListenBrainz settings saved', 'success');
       } else {
@@ -1973,31 +1975,35 @@ export default function SettingsPage() {
                     <p className="text-xs font-bold text-on-surface-variant">Last.fm &amp; ListenBrainz API</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
-                        type="text"
+                        type="password"
+                        autoComplete="off"
                         value={apiKey}
                         onChange={(e) => setApiKey(e.target.value)}
-                        placeholder="Last.fm API Key"
+                        placeholder="Last.fm API Key (leave blank to keep)"
                         className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                       />
                       <input
                         type="password"
+                        autoComplete="off"
                         value={apiSecret}
                         onChange={(e) => setApiSecret(e.target.value)}
-                        placeholder="Last.fm API Secret"
-                        className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={sessionKey}
-                        onChange={(e) => setSessionKey(e.target.value)}
-                        placeholder="Last.fm Session Key"
+                        placeholder="Last.fm API Secret (leave blank to keep)"
                         className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                       />
                       <input
                         type="password"
+                        autoComplete="off"
+                        value={sessionKey}
+                        onChange={(e) => setSessionKey(e.target.value)}
+                        placeholder="Last.fm Session Key (leave blank to keep)"
+                        className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
+                      />
+                      <input
+                        type="password"
+                        autoComplete="off"
                         value={lbToken}
                         onChange={(e) => setLbToken(e.target.value)}
-                        placeholder="ListenBrainz User Token"
+                        placeholder="ListenBrainz User Token (leave blank to keep)"
                         className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                       />
                     </div>

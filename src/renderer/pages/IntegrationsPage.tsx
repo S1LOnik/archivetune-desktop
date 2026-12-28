@@ -517,30 +517,42 @@ export default function IntegrationsPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
             <input
+              type="password"
+              autoComplete="off"
               value={tidalToken}
               onChange={(e) => {
                 setTidalToken(e.target.value);
-                void window.electronAPI.db.updateSettings({ tidalToken: e.target.value });
+                if (e.target.value.length > 0) {
+                  void window.electronAPI.db.updateSettings({ tidalToken: e.target.value });
+                }
               }}
-              placeholder="Tidal Token"
+              placeholder="Tidal Token (leave blank to keep)"
               className="min-w-0 px-3 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <input
+              type="password"
+              autoComplete="off"
               value={qobuzToken}
               onChange={(e) => {
                 setQobuzToken(e.target.value);
-                void window.electronAPI.db.updateSettings({ qobuzToken: e.target.value });
+                if (e.target.value.length > 0) {
+                  void window.electronAPI.db.updateSettings({ qobuzToken: e.target.value });
+                }
               }}
-              placeholder="Qobuz Token"
+              placeholder="Qobuz Token (leave blank to keep)"
               className="min-w-0 px-3 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <input
+              type="password"
+              autoComplete="off"
               value={deezerArl}
               onChange={(e) => {
                 setDeezerArl(e.target.value);
-                void window.electronAPI.db.updateSettings({ deezerArl: e.target.value });
+                if (e.target.value.length > 0) {
+                  void window.electronAPI.db.updateSettings({ deezerArl: e.target.value });
+                }
               }}
-              placeholder="Deezer ARL"
+              placeholder="Deezer ARL (leave blank to keep)"
               className="min-w-0 px-3 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
           </div>

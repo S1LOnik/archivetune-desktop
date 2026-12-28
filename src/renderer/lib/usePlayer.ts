@@ -253,7 +253,8 @@ export function usePlayer() {
         }
       }, 2200);
 
-      void api.player.stop().catch(() => {});
+      // Use pause() so only the active deck is halted and a prebuffered standby deck stays intact.
+      void api.player.pause().catch(() => {});
       void api.desktop?.updatePresence({ id: track.id, title: track.title, artist: track.artist, album: track.album, duration: track.duration, position: initialStartSec, isPlaying: false, thumbnail: track.thumbnail }).catch(() => {});
       // Use the saved cover before asking a CDN; apply artwork only to the current request.
       void (async () => {
@@ -1053,39 +1054,80 @@ export function usePlayerEvents() {
       usePlayerStore.setState({ playlists });
     });
 
-    // Global keyboard shortcuts (ignoring inputs)
+    // Global keyboard shortcuts (ignoring inputs and respecting active modal/control focus)
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      const isInput = tag === 'input' || tag === 'textarea' || (e.target as HTMLElement)?.isContentEditable;
-      if (isInput) return;
+      if (e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+
+      if (e.key === 'Escape') {
+        const ui = useUIStore.getState();
+        if (ui.contextMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.setContextMenu(null);
+        } else if (ui.sourceSwitcherTrack) {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.setSourceSwitcherTrack(null);
+        } else if (ui.auditTarget) {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.setAuditTarget(null);
+        } else if (ui.tagEditorTrack) {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.setTagEditorTrack(null);
+        } else if (ui.queueDrawerOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.setQueueDrawerOpen(false);
+        } else if (ui.showNowPlaying) {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.setShowNowPlaying(false);
+        }
+        return;
+      }
 
       const store = usePlayerStore.getState();
+      if (!store.keyboardShortcutsEnabled) return;
+
+      const isEditable = Boolean(
+        target?.closest('input, textarea, select, [contenteditable="true"]')
+      );
+      if (isEditable) return;
+
+      const inModal = Boolean(target?.closest('[role="dialog"], [aria-modal="true"]'));
+      const isInteractive = Boolean(
+        target?.closest(
+          'button, a, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="slider"]'
+        )
+      );
+
       if (e.code === 'Space') {
+        if (inModal || isInteractive) return;
         e.preventDefault();
         void (store.isPlaying ? pause() : resume());
       } else if (e.key === 'ArrowRight' && !e.ctrlKey && !e.altKey) {
+        if (inModal || isInteractive) return;
         e.preventDefault();
         void seek(Math.min(store.duration || 9999, store.position + 5));
       } else if (e.key === 'ArrowLeft' && !e.ctrlKey && !e.altKey) {
+        if (inModal || isInteractive) return;
         e.preventDefault();
         void seek(Math.max(0, store.position - 5));
-      } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey) {
+      } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (inModal) return;
         void seek(Math.min(store.duration || 9999, store.position + 10));
-      } else if (e.key.toLowerCase() === 'j' && !e.ctrlKey) {
+      } else if (e.key.toLowerCase() === 'j' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (inModal) return;
         void seek(Math.max(0, store.position - 10));
-      } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey) {
+      } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (inModal) return;
         void setVolume(store.volume > 0 ? 0 : 0.85);
       } else if (e.ctrlKey && e.key.toLowerCase() === 'q') {
         e.preventDefault();
         useUIStore.getState().toggleQueueDrawer();
-      } else if (e.key === 'Escape') {
-        const ui = useUIStore.getState();
-        if (ui.contextMenu) ui.setContextMenu(null);
-        else if (ui.sourceSwitcherTrack) ui.setSourceSwitcherTrack(null);
-        else if (ui.auditTarget) ui.setAuditTarget(null);
-        else if (ui.tagEditorTrack) ui.setTagEditorTrack(null);
-        else if (ui.queueDrawerOpen) ui.setQueueDrawerOpen(false);
-        else if (ui.showNowPlaying) ui.setShowNowPlaying(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
