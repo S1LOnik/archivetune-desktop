@@ -58,7 +58,7 @@ test('NowPlayingOverlay guards optional electronAPI bridges and missing track so
   assert.doesNotMatch(overlaySource, /window\.electronAPI\?\.lyrics\s*\.\s*get/);
   assert.doesNotMatch(overlaySource, /window\.electronAPI\?\.canvas\s*\.\s*get/);
   assert.doesNotMatch(overlaySource, /currentTrack\.source\.toUpperCase\(\)/);
-  assert.match(overlaySource, /const sourceLabel = \(resolvedSourceBadge \|\| currentTrack\.source \|\| 'UNKNOWN'\)\.toUpperCase\(\)/);
+  assert.match(overlaySource, /const sourceLabel = \([\s\S]*?currentTrack\.source \|\| 'UNKNOWN'[\s\S]*?\)\.toUpperCase\(\)/);
 });
 
 test('ModalErrorBoundary catches render errors, triggers recovery callback, and resets when resetKey or children change', () => {

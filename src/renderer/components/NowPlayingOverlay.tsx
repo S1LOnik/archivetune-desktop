@@ -424,7 +424,13 @@ export default function NowPlayingOverlay() {
 
   const liked = isTrackLiked(currentTrack);
   const coverCompressed = !isPlaying || scrubPosition !== null;
-  const sourceLabel = (resolvedSourceBadge || currentTrack.source || 'UNKNOWN').toUpperCase();
+  const isTransientSourceBadge =
+    !resolvedSourceBadge || /^finding audio|^connecting /i.test(resolvedSourceBadge);
+  const sourceLabel = (
+    loading && isTransientSourceBadge
+      ? currentTrack.source || 'UNKNOWN'
+      : resolvedSourceBadge || currentTrack.source || 'UNKNOWN'
+  ).toUpperCase();
 
   const handleInstantPrev = () => {
     setArrowPulse('prev');
@@ -1568,7 +1574,7 @@ export default function NowPlayingOverlay() {
                     : 'bg-primary/15 text-primary'
                 }`}
               >
-                <span className="w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin playback-spinner" aria-hidden="true" />
+                <span className="w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin motion-reduce:animate-none playback-spinner" aria-hidden="true" />
                 <span>
                   {loadingStage === 'slow'
                     ? 'Waiting on source…'
@@ -1620,8 +1626,8 @@ export default function NowPlayingOverlay() {
             </button>
 
             {automixing && (
-              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-tertiary/20 text-tertiary animate-pulse flex items-center gap-1">
-                <Disc3 size={12} className="animate-spin" />
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-tertiary/20 text-tertiary animate-pulse motion-reduce:animate-none flex items-center gap-1">
+                <Disc3 size={12} className="animate-spin motion-reduce:animate-none" />
                 Crossfading tracks
               </span>
             )}

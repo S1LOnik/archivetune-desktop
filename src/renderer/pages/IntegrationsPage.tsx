@@ -218,7 +218,7 @@ export default function IntegrationsPage() {
           onClick={() => void handleCheckLatencies()}
           className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface flex items-center gap-2 transition-all shadow-sm active:scale-98"
         >
-          <Activity size={15} className={checkingLatency ? 'animate-spin text-primary' : 'text-primary'} />
+          <Activity size={15} className={checkingLatency ? 'animate-spin motion-reduce:animate-none text-primary' : 'text-primary'} />
           <span>Check latency</span>
         </button>
       </header>
@@ -423,7 +423,7 @@ export default function IntegrationsPage() {
                     <span className="text-[10px] text-on-surface-variant font-normal whitespace-nowrap">(optional source)</span>
                   </h3>
                   <p className="text-xs text-on-surface-variant truncate">
-                    {scConnected && scUser ? `Profile: ${scUser.username}` : 'OAuth WebView + auto client_id rotation'}
+                    {scConnected && scUser ? `Profile: ${scUser.username}` : 'OAuth + auto client_id rotation'}
                   </p>
                 </div>
               </div>
@@ -647,7 +647,7 @@ export default function IntegrationsPage() {
               <Activity size={18} className="text-primary" />
               <span>Server Latency</span>
             </h2>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(215px,1fr))] gap-2.5 text-xs">
               {latencies.map((item) => (
                 <div
                   key={item.source}
@@ -655,7 +655,7 @@ export default function IntegrationsPage() {
                 >
                   <span className="font-semibold text-on-surface truncate" title={item.name}>{item.name}</span>
                   <span
-                    className={`font-mono font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
+                    className={`font-mono font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap tabular-nums ${
                       item.status === 'healthy'
                         ? 'text-emerald-300'
                         : item.status === 'degraded'
@@ -691,8 +691,8 @@ export default function IntegrationsPage() {
               <input
                 value={importUrl}
                 onChange={(e) => setImportUrl(e.target.value)}
-                placeholder="https://open.spotify.com/playlist/... or youtube.com/playlist?list=..."
-                className="min-w-0 flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 border border-[var(--glass-edge)] text-xs text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
+                placeholder="Spotify, YouTube Music, or Deezer URL…"
+                className="min-w-0 flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 border border-[var(--glass-edge)] text-xs text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary transition-all"
               />
               <button
                 onClick={handleImportUrl}

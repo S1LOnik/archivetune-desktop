@@ -29,6 +29,7 @@ import {
   ChevronRight,
   Loader2,
   FileAudio,
+  Cloud,
 } from 'lucide-react';
 import {
   useLibraryStore,
@@ -559,7 +560,7 @@ export default function LibraryPage() {
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface text-xs font-bold transition disabled:opacity-50"
               title="Sync liked tracks and playlists from Spotify, YouTube Music, and SoundCloud"
             >
-              <RefreshCw size={14} className={syncingAll ? 'animate-spin text-primary' : 'text-primary'} />
+              <RefreshCw size={14} className={syncingAll ? 'animate-spin motion-reduce:animate-none text-primary' : 'text-primary'} />
               <span>{syncingAll ? 'Syncing…' : 'Sync all'}</span>
             </button>
           )}
@@ -579,7 +580,7 @@ export default function LibraryPage() {
                   disabled={scanning}
                   className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant hover:bg-surface-container-high text-xs font-semibold disabled:opacity-50"
                 >
-                  <RefreshCw size={14} className={scanning ? 'animate-spin' : ''} /> Rescan
+                  <RefreshCw size={14} className={scanning ? 'animate-spin motion-reduce:animate-none' : ''} /> Rescan
                 </button>
               )}
               <button
@@ -652,7 +653,7 @@ export default function LibraryPage() {
       {/* Scanning banner */}
       {scanning && (
         <div className="flex items-center gap-3 text-on-surface-variant bg-surface-container rounded-xl p-4">
-          <RefreshCw size={16} className="animate-spin text-primary" />
+          <RefreshCw size={16} className="animate-spin motion-reduce:animate-none text-primary" />
           <span className="text-sm">Scanning audio files and reading tags…</span>
         </div>
       )}
@@ -685,8 +686,10 @@ export default function LibraryPage() {
               ].map((pill) => (
                 <button
                   key={pill.id}
+                  type="button"
+                  aria-pressed={likedSourceFilter === pill.id}
                   onClick={() => setLikedSourceFilter(pill.id as any)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                     likedSourceFilter === pill.id
                       ? 'bg-primary text-on-primary shadow-sm'
                       : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
@@ -768,11 +771,13 @@ export default function LibraryPage() {
             ].map((pill) => (
               <button
                 key={pill.id}
+                type="button"
+                aria-pressed={playlistSourceFilter === pill.id}
                 onClick={() => {
                   setPlaylistSourceFilter(pill.id as any);
                   setSelectedPlaylistId(null);
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                   playlistSourceFilter === pill.id
                     ? 'bg-primary/20 text-primary  '
                     : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
@@ -809,8 +814,10 @@ export default function LibraryPage() {
             {allTags.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button
+                  type="button"
+                  aria-pressed={selectedTag === 'all'}
                   onClick={() => setSelectedTag('all')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                     selectedTag === 'all' ? 'bg-primary/20 text-primary' : 'bg-surface-container text-on-surface-variant'
                   }`}
                 >
@@ -819,8 +826,10 @@ export default function LibraryPage() {
                 {allTags.map((tag) => (
                   <button
                     key={tag}
+                    type="button"
+                    aria-pressed={selectedTag === tag}
                     onClick={() => setSelectedTag(tag)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                       selectedTag === tag
                         ? 'bg-primary/20 text-primary'
                         : 'bg-surface-container text-on-surface-variant'
@@ -843,7 +852,7 @@ export default function LibraryPage() {
                 value={newPlaylistName}
                 onChange={(e) => setNewPlaylistName(e.target.value)}
                 placeholder="Playlist name…"
-                className="flex-1 min-w-[180px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
+                className="flex-1 min-w-[180px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                 autoFocus
               />
               <input
@@ -851,7 +860,7 @@ export default function LibraryPage() {
                 value={newPlaylistTag}
                 onChange={(e) => setNewPlaylistTag(e.target.value)}
                 placeholder="Comma-separated tags (phonk, night)…"
-                className="flex-1 min-w-[180px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
+                className="flex-1 min-w-[180px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               />
               <button type="submit" className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold">
                 Create
@@ -869,7 +878,7 @@ export default function LibraryPage() {
                 value={importUrlValue}
                 onChange={(e) => setImportUrlValue(e.target.value)}
                 placeholder="Paste Spotify, YouTube Music, or SoundCloud playlist URL…"
-                className="flex-1 min-w-[260px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
+                className="flex-1 min-w-[260px] bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                 autoFocus
               />
               <button
@@ -877,7 +886,7 @@ export default function LibraryPage() {
                 disabled={importLoading}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold disabled:opacity-50"
               >
-                {importLoading && <Loader2 size={13} className="animate-spin" />} Import
+                {importLoading && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />} Import
               </button>
             </form>
           )}
@@ -931,7 +940,7 @@ export default function LibraryPage() {
 
               {selectedPlaylistLoading ? (
                 <div className="py-12 text-center text-sm text-on-surface-variant flex items-center justify-center gap-2">
-                  <Loader2 size={18} className="animate-spin text-primary" />
+                  <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-primary" />
                   <span>Loading playlist tracks from {getPlaylistSourceLabel(selectedPlaylist, 'remote').toUpperCase()}…</span>
                 </div>
               ) : (
@@ -952,7 +961,7 @@ export default function LibraryPage() {
                       setSelectedPlaylistId(pl.id);
                     }
                   }}
-                  className="p-4 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer transition-all flex items-center justify-between gap-3"
+                  className="p-4 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer transition-all flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-12 h-12 rounded-xl bg-surface-container-highest overflow-hidden shrink-0 flex items-center justify-center">
@@ -1062,11 +1071,13 @@ export default function LibraryPage() {
                   ).map((sub) => (
                     <button
                       key={sub.id}
+                      type="button"
+                      aria-pressed={spSubTab === sub.id}
                       onClick={() => {
                         setSpSubTab(sub.id);
                         setSpSelectedPlTracks(null);
                       }}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                         spSubTab === sub.id
                           ? 'bg-emerald-500 text-black'
                           : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
@@ -1092,33 +1103,51 @@ export default function LibraryPage() {
 
               {spLoading ? (
                 <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-                  <Loader2 size={18} className="animate-spin text-emerald-400" /> Loading Spotify library…
+                  <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-emerald-400" /> Loading Spotify library…
                 </div>
               ) : spSubTab === 'liked' ? (
-                <div className="space-y-1">
-                  {filterTracks(spTracks).map((t, i, filtered) => (
-                    <TrackRow key={`sp-liked-${t.id}-${i}`} track={t} index={i} showIndex queue={filtered} />
-                  ))}
-                </div>
+                filterTracks(spTracks).length > 0 ? (
+                  <div className="space-y-1">
+                    {filterTracks(spTracks).map((t, i, filtered) => (
+                      <TrackRow key={`sp-liked-${t.id}-${i}`} track={t} index={i} showIndex queue={filtered} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                    <Heart size={36} className="mx-auto mb-3 text-emerald-400/50" />
+                    <p className="text-sm font-semibold text-on-surface">No Spotify liked tracks</p>
+                    <p className="text-xs mt-1">{filterQuery ? 'No tracks match your filter.' : 'Save tracks on Spotify and sync to see them here.'}</p>
+                  </div>
+                )
               ) : spSubTab === 'top' ? (
-                <div className="space-y-1">
-                  {filterTracks(spTopTracks).map((t, i, filtered) => (
-                    <TrackRow key={`sp-top-${t.id}-${i}`} track={t} index={i} showIndex queue={filtered} />
-                  ))}
-                </div>
+                filterTracks(spTopTracks).length > 0 ? (
+                  <div className="space-y-1">
+                    {filterTracks(spTopTracks).map((t, i, filtered) => (
+                      <TrackRow key={`sp-top-${t.id}-${i}`} track={t} index={i} showIndex queue={filtered} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                    <Music2 size={36} className="mx-auto mb-3 text-emerald-400/50" />
+                    <p className="text-sm font-semibold text-on-surface">No top tracks available</p>
+                    <p className="text-xs mt-1">{filterQuery ? 'No tracks match your filter.' : 'Listen more on Spotify to populate your top tracks.'}</p>
+                  </div>
+                )
               ) : spSubTab === 'playlists' ? (
                 spSelectedPlTracks ? (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <button
+                        type="button"
                         onClick={() => setSpSelectedPlTracks(null)}
-                        className="text-xs font-bold text-emerald-400 hover:underline"
+                        className="text-xs font-bold text-emerald-400 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded"
                       >
                         ← Back to Spotify playlists
                       </button>
                       <button
+                        type="button"
                         onClick={() => handlePlayList(spSelectedPlTracks.tracks)}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-500 text-black text-xs font-bold"
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-500 text-black text-xs font-bold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                       >
                         Play ({spSelectedPlTracks.tracks.length})
                       </button>
@@ -1130,11 +1159,12 @@ export default function LibraryPage() {
                       ))}
                     </div>
                   </div>
-                ) : (
+                ) : sanitizeArray(spPlaylists).length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                     {sanitizeArray(spPlaylists).map((pl: any, idx: number) => (
                       <button
                         key={pl.id || idx}
+                        type="button"
                         onClick={async () => {
                           setSpLoading(true);
                           try {
@@ -1144,13 +1174,15 @@ export default function LibraryPage() {
                             setSpLoading(false);
                           }
                         }}
-                        className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all"
+                        className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                       >
                         <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
                           {pl.thumbnail ? (
                             <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
                           ) : (
-                            <div className="w-full h-full flex items-center justify-center">🎶</div>
+                            <div className="w-full h-full flex items-center justify-center">
+                              <ListMusic size={28} className="text-on-surface-variant/60" />
+                            </div>
                           )}
                         </div>
                         <p className="text-xs font-bold text-on-surface truncate">{pl.name}</p>
@@ -1158,34 +1190,50 @@ export default function LibraryPage() {
                       </button>
                     ))}
                   </div>
+                ) : (
+                  <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                    <ListMusic size={36} className="mx-auto mb-3 text-emerald-400/50" />
+                    <p className="text-sm font-semibold text-on-surface">No Spotify playlists found</p>
+                    <p className="text-xs mt-1">Create or follow playlists on Spotify to view them here.</p>
+                  </div>
                 )
               ) : spSubTab === 'albums' ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                  {sanitizeArray(spAlbums).map((alb: any, idx: number) => (
-                    <div
-                      key={alb.id || idx}
-                      onClick={() => navigate(`/album/${encodeURIComponent(`${alb.artist || ''} ${alb.title || ''}`.trim())}`)}
-                      className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer space-y-2"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest flex items-center justify-center">
-                        {alb.thumbnail ? (
-                          <img src={alb.thumbnail} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <AlbumIcon size={24} className="text-on-surface-variant" />
-                        )}
-                      </div>
-                      <p className="text-xs font-bold text-on-surface truncate">{alb.title}</p>
-                      <p className="text-[11px] text-on-surface-variant truncate">{alb.artist}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
+                sanitizeArray(spAlbums).length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {sanitizeArray(spAlbums).map((alb: any, idx: number) => (
+                      <button
+                        key={alb.id || idx}
+                        type="button"
+                        onClick={() => navigate(`/album/${encodeURIComponent(`${alb.artist || ''} ${alb.title || ''}`.trim())}`)}
+                        className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                      >
+                        <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest flex items-center justify-center">
+                          {alb.thumbnail ? (
+                            <img src={alb.thumbnail} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <AlbumIcon size={24} className="text-on-surface-variant" />
+                          )}
+                        </div>
+                        <p className="text-xs font-bold text-on-surface truncate">{alb.title}</p>
+                        <p className="text-[11px] text-on-surface-variant truncate">{alb.artist}</p>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                    <AlbumIcon size={36} className="mx-auto mb-3 text-emerald-400/50" />
+                    <p className="text-sm font-semibold text-on-surface">No saved Spotify albums</p>
+                    <p className="text-xs mt-1">Save albums on Spotify to see them here.</p>
+                  </div>
+                )
+              ) : sanitizeArray(spArtists).length > 0 ? (
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
                   {sanitizeArray(spArtists).map((art: any, idx: number) => (
-                    <div
+                    <button
                       key={art.id || idx}
+                      type="button"
                       onClick={() => navigate(`/artist/${encodeURIComponent(art.name || 'Unknown Artist')}`)}
-                      className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer text-center space-y-2"
+                      className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       <div className="w-16 h-16 mx-auto rounded-full overflow-hidden bg-surface-container-highest flex items-center justify-center">
                         {art.thumbnail ? (
@@ -1195,8 +1243,14 @@ export default function LibraryPage() {
                         )}
                       </div>
                       <p className="text-xs font-bold text-on-surface truncate">{art.name}</p>
-                    </div>
+                    </button>
                   ))}
+                </div>
+              ) : (
+                <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                  <User size={36} className="mx-auto mb-3 text-emerald-400/50" />
+                  <p className="text-sm font-semibold text-on-surface">No followed Spotify artists</p>
+                  <p className="text-xs mt-1">Follow artists on Spotify to see them here.</p>
                 </div>
               )}
             </>
@@ -1236,8 +1290,10 @@ export default function LibraryPage() {
                   ).map((sub) => (
                     <button
                       key={sub.id}
+                      type="button"
+                      aria-pressed={ytmSubTab === sub.id}
                       onClick={() => setYtmSubTab(sub.id)}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                         ytmSubTab === sub.id
                           ? 'bg-primary text-on-primary'
                           : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
@@ -1263,41 +1319,61 @@ export default function LibraryPage() {
 
               {ytmLoading ? (
                 <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-                  <Loader2 size={18} className="animate-spin text-primary" /> Loading YouTube Music…
+                  <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-primary" /> Loading YouTube Music…
                 </div>
               ) : ytmSubTab === 'liked' ? (
-                <div className="space-y-1">
-                  {filterTracks(ytmTracks).map((t, i, filtered) => (
-                    <TrackRow key={`ytm-liked-${t.id}-${i}`} track={t} index={i} showIndex queue={filtered} />
-                  ))}
-                </div>
+                filterTracks(ytmTracks).length > 0 ? (
+                  <div className="space-y-1">
+                    {filterTracks(ytmTracks).map((t, i, filtered) => (
+                      <TrackRow key={`ytm-liked-${t.id}-${i}`} track={t} index={i} showIndex queue={filtered} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                    <Heart size={36} className="mx-auto mb-3 text-primary/40" />
+                    <p className="text-sm font-semibold text-on-surface">No liked YouTube Music tracks</p>
+                    <p className="text-xs mt-1">{filterQuery ? 'No tracks match your filter.' : 'Like songs on YouTube Music to see them here.'}</p>
+                  </div>
+                )
               ) : ytmSubTab === 'playlists' ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                  {ytmPlaylists.map((pl: any) => (
-                    <button
-                      key={pl.id}
-                      onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`)}
-                      className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                        {pl.thumbnail ? (
-                          <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">🎶</div>
-                        )}
-                      </div>
-                      <p className="text-xs font-bold text-on-surface truncate">{pl.title}</p>
-                      {pl.subtitle && <p className="text-[11px] text-on-surface-variant truncate">{pl.subtitle}</p>}
-                    </button>
-                  ))}
-                </div>
-              ) : (
+                ytmPlaylists.length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {ytmPlaylists.map((pl: any) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`)}
+                        className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                      >
+                        <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
+                          {pl.thumbnail ? (
+                            <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <ListMusic size={28} className="text-on-surface-variant/60" />
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-xs font-bold text-on-surface truncate">{pl.title}</p>
+                        {pl.subtitle && <p className="text-[11px] text-on-surface-variant truncate">{pl.subtitle}</p>}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                    <ListMusic size={36} className="mx-auto mb-3 text-primary/40" />
+                    <p className="text-sm font-semibold text-on-surface">No YouTube Music playlists found</p>
+                    <p className="text-xs mt-1">Create or save playlists on YouTube Music to see them here.</p>
+                  </div>
+                )
+              ) : ytmSubs.length > 0 ? (
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
                   {ytmSubs.map((sub: any) => (
                     <button
                       key={sub.id}
+                      type="button"
                       onClick={() => navigate(`/artist/${encodeURIComponent(sub.id)}`)}
-                      className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center space-y-2"
+                      className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       <div className="w-16 h-16 mx-auto rounded-full overflow-hidden bg-surface-container-highest flex items-center justify-center">
                         {sub.thumbnail ? (
@@ -1309,6 +1385,12 @@ export default function LibraryPage() {
                       <p className="text-xs font-bold text-on-surface truncate">{sub.name}</p>
                     </button>
                   ))}
+                </div>
+              ) : (
+                <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                  <User size={36} className="mx-auto mb-3 text-primary/40" />
+                  <p className="text-sm font-semibold text-on-surface">No YouTube Music subscriptions</p>
+                  <p className="text-xs mt-1">Subscribe to artists on YouTube Music to see them here.</p>
                 </div>
               )}
             </>
@@ -1331,8 +1413,10 @@ export default function LibraryPage() {
               ).map((sub) => (
                 <button
                   key={sub.id}
+                  type="button"
+                  aria-pressed={scSubTab === sub.id}
                   onClick={() => setScSubTab(sub.id)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                     scSubTab === sub.id
                       ? 'bg-orange-500 text-black'
                       : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
@@ -1377,38 +1461,65 @@ export default function LibraryPage() {
             </div>
           ) : scLoading ? (
             <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-              <Loader2 size={18} className="animate-spin text-orange-400" /> Loading SoundCloud…
+              <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-orange-400" /> Loading SoundCloud…
             </div>
           ) : scSubTab === 'playlists' ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {scPlaylists.map((pl: any, idx: number) => (
-                <div
-                  key={`${pl.id}-${idx}`}
-                  onClick={() => {
-                    if (Array.isArray(pl.tracks) && pl.tracks.length > 0) {
-                      handlePlayList(pl.tracks);
-                    }
-                  }}
-                  className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer space-y-2"
-                >
-                  <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                    {pl.thumbnail ? (
-                      <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center">☁️</div>
-                    )}
-                  </div>
-                  <p className="text-xs font-bold text-on-surface truncate">{pl.title || pl.name}</p>
-                </div>
-              ))}
-            </div>
-          ) : (
+            scPlaylists.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {scPlaylists.map((pl: any, idx: number) => (
+                  <button
+                    key={`${pl.id}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      if (Array.isArray(pl.tracks) && pl.tracks.length > 0) {
+                        handlePlayList(pl.tracks);
+                      }
+                    }}
+                    className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                  >
+                    <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
+                      {pl.thumbnail ? (
+                        <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <Cloud size={28} className="text-orange-400/70" />
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-xs font-bold text-on-surface truncate">{pl.title || pl.name}</p>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+                <Cloud size={36} className="mx-auto mb-3 text-orange-400/60" />
+                <p className="text-sm font-semibold text-on-surface">No SoundCloud playlists found</p>
+                <p className="text-xs mt-1">Create or like playlists on SoundCloud to see them here.</p>
+              </div>
+            )
+          ) : filterTracks(
+              scSubTab === 'liked' ? scTracks : scSubTab === 'feed' ? scFeed : scCharts
+            ).length > 0 ? (
             <div className="space-y-1">
               {filterTracks(
                 scSubTab === 'liked' ? scTracks : scSubTab === 'feed' ? scFeed : scCharts
               ).map((t, i, arr) => (
                 <TrackRow key={`sc-${scSubTab}-${t.id}-${i}`} track={t} index={i} showIndex queue={arr} />
               ))}
+            </div>
+          ) : (
+            <div className="text-center py-16 text-on-surface-variant bg-surface-container/[0.45] border border-[var(--glass-edge)] rounded-[14px]">
+              <Cloud size={36} className="mx-auto mb-3 text-orange-400/60" />
+              <p className="text-sm font-semibold text-on-surface">
+                {scSubTab === 'liked'
+                  ? 'No SoundCloud likes'
+                  : scSubTab === 'feed'
+                    ? 'Your SoundCloud feed is empty'
+                    : 'No SoundCloud chart tracks'}
+              </p>
+              <p className="text-xs mt-1">
+                {filterQuery ? 'No tracks match your filter.' : 'Try another genre or check your connection.'}
+              </p>
             </div>
           )}
         </div>

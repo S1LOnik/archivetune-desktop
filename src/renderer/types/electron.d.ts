@@ -459,7 +459,22 @@ declare global {
         getStreamUrl: (videoId: string) => Promise<string | null>;
         preResolve: (videoId: string) => Promise<{ ok: boolean }>;
         getHome: (chipParams?: string, forceRefresh?: boolean) => Promise<any>;
-        getExplore: () => Promise<{ charts: Track[]; moods: Array<{ title: string; query: string }>; newReleases: any[] }>;
+        getExplore: () => Promise<{
+          charts?: Track[];
+          moods?: Array<{ title: string; query: string }>;
+          newReleases?: any[];
+          sections?: Array<{
+            title: string;
+            items: Array<{
+              id: string;
+              title: string;
+              subtitle: string;
+              thumbnail?: string;
+              type: 'song' | 'album' | 'playlist';
+              duration?: number;
+            }>;
+          }>;
+        }>;
         getCategory: (category: string, forceRefresh?: boolean) => Promise<Track[]>;
         getAlbum: (albumId: string) => Promise<{ title: string; artist: string; thumbnail: string; year?: string; tracks: Track[] } | null>;
         getArtist: (artistId: string) => Promise<{ name: string; thumbnail: string; subscribers?: string; songs: Track[]; albums: any[] } | null>;

@@ -650,6 +650,24 @@ export async function ytmusicGetPlaylist(browseId: string) {
   }
 }
 
+function toPlainText(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value && typeof value === 'object') {
+    const obj = value as { text?: unknown; runs?: Array<{ text?: unknown }>; name?: unknown };
+    if (typeof obj.text === 'string' && obj.text.trim()) return obj.text;
+    if (Array.isArray(obj.runs)) {
+      const joined = obj.runs
+        .map((r) => (typeof r?.text === 'string' ? r.text : ''))
+        .join('')
+        .trim();
+      if (joined) return joined;
+    }
+    if (typeof obj.name === 'string' && obj.name.trim()) return obj.name;
+  }
+  return fallback;
+}
+
 export async function ytmusicGetExplore() {
   const sections: Array<{
     title: string;
@@ -669,21 +687,38 @@ export async function ytmusicGetExplore() {
       const explore: any = await yt.music.getExplore();
       for (const sec of explore?.sections || []) {
         const items = (sec?.contents || [])
-          .map((c: any) => ({
-            id: c.id || c.endpoint?.payload?.browseId || '',
-            title: c.title || c.name || 'Mix',
-            subtitle: c.subtitle?.text || c.artists?.map((a: any) => a.name).join(', ') || '',
-            thumbnail: bestThumb(c.thumbnail?.contents),
-            type: (c.item_type === 'song' ? 'song' : c.item_type === 'album' ? 'album' : 'playlist') as
-              | 'song'
-              | 'album'
-              | 'playlist',
-            duration: c.duration?.seconds || 0,
-          }))
+          .filter((c: any) => {
+            if (!c) return false;
+            if (c.type === 'MusicNavigationButton') return false;
+            const bid = c.endpoint?.payload?.browseId;
+            if (bid === 'FEmusic_moods_and_genres_category') return false;
+            return true;
+          })
+          .map((c: any) => {
+            const rawThumbs = Array.isArray(c.thumbnail) ? c.thumbnail : c.thumbnail?.contents;
+            const artistsList = Array.isArray(c.artists) && c.artists.length > 0 ? c.artists : Array.isArray(c.authors) ? c.authors : [];
+            const itemType: 'song' | 'album' | 'playlist' =
+              c.item_type === 'song' || c.item_type === 'video'
+                ? 'song'
+                : c.item_type === 'album'
+                  ? 'album'
+                  : 'playlist';
+            return {
+              id: toPlainText(c.id || c.endpoint?.payload?.browseId),
+              title: toPlainText(c.title) || toPlainText(c.name) || 'Mix',
+              subtitle:
+                toPlainText(c.subtitle) ||
+                artistsList.map((a: any) => toPlainText(a?.name)).filter(Boolean).join(', ') ||
+                '',
+              thumbnail: bestThumb(rawThumbs),
+              type: itemType,
+              duration: c.duration?.seconds || 0,
+            };
+          })
           .filter((x: any) => Boolean(x.id));
         if (items.length > 0) {
           sections.push({
-            title: sec?.header?.title?.text || 'Explore',
+            title: toPlainText(sec?.header?.title, 'Explore'),
             items,
           });
         }

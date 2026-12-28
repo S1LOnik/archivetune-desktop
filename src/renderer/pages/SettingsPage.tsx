@@ -1995,16 +1995,19 @@ export default function SettingsPage() {
                       </p>
                     </div>
                     <button
+                      type="button"
+                      role="switch"
+                      aria-checked={waybarExport}
                       onClick={() => {
                         const next = !waybarExport;
                         setWaybarExport(next);
                         window.electronAPI?.desktop?.setWaybarExport(next);
                       }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                         waybarExport ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                       }`}
                     >
-                      {waybarExport ? 'Enabled' : 'Disabled'}
+                      {waybarExport ? 'On' : 'Off'}
                     </button>
                   </div>
                 </section>
@@ -2022,14 +2025,18 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="flex items-center justify-between flex-wrap gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center flex-wrap gap-2">
                       <span className="text-xs font-semibold text-on-surface-variant">Download format:</span>
                       {(['original', 'flac', 'mp3', 'opus'] as const).map((fmt) => (
                         <button
                           key={fmt}
+                          type="button"
+                          aria-pressed={downloadFormat === fmt}
                           onClick={() => setDesktopSetting({ downloadFormat: fmt })}
-                          className={`px-3 py-1 rounded-lg text-xs font-bold uppercase ${
-                            downloadFormat === fmt ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant'
+                          className={`px-3 py-1 rounded-lg text-xs font-bold uppercase transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                            downloadFormat === fmt
+                              ? 'bg-primary text-on-primary'
+                              : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
                           }`}
                         >
                           {fmt}
@@ -2037,38 +2044,62 @@ export default function SettingsPage() {
                       ))}
                     </div>
 
-                    <button
-                      onClick={() => setDesktopSetting({ embedMetadataAndLyrics: !embedMetadataAndLyrics })}
-                      className="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-bold text-on-surface"
-                    >
-                      Embed tags & cover art: {embedMetadataAndLyrics ? 'Yes' : 'No'}
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs font-semibold text-on-surface-variant">Embed tags &amp; cover art</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={embedMetadataAndLyrics}
+                        onClick={() => setDesktopSetting({ embedMetadataAndLyrics: !embedMetadataAndLyrics })}
+                        className={`px-3 py-1 rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                          embedMetadataAndLyrics
+                            ? 'bg-primary text-on-primary'
+                            : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        {embedMetadataAndLyrics ? 'On' : 'Off'}
+                      </button>
+                    </div>
                   </div>
 
-                  <div data-setting="backup" className="flex items-center gap-3 pt-2">
+                  <div data-setting="backup" className="flex flex-wrap items-center gap-3 pt-2">
                     <button
+                      type="button"
                       onClick={handleExportBackup}
-                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary text-xs font-bold hover:bg-primary/25"
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary text-xs font-bold hover:bg-primary/25 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       <HardDriveDownload size={14} /> Export backup (.json)
                     </button>
                     <button
+                      type="button"
                       onClick={handleImportBackup}
-                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-bold hover:bg-surface-container-highest"
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-bold hover:bg-surface-container-highest transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       Restore from backup
                     </button>
                   </div>
 
                   <div data-setting="shortcuts" className="pt-3 space-y-2">
-                    <p className="text-xs font-bold text-on-surface">Player shortcuts:</p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-on-surface-variant">
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Space</strong> — Play / Pause</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Esc</strong> — Minimize player / window</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">← / →</strong> — Seek ±5s</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">J / L</strong> — Seek ±10s</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">M</strong> — Mute / Unmute</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Ctrl+Q</strong> — Queue</div>
+                    <p className="text-xs font-bold text-on-surface">Player shortcuts</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-on-surface-variant">
+                      {[
+                        { keys: 'Space', desc: 'Play / Pause' },
+                        { keys: 'Esc', desc: 'Minimize player / window' },
+                        { keys: '← / →', desc: 'Seek ±5s' },
+                        { keys: 'J / L', desc: 'Seek ±10s' },
+                        { keys: 'M', desc: 'Mute / Unmute' },
+                        { keys: 'Ctrl+Q', desc: 'Queue' },
+                      ].map((shortcut) => (
+                        <div
+                          key={shortcut.keys}
+                          className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-high"
+                        >
+                          <kbd className="px-1.5 py-0.5 rounded bg-surface-container-highest text-primary font-mono text-[10px] font-bold border border-[var(--glass-edge)] shrink-0">
+                            {shortcut.keys}
+                          </kbd>
+                          <span className="truncate">{shortcut.desc}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </section>
