@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { available, musicIds } from '../../shared/musicSources';
 import { useMusicStatus } from './MusicAccounts';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, RefreshCw, CheckCircle2, Sparkles, ArrowRight, Music } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import { useModalA11y } from '../lib/useModalA11y';
+import { useInterfaceMotionReduced } from '../lib/useInterfaceMotion';
 import { rankSourceCandidates } from '../../shared/sourceCandidates';
 import type { MultiTrackCandidate, AudioSourceId } from '../types/electron';
 
@@ -37,6 +39,10 @@ export default function SourceSwitcherModal() {
   });
 
   const [threshold, setThreshold] = useState<number>(88);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const reducedMotion = useInterfaceMotionReduced();
+
+  useModalA11y(Boolean(sourceSwitcherTrack), dialogRef, () => setSourceSwitcherTrack(null));
 
   useEffect(() => {
     window.electronAPI?.db?.getInitialState?.().then((db) => {
@@ -101,16 +107,20 @@ export default function SourceSwitcherModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[110] bg-surface/70 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-md flex items-center justify-center p-4"
       onClick={() => setSourceSwitcherTrack(null)}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="source-switcher-title"
         className="glass-overlay w-full max-w-2xl overflow-hidden flex flex-col max-h-[82vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+            <h2 id="source-switcher-title" className="text-base font-bold text-on-surface flex items-center gap-2">
               <Sparkles size={17} className="text-primary" />
               Audio Source
             </h2>
@@ -124,8 +134,9 @@ export default function SourceSwitcherModal() {
               disabled={loading}
               className="p-2 rounded-xl bg-surface/50 hover:bg-primary/10 text-on-surface-variant"
               title="Refresh search"
+              aria-label="Refresh search"
             >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={15} className={loading && !reducedMotion ? 'animate-spin' : ''} />
             </button>
             <button
               aria-label="Close source switcher"

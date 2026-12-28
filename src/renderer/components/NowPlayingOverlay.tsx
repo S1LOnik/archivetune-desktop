@@ -3,6 +3,7 @@ import { LYRICS_ARCHIVE_SOURCE } from '../../shared/lyricsArchiveConfig';
 import { shouldInvalidateLyricsCacheEntry } from '../../shared/lyricsCachePolicy';
 import { downloadAudioLabel, type DownloadFormat } from '../../shared/downloadAudio';
 import { resolveEffectiveThemeColor } from '../../shared/themeColorSource';
+import StyledSelect from './StyledSelect';
 import React, { Suspense, lazy, useEffect, useState, useRef } from 'react';
 import {
   X,
@@ -785,11 +786,13 @@ export default function NowPlayingOverlay() {
       {/* Offline Download with Format Selector */}
       {currentTrack.source !== 'local' && (
         <div className="flex items-center bg-surface-container-high rounded-full p-0.5">
-          <select
+          <StyledSelect
             value={downloadFormat}
             aria-label="Download format"
             onChange={(e) => setDownloadFormat(e.target.value as DownloadFormat)}
-            className="bg-transparent text-[11px] font-bold text-primary pl-2.5 pr-1 py-1 outline-none cursor-pointer"
+            className="bg-transparent text-[11px] font-bold text-primary pl-2.5 pr-6 py-1 outline-none cursor-pointer"
+            chevronSize={12}
+            chevronClassName="right-1.5 text-primary"
           >
             <option value="original" className="bg-surface text-on-surface">
               Original
@@ -803,7 +806,7 @@ export default function NowPlayingOverlay() {
             <option value="opus" className="bg-surface text-on-surface">
               OPUS
             </option>
-          </select>
+          </StyledSelect>
           <button
             onClick={handleDownload}
             disabled={downloadState === 'downloading'}

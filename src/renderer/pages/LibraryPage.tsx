@@ -1,4 +1,5 @@
 import LibraryHealth from '../components/LibraryHealth';
+import StyledSelect from '../components/StyledSelect';
 import { useShallow } from 'zustand/react/shallow';
 import { formatCount, trackCount } from '../lib/interfaceText';
 import { sortLikedByAddedAt } from '../../shared/libraryHelpers';
@@ -1343,10 +1344,10 @@ export default function LibraryPage() {
             </div>
 
             {scSubTab === 'charts' && (
-              <select
+              <StyledSelect
                 value={scGenre}
                 onChange={(e) => setScGenre(e.target.value)}
-                className="bg-surface-container-high text-on-surface text-xs font-semibold px-3 py-1.5 rounded-xl outline-none"
+                className="bg-surface-container-high text-on-surface text-xs font-semibold px-3 py-1.5 rounded-xl outline-none cursor-pointer"
               >
                 <option value="all-music">All genres</option>
                 <option value="electronic">Electronic</option>
@@ -1354,7 +1355,7 @@ export default function LibraryPage() {
                 <option value="pop">Pop</option>
                 <option value="rock">Rock</option>
                 <option value="ambient">Ambient / Chill</option>
-              </select>
+              </StyledSelect>
             )}
           </div>
 

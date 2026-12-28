@@ -746,7 +746,7 @@ export default function HomePage() {
 
     moodChips: () =>
       chips.length > 0 ? (
-        <div id="home-mood-chips" tabIndex={-1} className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+        <div id="home-mood-chips" tabIndex={-1} className="flex items-center gap-2 overflow-x-auto pb-1 pr-6 scrollbar-none carousel-fade-x">
           <button
             onClick={() => setSelectedChip(null)}
             className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
@@ -875,7 +875,7 @@ export default function HomePage() {
                 </button>
               )}
             </div>
-            <div className="flex gap-3.5 overflow-x-auto pb-2 scrollbar-none">
+            <div className="flex gap-3.5 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x">
               {shelf.items.map((item, i) => (
                 <div
                   key={`${item.id}-${i}`}
@@ -1036,7 +1036,7 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div className="flex gap-3.5 overflow-x-auto pb-2 scrollbar-none">
+          <div className="flex gap-3.5 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x">
             {spotifyPlaylists.map((pl: any) => (
               <div
                 key={pl.id}
@@ -1092,7 +1092,7 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none">
+          <div className="flex gap-3 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x">
             {spotifyTracks.slice(0, 14).map((track, i) => (
               <div
                 key={`sp-top-${track.id}-${i}`}
@@ -1151,7 +1151,7 @@ export default function HomePage() {
               <Play size={12} fill="currentColor" /> Play all
             </button>
           </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none cursor-grab active:cursor-grabbing select-none"
+          <div className="flex gap-3 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x cursor-grab active:cursor-grabbing select-none"
             onPointerDown={(event) => { if (event.button === 0 && event.pointerType === 'mouse') { listenDragged.current = false; listenDrag.current = { startX: event.clientX, scrollLeft: event.currentTarget.scrollLeft, moved: false }; } }}
             onPointerMove={(event) => { const drag = listenDrag.current; if (!drag) return; const delta = event.clientX - drag.startX; if (Math.abs(delta) > 5) { drag.moved = true; listenDragged.current = true; event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.scrollLeft = drag.scrollLeft - delta; } }}
             onPointerUp={() => { listenDrag.current = null; }}

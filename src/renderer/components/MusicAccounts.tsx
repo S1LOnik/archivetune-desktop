@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { musicSources, type MusicSource, type MusicStatus } from '../../shared/musicSources';
 import { usePlayerStore } from '../store';
 import { create } from 'zustand';
+import StyledSelect from './StyledSelect';
 
 const useAccounts = create<{ status?: MusicStatus; setStatus: (status: MusicStatus) => void }>(
   set => ({ setStatus: status => set({ status }) }),
@@ -66,10 +67,10 @@ export default function MusicAccounts() {
               </div>
               {id === 'apple' && (
                 <label className="flex items-center gap-2">Storefront
-                  <select className="rounded-lg p-2 bg-surface/60 text-on-surface border border-outline/30 focus-visible:outline-primary" value={status?.storefront.toUpperCase() || 'US'}
+                  <StyledSelect className="rounded-lg px-2.5 py-2 bg-surface/60 text-on-surface border border-outline/30 focus-visible:outline-primary cursor-pointer" value={status?.storefront.toUpperCase() || 'US'}
                     onChange={e => void save(id, undefined, e.target.value)}>
                     {countries.map(code => <option key={code} value={code}>{names.of(code)}</option>)}
-                  </select>
+                  </StyledSelect>
                 </label>
               )}
               <div className="flex items-center gap-2">

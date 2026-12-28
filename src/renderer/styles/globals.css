@@ -487,7 +487,8 @@ html[data-reduced-motion] .playback-spinner { animation-duration: 5s !important;
 .featured-subtitle { margin-top: 4px; color: var(--md-on-surface-variant); font-size: .875rem; }
 .featured-controls { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
 .featured-counter { color: var(--md-on-surface-variant); font-size: 11px; font-variant-numeric: tabular-nums; margin-right: 5px; }
-.featured-rail { --feature-width: clamp(130px, 15vw, 176px); position: relative; display: flex; gap: 14px; align-items: center; overflow-x: auto; overflow-y: hidden; padding: 30px calc((100% - var(--feature-width)) / 2) 34px; scrollbar-width: none; overscroll-behavior-inline: contain; touch-action: pan-y; }
+.featured-rail { --feature-width: clamp(130px, 15vw, 176px); position: relative; display: flex; gap: 14px; align-items: center; overflow-x: auto; overflow-y: hidden; padding: 30px calc((100% - var(--feature-width)) / 2) 34px; scrollbar-width: none; overscroll-behavior-inline: contain; touch-action: pan-y; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%); }
+.carousel-fade-x { -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%); mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%); }
 .featured-rail[data-scrolling="drag"] .featured-track { cursor: grabbing; }
 .featured-rail::-webkit-scrollbar { display: none; }
 .featured-track { position: relative; flex: 0 0 var(--feature-width); width: var(--feature-width); aspect-ratio: 4 / 5; overflow: hidden; border-radius: 14px; text-align: left; background: color-mix(in srgb, var(--md-surface-container-high) var(--panel-opacity), transparent); color: var(--md-on-surface); transform: scale(calc(.92 + .2 * var(--card-factor, 0))); will-change: transform; contain: layout style; transition: box-shadow 160ms cubic-bezier(.22, 1, .36, 1), transform 160ms cubic-bezier(.22, 1, .36, 1); }
@@ -747,6 +748,8 @@ html[data-reduced-motion] *::after {
   overflow-x: auto;
   scrollbar-width: none;
   padding: .125rem;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
 }
 
 .home-section-nav-links::-webkit-scrollbar {

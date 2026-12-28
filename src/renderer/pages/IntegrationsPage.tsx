@@ -17,6 +17,7 @@ import {
 import { useAccountsStore, usePlayerStore, useUIStore } from '../store';
 import type { AudioSourceId, ProviderLatencyInfo } from '../types/electron';
 import SpotifyNativeStatus from '../components/SpotifyNativeStatus';
+import StyledSelect from '../components/StyledSelect';
 
 export default function IntegrationsPage() {
   const { status } = useMusicStatus();
@@ -305,7 +306,7 @@ export default function IntegrationsPage() {
         <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+              <div className="flex items-center gap-3.5 min-w-[200px] flex-1">
                 <div className="w-12 h-12 shrink-0 rounded-2xl bg-primary/20 text-primary flex items-center justify-center font-black text-lg shadow-sm border border-[var(--glass-edge)]">
                   YT
                 </div>
@@ -322,7 +323,7 @@ export default function IntegrationsPage() {
                       </span>
                     )}
                   </h2>
-                  <p className="text-xs text-on-surface-variant mt-0.5 break-words">
+                  <p className="text-xs text-on-surface-variant mt-0.5 truncate" title={ytmConnected && ytmActiveAccount ? `${ytmActiveAccount.name} (${ytmActiveAccount.channelHandle || ytmActiveAccount.email || 'Primary'})` : undefined}>
                     {ytmConnected && ytmActiveAccount
                       ? `${ytmActiveAccount.name} (${ytmActiveAccount.channelHandle || ytmActiveAccount.email || 'Primary'})`
                       : 'Google Cookie Auth + dataSyncId + Multi-account + Two-way likes'}
@@ -412,7 +413,7 @@ export default function IntegrationsPage() {
         <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+              <div className="flex items-center gap-3.5 min-w-[180px] flex-1">
                 <div className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-amber-500/25 to-orange-600/15 text-amber-400 flex items-center justify-center font-black text-sm shadow-sm">
                   SC
                 </div>
@@ -421,7 +422,7 @@ export default function IntegrationsPage() {
                     <span className="whitespace-nowrap">SoundCloud</span>
                     <span className="text-[10px] text-on-surface-variant font-normal whitespace-nowrap">(optional source)</span>
                   </h3>
-                  <p className="text-xs text-on-surface-variant break-words">
+                  <p className="text-xs text-on-surface-variant truncate">
                     {scConnected && scUser ? `Profile: ${scUser.username}` : 'OAuth WebView + auto client_id rotation'}
                   </p>
                 </div>
@@ -481,35 +482,37 @@ export default function IntegrationsPage() {
             <span>Hi-Res & Lossless Providers (Tidal, Qobuz, Deezer)</span>
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <label className="space-y-1.5">
+            <label className="space-y-1.5 min-w-0">
               <span className="text-on-surface-variant font-medium">Tidal Quality</span>
-              <select
+              <StyledSelect
                 value={tidalQuality}
                 onChange={(e) => {
                   setTidalQuality(e.target.value);
                   void window.electronAPI.db.updateSettings({ tidalQuality: e.target.value as any });
                 }}
-                className="w-full px-3 pr-8 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer"
+                className="w-full pl-3 pr-8 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer truncate"
+                chevronSize={13}
               >
                 <option value="HI_RES_LOSSLESS">Hi-Res FLAC (24-bit)</option>
                 <option value="LOSSLESS">CD Lossless (16/44.1)</option>
                 <option value="HIGH">AAC 320 kbps</option>
-              </select>
+              </StyledSelect>
             </label>
-            <label className="space-y-1.5">
+            <label className="space-y-1.5 min-w-0">
               <span className="text-on-surface-variant font-medium">Qobuz Quality</span>
-              <select
+              <StyledSelect
                 value={qobuzQuality}
                 onChange={(e) => {
                   setQobuzQuality(e.target.value);
                   void window.electronAPI.db.updateSettings({ qobuzQuality: e.target.value as any });
                 }}
-                className="w-full px-3 pr-8 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer"
+                className="w-full pl-3 pr-8 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer truncate"
+                chevronSize={13}
               >
                 <option value="HI_RES_192">Hi-Res 24/192</option>
                 <option value="LOSSLESS">FLAC 16/44.1</option>
                 <option value="MP3_320">MP3 320 kbps</option>
-              </select>
+              </StyledSelect>
             </label>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
@@ -553,10 +556,12 @@ export default function IntegrationsPage() {
               <Shield size={18} className="text-primary shrink-0" />
               <span>Smart Switching & Priority</span>
             </h2>
-            <select
+            <StyledSelect
               value={preferredAudioSource}
               onChange={(e) => setPreferredAudioSource(e.target.value as any)}
-              className="px-3 pr-8 py-1.5 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-xs font-bold text-primary focus:bg-surface-container-highest cursor-pointer transition-all"
+              className="pl-3 pr-8 py-1.5 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-xs font-bold text-primary focus:bg-surface-container-highest cursor-pointer transition-all"
+              chevronClassName="text-primary"
+              chevronSize={13}
             >
               <option value="auto">Auto (by priority)</option>
               {sourceOrder.filter(id => id !== 'apple' && enabledSources[id] !== false && available(id, status)).map((s) => (
@@ -564,7 +569,7 @@ export default function IntegrationsPage() {
                   Prefer: {s.toUpperCase()}
                 </option>
               ))}
-            </select>
+            </StyledSelect>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -646,11 +651,11 @@ export default function IntegrationsPage() {
               {latencies.map((item) => (
                 <div
                   key={item.source}
-                  className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-surface-container-high/60 shadow-sm"
+                  className="flex items-center justify-between gap-2 min-w-0 px-3 py-2.5 rounded-2xl bg-surface-container-high/60 shadow-sm"
                 >
-                  <span className="font-semibold text-on-surface">{item.name}</span>
+                  <span className="font-semibold text-on-surface truncate" title={item.name}>{item.name}</span>
                   <span
-                    className={`font-mono font-bold flex items-center gap-1.5 ${
+                    className={`font-mono font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
                       item.status === 'healthy'
                         ? 'text-emerald-300'
                         : item.status === 'degraded'

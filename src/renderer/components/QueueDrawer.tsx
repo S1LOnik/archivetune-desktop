@@ -46,6 +46,18 @@ export default function QueueDrawer() {
   })));
   const { playFromQueue } = usePlayer();
 
+  React.useEffect(() => {
+    if (!queueDrawerOpen || sonicOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setQueueDrawerOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [queueDrawerOpen, sonicOpen, setQueueDrawerOpen]);
+
   const handleSaveAsPlaylist = () => {
     if (queue.length === 0) return;
     const name = `Queue from ${new Date().toLocaleDateString(INTERFACE_LOCALE)}`;
@@ -74,7 +86,7 @@ export default function QueueDrawer() {
           transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.16 } }}
           className="queue-drawer w-80 flex-shrink-0 flex flex-col h-full overflow-clip"
         >
-          <div className="px-4 py-3   flex items-center justify-between">
+          <div className="px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ListMusic size={17} className="text-primary" />
               <h3 className="text-sm font-bold text-on-surface">
@@ -85,6 +97,7 @@ export default function QueueDrawer() {
               <button
                 onClick={handleSaveAsPlaylist}
                 title="Save queue as playlist"
+                aria-label="Save queue as playlist"
                 className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface"
               >
                 <Save size={14} />
@@ -92,6 +105,7 @@ export default function QueueDrawer() {
               <button
                 onClick={clearQueue}
                 title="Clear queue"
+                aria-label="Clear queue"
                 className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-error"
               >
                 <Trash2 size={14} />
@@ -107,7 +121,7 @@ export default function QueueDrawer() {
           </div>
 
           <button onClick={() => setSonicOpen(true)}
-            className="mx-3 flex items-center justify-center gap-2 rounded-xl py-2 bg-primary/10 text-primary text-sm font-semibold">
+            className="mx-3 flex items-center justify-center gap-2 rounded-xl py-2 bg-primary/10 hover:bg-primary/20 transition-colors text-primary text-sm font-semibold">
             <Disc3 size={16} /> Build a DJ transition
           </button>
           {sonicOpen && (
@@ -118,7 +132,7 @@ export default function QueueDrawer() {
 
           {/* Live Smart DJ Automix Plan Card */}
           {smartDjAutomix && automixPlan && (
-            <div className="mx-3 mt-3 p-3 rounded-2xl bg-primary/10   text-xs space-y-1">
+            <div className="mx-3 mt-3 p-3 rounded-2xl bg-primary/10 text-xs space-y-1">
               <div className="flex items-center justify-between font-bold text-primary">
                 <span className="flex items-center gap-1.5">
                   <Disc3 size={14} /> Smart DJ AutoMix
@@ -150,8 +164,8 @@ export default function QueueDrawer() {
                     key={`${track.id}_${idx}`}
                     className={`group flex items-center gap-2.5 p-2 rounded-xl transition cursor-pointer ${
                       isActive
-                        ? 'bg-primary/15  '
-                        : 'hover:bg-surface-container-high  '
+                        ? 'bg-primary/15'
+                        : 'hover:bg-surface-container-high'
                     }`}
                     onClick={() => void playFromQueue(queue, idx)}
                   >
@@ -175,12 +189,14 @@ export default function QueueDrawer() {
                       <p className="text-[11px] text-on-surface-variant truncate">{track.artist}</p>
                     </div>
                     <div
-                      className="hidden group-hover:flex items-center gap-0.5 flex-shrink-0"
+                      className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 flex-shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         onClick={() => reorderQueue(idx, idx - 1)}
                         disabled={idx === 0}
+                        aria-label="Move up"
+                        title="Move up"
                         className="p-1 rounded hover:bg-surface-container-highest disabled:opacity-30"
                       >
                         <ArrowUp size={12} />
@@ -188,12 +204,16 @@ export default function QueueDrawer() {
                       <button
                         onClick={() => reorderQueue(idx, idx + 1)}
                         disabled={idx === queue.length - 1}
+                        aria-label="Move down"
+                        title="Move down"
                         className="p-1 rounded hover:bg-surface-container-highest disabled:opacity-30"
                       >
                         <ArrowDown size={12} />
                       </button>
                       <button
                         onClick={() => removeFromQueue(idx)}
+                        aria-label="Remove from queue"
+                        title="Remove from queue"
                         className="p-1 rounded hover:bg-surface-container-highest text-error"
                       >
                         <X size={12} />
@@ -206,7 +226,7 @@ export default function QueueDrawer() {
           </div>
 
           {smartDjAutomix && queue[queueIndex + 1] && (
-            <div className="px-3 py-2   text-[11px] text-on-surface-variant flex items-center gap-1.5">
+            <div className="px-3 py-2 text-[11px] text-on-surface-variant flex items-center gap-1.5">
               <Sparkles size={12} className="text-primary flex-shrink-0" />
               <span className="truncate">Up next: {queue[queueIndex + 1].title}</span>
             </div>

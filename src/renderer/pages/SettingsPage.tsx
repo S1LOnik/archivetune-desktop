@@ -8,6 +8,7 @@ import DesktopUpdates from '../components/DesktopUpdates';
 import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import LyricsArchiveSettings from '../components/LyricsArchiveSettings';
 import SmartDjBackgroundSetting from '../components/SmartDjBackgroundSetting';
+import StyledSelect from '../components/StyledSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -881,10 +882,10 @@ export default function SettingsPage() {
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
               Output device
             </label>
-            <select
+            <StyledSelect
               value={audioDevice || 'auto'}
               onChange={(e) => void handleAudioDeviceChange(e.target.value)}
-              className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 text-xs font-semibold text-on-surface outline-none"
+              className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 text-xs font-semibold text-on-surface outline-none cursor-pointer"
             >
               <option value="auto">System default device</option>
               {audioDevices.map((dev) => (
@@ -892,7 +893,7 @@ export default function SettingsPage() {
                   {dev.description || dev.id}
                 </option>
               ))}
-            </select>
+            </StyledSelect>
           </div>
 
           <div data-setting="quality"><SmartAutoQualitySetting /></div>
