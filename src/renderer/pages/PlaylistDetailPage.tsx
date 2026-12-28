@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, Play, Download, Plus, Tag } from 'lucide-react';
+import { ArrowLeft, Play, Download, Plus, Tag, ListMusic, Loader2 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
 import { usePlayer } from '../lib/usePlayer';
 import { usePlayerStore, useUIStore } from '../store';
@@ -99,24 +99,32 @@ export default function PlaylistDetailPage() {
   };
 
   if (loading) {
-    return <div className="p-8 text-sm text-on-surface-variant">Loading playlist...</div>;
+    return (
+      <div className="p-8 flex items-center gap-2.5 text-sm text-on-surface-variant" role="status">
+        <Loader2 size={16} aria-hidden="true" className="text-primary animate-spin motion-reduce:animate-none" />
+        <span>Loading playlist…</span>
+      </div>
+    );
   }
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6">
       <button
+        type="button"
         onClick={() => navigate(-1)}
-        className="text-xs font-semibold text-on-surface-variant hover:text-on-surface flex items-center gap-1.5"
+        className="text-xs font-semibold text-on-surface-variant hover:text-on-surface flex items-center gap-1.5 rounded-lg px-2 py-1 -ml-2 hover:bg-surface-container/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
         <ArrowLeft size={15} /> Back
       </button>
 
-      <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container/[0.55] border border-[var(--glass-edge)] rounded-[14px] p-6">
-        <div className="w-40 h-40 rounded-2xl overflow-hidden bg-surface-container-high shadow-xl flex-shrink-0">
+      <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container/[0.68] border border-[var(--glass-edge)] rounded-[14px] p-6">
+        <div className="w-40 h-40 rounded-2xl overflow-hidden bg-surface-container-high shadow-xl flex-shrink-0 border border-[var(--glass-edge)]">
           {thumbnail ? (
             <img src={thumbnail} alt={title} className="w-full h-full object-cover" />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-4xl">🎶</div>
+            <div className="w-full h-full flex items-center justify-center text-primary">
+              <ListMusic size={40} aria-hidden="true" />
+            </div>
           )}
         </div>
         <div className="space-y-2 flex-1 min-w-0">
@@ -143,8 +151,9 @@ export default function PlaylistDetailPage() {
                 value={newTag}
                 onChange={(e) => setNewTag(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
+                aria-label="Add playlist tag"
                 placeholder="+ tag"
-                className="px-2 py-0.5 text-[11px] rounded-full bg-surface-container-high text-on-surface w-20 outline-none"
+                className="px-2.5 py-0.5 text-[11px] rounded-full bg-surface-container-high border border-[var(--glass-edge)] text-on-surface w-24 outline-none focus-visible:ring-2 focus-visible:ring-primary"
               />
             </div>
           )}
@@ -152,8 +161,9 @@ export default function PlaylistDetailPage() {
           <div className="flex items-center gap-2.5 pt-2 flex-wrap">
             {tracks.length > 0 && (
               <button
+                type="button"
                 onClick={() => void playFromQueue(tracks, 0)}
-                className="px-5 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 shadow-lg"
+                className="px-5 py-2.5 rounded-2xl bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-2 shadow-lg hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               >
                 <Play size={15} /> Play
               </button>

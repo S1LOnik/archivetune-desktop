@@ -517,18 +517,21 @@ export async function ytmusicGetAlbum(browseId: string) {
     const yt = await getInnertube();
     if (!yt) return null;
     const album: any = await yt.music.getAlbum(browseId);
-    const title = album?.header?.title?.text || 'Album';
-    const subtitle = album?.header?.subtitle?.text || '';
+    const title = toPlainText(album?.header?.title, 'Album');
+    const subtitle = toPlainText(album?.header?.subtitle);
     const thumb = album?.header?.thumbnail?.contents?.[0]?.url || '';
     const tracks: YTMusicTrack[] = (album?.contents || [])
       .map((item: any) => ({
-        id: item.id || '',
-        title: item.title || 'Unknown',
-        artist: item.artists?.map((a: any) => a.name).join(', ') || subtitle.split('•')[0]?.trim() || 'Unknown',
-        artistId: item.artists?.[0]?.channel_id,
+        id: toPlainText(item.id),
+        title: toPlainText(item.title, 'Unknown'),
+        artist:
+          item.artists?.map((a: any) => toPlainText(a?.name)).filter(Boolean).join(', ') ||
+          subtitle.split('•')[0]?.trim() ||
+          'Unknown',
+        artistId: toPlainText(item.artists?.[0]?.channel_id) || undefined,
         album: title,
         albumId: browseId,
-        duration: item.duration?.seconds || 0,
+        duration: Number(item.duration?.seconds) || 0,
         thumbnail: thumb || bestThumb(item.thumbnail?.contents),
         source: 'youtube' as const,
       }))
@@ -546,9 +549,9 @@ export async function ytmusicGetArtist(browseId: string) {
     const yt = await getInnertube();
     if (!yt) return null;
     const artist: any = await yt.music.getArtist(browseId);
-    const name = artist?.header?.title?.text || 'Artist';
-    const description = artist?.header?.description?.text || '';
-    const subscribers = artist?.header?.subscription_button?.subscribe_count?.text || '';
+    const name = toPlainText(artist?.header?.title, 'Artist');
+    const description = toPlainText(artist?.header?.description);
+    const subscribers = toPlainText(artist?.header?.subscription_button?.subscribe_count);
     const thumb = bestThumb(artist?.header?.thumbnail?.contents);
 
     const topSongs: YTMusicTrack[] = [];
@@ -557,56 +560,63 @@ export async function ytmusicGetArtist(browseId: string) {
     const relatedArtists: YTMusicEntity[] = [];
 
     for (const sec of artist?.sections || []) {
-      const hTitle = String(sec?.header?.title?.text || '').toLowerCase();
+      const hTitle = toPlainText(sec?.header?.title || sec?.title).toLowerCase();
       const contents = sec?.contents || [];
-      if (hTitle.includes('song')) {
+      const firstType = toPlainText(contents[0]?.item_type).toLowerCase();
+      const pickThumb = (item: any) =>
+        bestThumb(Array.isArray(item?.thumbnail) ? item.thumbnail : item?.thumbnail?.contents);
+      if (hTitle.includes('song') || (!hTitle && firstType === 'song')) {
         for (const item of contents) {
-          if (item.id) {
+          const itemId = toPlainText(item.id);
+          if (itemId) {
             topSongs.push({
-              id: item.id,
-              title: item.title || 'Unknown',
-              artist: item.artists?.map((a: any) => a.name).join(', ') || name,
+              id: itemId,
+              title: toPlainText(item.title, 'Unknown'),
+              artist: item.artists?.map((a: any) => toPlainText(a?.name)).filter(Boolean).join(', ') || name,
               artistId: browseId,
-              album: item.album?.name,
-              albumId: item.album?.id,
-              duration: item.duration?.seconds || 0,
-              thumbnail: bestThumb(item.thumbnail?.contents),
+              album: toPlainText(item.album?.name) || undefined,
+              albumId: toPlainText(item.album?.id) || undefined,
+              duration: Number(item.duration?.seconds) || 0,
+              thumbnail: pickThumb(item),
               source: 'youtube',
             });
           }
         }
       } else if (hTitle.includes('album')) {
         for (const item of contents) {
-          if (item.id) {
+          const itemId = toPlainText(item.id);
+          if (itemId) {
             albums.push({
-              id: item.id,
-              title: item.title || 'Album',
-              subtitle: item.year || 'Album',
-              thumbnail: bestThumb(item.thumbnail?.contents),
+              id: itemId,
+              title: toPlainText(item.title, 'Album'),
+              subtitle: toPlainText(item.year || item.subtitle, 'Album'),
+              thumbnail: pickThumb(item),
               type: 'album',
             });
           }
         }
       } else if (hTitle.includes('single')) {
         for (const item of contents) {
-          if (item.id) {
+          const itemId = toPlainText(item.id);
+          if (itemId) {
             singles.push({
-              id: item.id,
-              title: item.title || 'Single',
-              subtitle: item.year || 'Single',
-              thumbnail: bestThumb(item.thumbnail?.contents),
+              id: itemId,
+              title: toPlainText(item.title, 'Single'),
+              subtitle: toPlainText(item.year || item.subtitle, 'Single'),
+              thumbnail: pickThumb(item),
               type: 'album',
             });
           }
         }
       } else if (hTitle.includes('like') || hTitle.includes('similar') || hTitle.includes('artist')) {
         for (const item of contents) {
-          if (item.id) {
+          const itemId = toPlainText(item.id);
+          if (itemId) {
             relatedArtists.push({
-              id: item.id,
-              title: item.name || item.title || 'Artist',
-              subtitle: item.subscribers || 'Artist',
-              thumbnail: bestThumb(item.thumbnail?.contents),
+              id: itemId,
+              title: toPlainText(item.name || item.title, 'Artist'),
+              subtitle: toPlainText(item.subscribers || item.subtitle, 'Artist'),
+              thumbnail: pickThumb(item),
               type: 'artist',
             });
           }
@@ -626,18 +636,18 @@ export async function ytmusicGetPlaylist(browseId: string) {
     if (!yt) return null;
     const cleanId = browseId.replace(/^VL/, '');
     const pl: any = await yt.music.getPlaylist(cleanId);
-    const title = pl?.header?.title?.text || 'Playlist';
-    const subtitle = pl?.header?.subtitle?.text || '';
+    const title = toPlainText(pl?.header?.title, 'Playlist');
+    const subtitle = toPlainText(pl?.header?.subtitle);
     const thumb = bestThumb(pl?.header?.thumbnail?.contents);
     const tracks: YTMusicTrack[] = (pl?.items || [])
       .map((item: any) => ({
-        id: item.id || '',
-        title: item.title || 'Unknown',
-        artist: item.artists?.map((a: any) => a.name).join(', ') || 'Unknown',
-        artistId: item.artists?.[0]?.channel_id,
-        album: item.album?.name,
-        albumId: item.album?.id,
-        duration: item.duration?.seconds || 0,
+        id: toPlainText(item.id),
+        title: toPlainText(item.title, 'Unknown'),
+        artist: item.artists?.map((a: any) => toPlainText(a?.name)).filter(Boolean).join(', ') || 'Unknown',
+        artistId: toPlainText(item.artists?.[0]?.channel_id) || undefined,
+        album: toPlainText(item.album?.name) || undefined,
+        albumId: toPlainText(item.album?.id) || undefined,
+        duration: Number(item.duration?.seconds) || 0,
         thumbnail: bestThumb(item.thumbnail?.contents),
         source: 'youtube' as const,
       }))

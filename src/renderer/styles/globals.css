@@ -586,6 +586,27 @@ html[data-reduced-motion] .playback-spinner { animation-duration: 5s !important;
 .featured-source-spotify { color: var(--md-tertiary); }
 .featured-source-yt { color: var(--md-error); }
 .library-tabs { padding: 6px; border-radius: 14px; border: 1px solid var(--glass-edge); background: color-mix(in srgb, var(--md-surface-container-high) var(--panel-opacity), transparent); }
+.library-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.library-tabs-scroll::-webkit-scrollbar { display: none; }
+.library-tabs-scroll[data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+}
+.library-tabs-scroll[data-overflow-left="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 100%);
+}
+.library-tabs-scroll[data-overflow-left="true"][data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
 
 .search-field .search-input:focus-visible { outline: none; }
 .search-field:focus-within { outline: 2px solid var(--md-primary); outline-offset: 2px; }

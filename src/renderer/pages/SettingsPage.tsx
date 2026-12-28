@@ -1501,85 +1501,96 @@ export default function SettingsPage() {
                   <div>
                     <label className="text-xs font-semibold text-on-surface-variant mb-2 block">AutoMix transition mode</label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                      {AUTOMIX_MODES.map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => setAutomixMode(m.id)}
-                          className={`p-2.5 rounded-xl text-left transition-all ${
-                            automixMode === m.id
-                              ? 'bg-primary/15'
-                              : 'bg-surface-container-high'
-                          }`}
-                        >
-                          <p className="text-xs font-bold text-on-surface">{m.label}</p>
-                          <p className="text-[10px] text-on-surface-variant mt-0.5">{m.desc}</p>
-                        </button>
-                      ))}
+                      {AUTOMIX_MODES.map((m) => {
+                        const active = automixMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setAutomixMode(m.id)}
+                            className={`p-3 rounded-xl text-left transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                              active
+                                ? 'bg-primary/15 border-primary/50 shadow-sm'
+                                : 'bg-surface-container-high border-[var(--glass-edge)] hover:bg-surface-container-highest'
+                            }`}
+                          >
+                            <p className={`text-xs font-bold ${active ? 'text-primary' : 'text-on-surface'}`}>
+                              {m.label}
+                            </p>
+                            <p className="text-[10px] text-on-surface-variant mt-0.5">{m.desc}</p>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div data-setting="speed" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="speed" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Playback speed</span>
-                        <span className="text-primary">{speed.toFixed(2)}x</span>
+                        <span className="text-primary tabular-nums">{speed.toFixed(2)}x</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Playback speed"
                         min={0.5}
                         max={2.0}
                         step={0.05}
                         value={speed}
                         onChange={(e) => void changeSpeed(Number(e.target.value))}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
 
-                    <div data-setting="pitch" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="pitch" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Pitch shift</span>
-                        <span className="text-primary">{pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st</span>
+                        <span className="text-primary tabular-nums">{pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Pitch shift"
                         min={-6}
                         max={6}
                         step={1}
                         value={pitchSemitones}
                         onChange={(e) => setDspOption({ pitchSemitones: Number(e.target.value) })}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
 
-                    <div data-setting="bass" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="bass" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Bass Boost (+60Hz)</span>
-                        <span className="text-primary">+{bassBoost} dB</span>
+                        <span className="text-primary tabular-nums">+{bassBoost} dB</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Bass boost"
                         min={0}
                         max={12}
                         step={1}
                         value={bassBoost}
                         onChange={(e) => setDspOption({ bassBoost: Number(e.target.value) })}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
 
-                    <div data-setting="stereo" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="stereo" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Stereo Widener (Soundstage)</span>
-                        <span className="text-primary">{Math.round(stereoWidener * 100)}%</span>
+                        <span className="text-primary tabular-nums">{Math.round(stereoWidener * 100)}%</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Stereo widener"
                         min={0}
                         max={1}
                         step={0.1}
                         value={stereoWidener}
                         onChange={(e) => setDspOption({ stereoWidener: Number(e.target.value) })}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
                   </div>
@@ -1596,16 +1607,20 @@ export default function SettingsPage() {
                       { label: 'Prebuffer next track (Deck B)', desc: 'Instant start from memory', val: prebufferNextTrack, fn: () => setDspOption({ prebufferNextTrack: !prebufferNextTrack }) },
                     ].map((item) => (
                       <button
-                        key={item.label} data-setting={item.label}
+                        key={item.label}
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(item.val)}
+                        data-setting={item.label}
                         onClick={item.fn}
-                        className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-[var(--glass-edge)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <p className="text-xs font-bold text-on-surface">{item.label}</p>
                           <p className="text-[11px] text-on-surface-variant">{item.desc}</p>
                         </div>
                         <span
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
                             item.val ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                           }`}
                         >
@@ -1625,41 +1640,51 @@ export default function SettingsPage() {
                       <Sliders size={18} className="text-primary" />
                       <span className="text-sm font-bold text-on-surface">10-Band Parametric Equalizer</span>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-checked={eqEnabled}
+                        aria-label="Toggle 10-band equalizer"
                         onClick={() => setEqualizerState(!eqEnabled, eqBands, eqPreset)}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
-                          eqEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          eqEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
                         }`}
                       >
-                        {eqEnabled ? 'ON' : 'OFF (BYPASS)'}
+                        {eqEnabled ? 'On' : 'Off'}
                       </button>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {Object.keys(EQ_PRESET_MAP).map((presetName) => (
-                        <button
-                          key={presetName}
-                          onClick={() => setEqualizerState(true, EQ_PRESET_MAP[presetName], presetName)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                            eqPreset === presetName && eqEnabled
-                              ? 'bg-primary text-on-primary'
-                              : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
-                          }`}
-                        >
-                          {presetName}
-                        </button>
-                      ))}
+                      {Object.keys(EQ_PRESET_MAP).map((presetName) => {
+                        const isActivePreset = eqPreset === presetName && eqEnabled;
+                        return (
+                          <button
+                            key={presetName}
+                            type="button"
+                            aria-pressed={isActivePreset}
+                            onClick={() => setEqualizerState(true, EQ_PRESET_MAP[presetName], presetName)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                              isActivePreset
+                                ? 'bg-primary text-on-primary border-primary/50'
+                                : 'bg-surface-container-high border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
+                            }`}
+                          >
+                            {presetName}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 pt-2">
+                  <div className={`grid grid-cols-5 sm:grid-cols-10 gap-2 pt-2 transition-opacity ${eqEnabled ? '' : 'opacity-65'}`}>
                     {EQ_LABELS.map((label, idx) => {
                       const val = eqBands[idx] ?? 0;
                       return (
-                        <div key={label} className="flex flex-col items-center bg-surface-container-high p-2 rounded-xl gap-1.5">
+                        <div key={label} className="flex flex-col items-center bg-surface-container-high border border-[var(--glass-edge)] p-2 rounded-xl gap-1.5">
                           <span className="text-[10px] font-bold text-primary tabular-nums">
                             {val > 0 ? `+${val}` : val}dB
                           </span>
                           <input
                             type="range"
+                            aria-label={`Equalizer ${label} gain`}
                             min={-12}
                             max={12}
                             step={0.5}
@@ -1669,7 +1694,7 @@ export default function SettingsPage() {
                               nextBands[idx] = parseFloat(e.target.value);
                               setEqualizerState(true, nextBands, 'Custom');
                             }}
-                            className="w-full accent-primary cursor-pointer"
+                            className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           />
                           <span className="text-[10px] text-on-surface-variant font-semibold">{label}</span>
                         </div>

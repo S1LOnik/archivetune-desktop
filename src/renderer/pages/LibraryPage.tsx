@@ -3,7 +3,7 @@ import StyledSelect from '../components/StyledSelect';
 import { useShallow } from 'zustand/react/shallow';
 import { formatCount, trackCount } from '../lib/interfaceText';
 import { sortLikedByAddedAt } from '../../shared/libraryHelpers';
-import React, { useCallback, useState, useMemo, useEffect } from 'react';
+import React, { useCallback, useState, useMemo, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FolderOpen,
@@ -530,6 +530,17 @@ export default function LibraryPage() {
     }
   };
 
+  const libraryTabsRef = useRef<HTMLDivElement>(null);
+  const [tabsOverflow, setTabsOverflow] = useState({ left: false, right: false });
+
+  const updateTabsOverflow = useCallback(() => {
+    const el = libraryTabsRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setTabsOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
   const tabs: Array<{ id: MainTab; label: string; count?: number; badge?: string }> = [
     { id: 'liked', label: 'Liked', count: likedSongs.length },
     { id: 'playlists', label: 'Playlists', count: playlists.length },
@@ -541,6 +552,23 @@ export default function LibraryPage() {
     { id: 'ytmusic', label: 'YouTube Music', badge: ytmConnected ? 'ON' : undefined },
     { id: 'soundcloud', label: 'SoundCloud', badge: scConnected ? 'ON' : undefined },
   ];
+
+  useEffect(() => {
+    const el = libraryTabsRef.current;
+    if (!el) return;
+    updateTabsOverflow();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateTabsOverflow);
+      return () => window.removeEventListener('resize', updateTabsOverflow);
+    }
+    const ro = new ResizeObserver(updateTabsOverflow);
+    ro.observe(el);
+    window.addEventListener('resize', updateTabsOverflow);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateTabsOverflow);
+    };
+  }, [updateTabsOverflow, tabs.length, likedSongs.length, playlists.length, tracks.length, history.length, blockedArtists.length, spotifyConnected, ytmConnected, scConnected]);
 
   return (
     <div className="screen">
@@ -584,14 +612,16 @@ export default function LibraryPage() {
                 </button>
               )}
               <button
+                type="button"
                 onClick={handleAddFiles}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container text-on-surface hover:bg-surface-container-high text-xs font-semibold"
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container text-on-surface hover:bg-surface-container-high text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <FileAudio size={14} /> Files
               </button>
               <button
+                type="button"
                 onClick={handleAddDirectory}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-container-highest text-xs font-semibold"
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-container-highest text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <FolderOpen size={14} /> Folder
               </button>
@@ -604,37 +634,46 @@ export default function LibraryPage() {
 
       {/* Main Navigation Tabs (Unified + Spotify + YTM + SC) + Filter */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="library-tabs flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                aria-pressed={active}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  if (tab.id !== 'playlists') setSelectedPlaylistId(null);
-                }}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                  active
-                    ? 'bg-primary text-on-primary shadow-md shadow-primary/20'
-                    : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.count !== undefined && (
-                  <span className={`text-[10px] opacity-80`}>({tab.count})</span>
-                )}
-                {tab.badge && (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      active ? 'bg-on-primary' : 'bg-emerald-400'
-                    }`}
-                  />
-                )}
-              </button>
-            );
-          })}
+        <div className="library-tabs min-w-0 max-w-full">
+          <div
+            ref={libraryTabsRef}
+            onScroll={updateTabsOverflow}
+            data-overflow-left={tabsOverflow.left ? 'true' : undefined}
+            data-overflow-right={tabsOverflow.right ? 'true' : undefined}
+            className="library-tabs-scroll"
+          >
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    if (tab.id !== 'playlists') setSelectedPlaylistId(null);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    active
+                      ? 'bg-primary text-on-primary shadow-md shadow-primary/20'
+                      : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span className="text-[10px] opacity-80">({tab.count})</span>
+                  )}
+                  {tab.badge && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        active ? 'bg-on-primary' : 'bg-emerald-400'
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="search-field flex items-center gap-2 bg-surface-container px-3 py-2.5 rounded-xl w-full sm:w-72">
