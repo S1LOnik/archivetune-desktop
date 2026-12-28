@@ -1174,10 +1174,12 @@ export async function resolveUniversalStream(
       !forceSource && !knownIsrc && (origin === 'apple' || origin === 'yandex')
       ? await adapters[origin].lookup(track.id.slice(origin.length + 1), metadataSignal).catch(() => null)
       : undefined;
+    const needsLosslessIsrc =
+      autoLosslessSources.length > 0 && (priority === 'download' || settings.autoUpgradeLossless);
     const needsSpotifyRecordingMetadata = Boolean(
       originSpotifyId && !explicitYouTubeResolution && !forceSource && (
         !(track.duration && track.duration > 0) ||
-        (!knownIsrc && (autoLosslessSources.length > 0 || !preferNativeSpotify))
+        (!knownIsrc && (needsLosslessIsrc || !preferNativeSpotify))
       )
     );
     const recording = originSong ?? (needsSpotifyRecordingMetadata
@@ -1308,7 +1310,7 @@ export async function resolveUniversalStream(
             !(outcome.actualSource === 'youtube' && chain.includes('spotify') && settings.nativeSpotifyEnabled && !nativeSpotifyNeedsLogin()));
         if (!forceSource && excludedSources.length === 0 && !canonical && !isMusicSource(outcome.actualSource)) {
           const ttlMs = outcome.actualSource === 'spotify' ? 4 * 60 * 1000 : 15 * 60 * 1000;
-          if (outcome.actualSource !== 'spotify' && cacheableResult) {
+          if (priority !== 'download' && outcome.actualSource !== 'spotify' && cacheableResult) {
             if (universalResolutionCache.size >= 200) {
               universalResolutionCache.delete(universalResolutionCache.keys().next().value!);
             }
