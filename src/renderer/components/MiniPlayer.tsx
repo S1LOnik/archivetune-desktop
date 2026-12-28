@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Smartphone,
   PanelRight,
+  Music,
 } from 'lucide-react';
 import { resolveShellLayout } from '../../shared/desktopShellLayout';
 import { usePlayerStore, useUIStore } from '../store';
@@ -288,8 +289,8 @@ export default function MiniPlayer() {
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-primary text-xl font-bold">
-                🎵
+              <div className="w-full h-full flex items-center justify-center text-primary">
+                <Music size={20} aria-hidden="true" />
               </div>
             )}
             <div className="absolute inset-0 bg-surface/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-2xl">

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { available, musicIds } from '../../shared/musicSources';
 import { useMusicStatus } from './MusicAccounts';
 import React, { useEffect, useState } from 'react';
-import { X, RefreshCw, CheckCircle2, Sparkles, ArrowRight } from 'lucide-react';
+import { X, RefreshCw, CheckCircle2, Sparkles, ArrowRight, Music } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
 import { rankSourceCandidates } from '../../shared/sourceCandidates';
@@ -231,7 +231,9 @@ export default function SourceSwitcherModal() {
                     {cand.thumbnail ? (
                       <img src={cand.thumbnail} alt="" className="w-full h-full object-cover" />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-xs">🎵</div>
+                      <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                        <Music size={16} aria-hidden="true" />
+                      </div>
                     )}
                   </div>
                   <div className="min-w-0 flex-1">

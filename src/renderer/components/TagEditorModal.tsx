@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Tag, Image as ImageIcon, Save } from 'lucide-react';
+import { X, Tag, Image as ImageIcon, Save, Music } from 'lucide-react';
 import { useUIStore, useLibraryStore } from '../store';
 
 export default function TagEditorModal() {
@@ -113,7 +113,9 @@ export default function TagEditorModal() {
                 {coverPreview ? (
                   <img src={coverPreview} alt="" className="w-full h-full object-cover" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                  <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                    <Music size={24} aria-hidden="true" />
+                  </div>
                 )}
               </div>
               <div className="flex-1 space-y-2">

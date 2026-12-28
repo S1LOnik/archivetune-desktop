@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AudioLines, Mic, Speaker, FileAudio, Play, Trash2, Search } from 'lucide-react';
+import { AudioLines, Mic, Speaker, FileAudio, Play, Trash2, Search, Music } from 'lucide-react';
 import { usePlayer } from '../lib/usePlayer';
 import { useUIStore } from '../store';
 
@@ -127,7 +127,9 @@ export default function RecognitionPage() {
               {lastMatch.thumbnail ? (
                 <img src={lastMatch.thumbnail} alt="" className="w-full h-full object-cover" />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                  <Music size={24} aria-hidden="true" />
+                </div>
               )}
             </div>
             <div className="min-w-0 flex-1">
@@ -159,7 +161,7 @@ export default function RecognitionPage() {
                 await window.electronAPI.recognition.clearHistory();
                 setHistory([]);
               }}
-              className="text-xs text-red-400 hover:underline flex items-center gap-1"
+              className="text-xs text-error hover:underline flex items-center gap-1"
             >
               <Trash2 size={12} /> Clear
             </button>
@@ -175,7 +177,9 @@ export default function RecognitionPage() {
                 {item.thumbnail ? (
                   <img src={item.thumbnail} alt="" className="w-full h-full object-cover" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center">🎵</div>
+                  <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                    <Music size={18} aria-hidden="true" />
+                  </div>
                 )}
               </div>
               <div className="min-w-0 flex-1">

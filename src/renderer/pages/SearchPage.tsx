@@ -255,7 +255,7 @@ export default function SearchPage() {
           <button
             type="submit"
             disabled={!query.trim()}
-            className="px-6 py-3 bg-primary text-on-primary rounded-2xl text-sm font-bold hover:opacity-90 transition-opacity disabled:opacity-40 shadow-md shadow-primary/20"
+            className="px-6 py-3 bg-primary text-on-primary rounded-2xl text-sm font-bold hover:opacity-90 transition-all disabled:bg-surface-container-highest disabled:text-on-surface-variant disabled:shadow-none disabled:opacity-90 shadow-md shadow-primary/20 whitespace-nowrap shrink-0"
           >
             Search
           </button>

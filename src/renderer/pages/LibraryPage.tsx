@@ -687,7 +687,7 @@ export default function LibraryPage() {
                   onClick={() => setLikedSourceFilter(pill.id as any)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
                     likedSourceFilter === pill.id
-                      ? 'bg-primary/20 text-primary  '
+                      ? 'bg-primary text-on-primary shadow-sm'
                       : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
@@ -920,7 +920,7 @@ export default function LibraryPage() {
                       deletePlaylist(selectedPlaylist.id);
                       setSelectedPlaylistId(null);
                     }}
-                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
+                    className="p-2 rounded-xl bg-error/15 text-error hover:bg-error/25"
                     title="Delete playlist"
                   >
                     <Trash2 size={14} />
@@ -942,7 +942,15 @@ export default function LibraryPage() {
               {filteredPlaylists.map((pl) => (
                 <div
                   key={pl.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedPlaylistId(pl.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedPlaylistId(pl.id);
+                    }
+                  }}
                   className="p-4 rounded-2xl bg-surface-container hover:bg-surface-container-high cursor-pointer transition-all flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -997,7 +1005,7 @@ export default function LibraryPage() {
                   className="p-4 rounded-2xl bg-surface-container flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Ban size={16} className="text-rose-400 shrink-0" />
+                    <Ban size={16} className="text-error shrink-0" />
                     <span className="text-sm font-semibold text-on-surface truncate">{artist}</span>
                   </div>
                   <button
@@ -1200,7 +1208,7 @@ export default function LibraryPage() {
         <div className="space-y-4">
           {!ytmConnected ? (
             <div className="p-10 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] text-center space-y-4">
-              <Radio size={44} className="mx-auto text-rose-400" />
+              <Radio size={44} className="mx-auto text-error" />
               <div>
                 <h2 className="text-lg font-black text-on-surface">YouTube Music not connected</h2>
                 <p className="text-xs text-on-surface-variant mt-1">
@@ -1209,7 +1217,7 @@ export default function LibraryPage() {
               </div>
               <button
                 onClick={() => navigate('/integrations')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-500 text-white text-xs font-black"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-on-primary text-xs font-black"
               >
                 <PlugZap size={14} /> Connect YouTube Music
               </button>
@@ -1230,7 +1238,7 @@ export default function LibraryPage() {
                       onClick={() => setYtmSubTab(sub.id)}
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
                         ytmSubTab === sub.id
-                          ? 'bg-rose-500 text-white'
+                          ? 'bg-primary text-on-primary'
                           : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
                       }`}
                     >
@@ -1254,7 +1262,7 @@ export default function LibraryPage() {
 
               {ytmLoading ? (
                 <div className="flex items-center gap-2 py-12 justify-center text-on-surface-variant text-sm">
-                  <Loader2 size={18} className="animate-spin text-rose-400" /> Loading YouTube Music…
+                  <Loader2 size={18} className="animate-spin text-primary" /> Loading YouTube Music…
                 </div>
               ) : ytmSubTab === 'liked' ? (
                 <div className="space-y-1">

@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Zap,
   Layers,
+  Music,
   X,
 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
@@ -817,7 +818,7 @@ export default function HomePage() {
                         className="w-12 h-12 object-cover group-hover:scale-105 transition-transform"
                       />
                     ) : (
-                      <div className="w-12 h-12 flex items-center justify-center text-lg">🎵</div>
+                      <div className="w-12 h-12 flex items-center justify-center"><Music size={18} className="text-on-surface-variant" aria-hidden="true" /></div>
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -894,7 +895,7 @@ export default function HomePage() {
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                      <div className="w-full h-full flex items-center justify-center"><Music size={24} className="text-on-surface-variant" aria-hidden="true" /></div>
                     )}
                     <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-secondary uppercase">
                       {item.type === 'song' ? 'YT' : item.type}
@@ -1107,7 +1108,7 @@ export default function HomePage() {
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                    <div className="w-full h-full flex items-center justify-center"><Music size={24} className="text-on-surface-variant" aria-hidden="true" /></div>
                   )}
                   <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary">
                     SP
@@ -1173,7 +1174,7 @@ export default function HomePage() {
                       className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                    <div className="w-full h-full flex items-center justify-center"><Music size={24} className="text-on-surface-variant" aria-hidden="true" /></div>
                   )}
                   <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                     <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">

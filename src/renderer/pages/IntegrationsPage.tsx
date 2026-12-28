@@ -227,25 +227,25 @@ export default function IntegrationsPage() {
         {/* SPOTIFY CARD */}
         <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5 flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-green-500/25 to-emerald-600/15 text-green-400 flex items-center justify-center font-black text-lg shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br from-green-500/25 to-emerald-600/15 text-green-400 flex items-center justify-center font-black text-lg shadow-sm">
                   SP
                 </div>
-                <div>
-                  <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
-                    <span>Spotify</span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base font-extrabold text-on-surface flex flex-wrap items-center gap-2">
+                    <span className="whitespace-nowrap">Spotify</span>
                     {spotifyConnected ? (
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold inline-flex items-center gap-1">
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
                         <CheckCircle2 size={11} /> Connected
                       </span>
                     ) : (
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1">
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
                         <XCircle size={11} /> Not connected
                       </span>
                     )}
                   </h2>
-                  <p className="text-xs text-on-surface-variant mt-0.5">
+                  <p className="text-xs text-on-surface-variant mt-0.5 break-words">
                     {spotifyConnected && spotifyUser
                       ? `${spotifyUser.displayName} (${spotifyUser.product || 'WebPlayer'})`
                       : 'OAuth WebPlayer + sp_dc + BPM Features + Canvas'}
@@ -254,10 +254,10 @@ export default function IntegrationsPage() {
               </div>
 
               {spotifyConnected ? (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     onClick={handleSyncSpotifyLiked}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition-all"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition-all whitespace-nowrap shrink-0"
                   >
                     Sync Likes
                   </button>
@@ -266,7 +266,7 @@ export default function IntegrationsPage() {
                       await window.electronAPI.spotify.disconnect();
                       await refreshAllStatuses();
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all"
+                    className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-error/20 text-error text-xs font-semibold transition-all whitespace-nowrap shrink-0"
                   >
                     Sign out
                   </button>
@@ -274,7 +274,7 @@ export default function IntegrationsPage() {
               ) : (
                 <button
                   onClick={handleSpotifyLogin}
-                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition-all shadow-md active:scale-98"
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition-all shadow-md active:scale-98 whitespace-nowrap shrink-0"
                 >
                   Sign in to Spotify
                 </button>
@@ -290,11 +290,11 @@ export default function IntegrationsPage() {
               value={manualSpDc}
               onChange={(e) => setManualSpDc(e.target.value)}
               placeholder="Or paste sp_dc / Bearer token manually..."
-              className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
+              className="min-w-0 flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 border border-[var(--glass-edge)] text-xs text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <button
               onClick={handleSpotifyManual}
-              className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-emerald-500/20 text-xs font-semibold text-on-surface transition-all"
+              className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-emerald-500/20 text-xs font-semibold text-on-surface transition-all whitespace-nowrap shrink-0"
             >
               Link
             </button>
@@ -304,25 +304,25 @@ export default function IntegrationsPage() {
         {/* YOUTUBE MUSIC CARD */}
         <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5 flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-red-500/25 to-rose-600/15 text-red-400 flex items-center justify-center font-black text-lg shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="w-12 h-12 shrink-0 rounded-2xl bg-primary/20 text-primary flex items-center justify-center font-black text-lg shadow-sm border border-[var(--glass-edge)]">
                   YT
                 </div>
-                <div>
-                  <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
-                    <span>YouTube Music</span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base font-extrabold text-on-surface flex flex-wrap items-center gap-2">
+                    <span className="whitespace-nowrap">YouTube Music</span>
                     {ytmConnected ? (
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold inline-flex items-center gap-1">
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-primary/20 text-primary font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
                         <CheckCircle2 size={11} /> SAPISID
                       </span>
                     ) : (
-                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold">
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-bold whitespace-nowrap shrink-0">
                         Guest mode
                       </span>
                     )}
                   </h2>
-                  <p className="text-xs text-on-surface-variant mt-0.5">
+                  <p className="text-xs text-on-surface-variant mt-0.5 break-words">
                     {ytmConnected && ytmActiveAccount
                       ? `${ytmActiveAccount.name} (${ytmActiveAccount.channelHandle || ytmActiveAccount.email || 'Primary'})`
                       : 'Google Cookie Auth + dataSyncId + Multi-account + Two-way likes'}
@@ -330,12 +330,12 @@ export default function IntegrationsPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {ytmConnected && (
                   <>
                     <button
                       onClick={handleSyncYtmLiked}
-                      className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-bold transition-all"
+                      className="px-3 py-1.5 rounded-xl bg-primary/20 hover:bg-primary/30 text-primary text-xs font-bold transition-all whitespace-nowrap shrink-0"
                     >
                       Sync YTM
                     </button>
@@ -344,7 +344,7 @@ export default function IntegrationsPage() {
                         await window.electronAPI.ytmAuth.logout();
                         await refreshAllStatuses();
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all"
+                      className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-error/20 text-error text-xs font-semibold transition-all whitespace-nowrap shrink-0"
                     >
                       Sign out
                     </button>
@@ -352,7 +352,7 @@ export default function IntegrationsPage() {
                 )}
                 <button
                   onClick={handleYtmLogin}
-                  className="px-4 py-2 rounded-xl bg-red-500 hover:bg-red-400 text-white text-xs font-black transition-all shadow-md active:scale-98"
+                  className="px-4 py-2 rounded-xl bg-primary hover:opacity-90 text-on-primary text-xs font-black transition-all shadow-md active:scale-98 whitespace-nowrap shrink-0"
                 >
                   {ytmConnected ? '+ Account' : 'Sign in with Google'}
                 </button>
@@ -375,9 +375,9 @@ export default function IntegrationsPage() {
                         await refreshAllStatuses();
                         pushToast(`Active channel: ${acc.name}`, 'info');
                       }}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold transition-all shadow-sm ${
+                      className={`px-3 py-1 rounded-full text-xs font-semibold transition-all shadow-sm whitespace-nowrap ${
                         isActive
-                          ? 'bg-red-500/20 text-red-200'
+                          ? 'bg-primary/20 text-primary'
                           : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
                       }`}
                     >
@@ -394,11 +394,11 @@ export default function IntegrationsPage() {
               value={manualYtCookie}
               onChange={(e) => setManualYtCookie(e.target.value)}
               placeholder="Or paste YouTube Cookie (with SAPISID)..."
-              className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
+              className="min-w-0 flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 border border-[var(--glass-edge)] text-xs text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <button
               onClick={handleYtmManual}
-              className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-red-500/20 text-xs font-semibold text-on-surface transition-all"
+              className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-primary/20 text-xs font-semibold text-on-surface transition-all whitespace-nowrap shrink-0"
             >
               Cookie
             </button>
@@ -411,28 +411,28 @@ export default function IntegrationsPage() {
         {/* SOUNDCLOUD */}
         <div className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-4 flex flex-col justify-between">
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-500/25 to-orange-600/15 text-amber-400 flex items-center justify-center font-black text-sm shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-amber-500/25 to-orange-600/15 text-amber-400 flex items-center justify-center font-black text-sm shadow-sm">
                   SC
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
-                    <span>SoundCloud</span>
-                    <span className="text-[10px] text-on-surface-variant font-normal">(optional source)</span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-bold text-on-surface flex flex-wrap items-center gap-2">
+                    <span className="whitespace-nowrap">SoundCloud</span>
+                    <span className="text-[10px] text-on-surface-variant font-normal whitespace-nowrap">(optional source)</span>
                   </h3>
-                  <p className="text-xs text-on-surface-variant">
+                  <p className="text-xs text-on-surface-variant break-words">
                     {scConnected && scUser ? `Profile: ${scUser.username}` : 'OAuth WebView + auto client_id rotation'}
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   onClick={async () => {
                     const r = await window.electronAPI.soundcloud.refreshClientId();
                     pushToast(r.ok ? `Client ID refreshed (${r.clientId?.slice(0, 8)}...)` : 'client_id error', 'info');
                   }}
-                  className="p-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+                  className="p-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all shrink-0"
                   title="Refresh client_id"
                 >
                   <RefreshCw size={14} />
@@ -443,14 +443,14 @@ export default function IntegrationsPage() {
                       await window.electronAPI.soundcloud.logout();
                       await refreshAllStatuses();
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-red-500/20 text-red-300 text-xs font-semibold transition-all"
+                    className="px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-error/20 text-error text-xs font-semibold transition-all whitespace-nowrap shrink-0"
                   >
                     Sign out
                   </button>
                 ) : (
                   <button
                     onClick={handleScLogin}
-                    className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold transition-all shadow-md"
+                    className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold transition-all shadow-md whitespace-nowrap shrink-0"
                   >
                     Sign in
                   </button>
@@ -463,11 +463,11 @@ export default function IntegrationsPage() {
               value={manualScToken}
               onChange={(e) => setManualScToken(e.target.value)}
               placeholder="Manual SoundCloud OAuth token..."
-              className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
+              className="min-w-0 flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 border border-[var(--glass-edge)] text-xs text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <button
               onClick={handleScManual}
-              className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-amber-500/20 text-xs font-semibold text-on-surface transition-all"
+              className="px-4 py-2.5 rounded-2xl bg-surface-container-highest hover:bg-amber-500/20 text-xs font-semibold text-on-surface transition-all whitespace-nowrap shrink-0"
             >
               OK
             </button>
@@ -480,7 +480,7 @@ export default function IntegrationsPage() {
             <Sparkles size={17} className="text-cyan-400" />
             <span>Hi-Res & Lossless Providers (Tidal, Qobuz, Deezer)</span>
           </h3>
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="space-y-1.5">
               <span className="text-on-surface-variant font-medium">Tidal Quality</span>
               <select
@@ -489,7 +489,7 @@ export default function IntegrationsPage() {
                   setTidalQuality(e.target.value);
                   void window.electronAPI.db.updateSettings({ tidalQuality: e.target.value as any });
                 }}
-                className="w-full px-3 py-2 rounded-xl bg-surface-container-high text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer"
+                className="w-full px-3 pr-8 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer"
               >
                 <option value="HI_RES_LOSSLESS">Hi-Res FLAC (24-bit)</option>
                 <option value="LOSSLESS">CD Lossless (16/44.1)</option>
@@ -504,7 +504,7 @@ export default function IntegrationsPage() {
                   setQobuzQuality(e.target.value);
                   void window.electronAPI.db.updateSettings({ qobuzQuality: e.target.value as any });
                 }}
-                className="w-full px-3 py-2 rounded-xl bg-surface-container-high text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer"
+                className="w-full px-3 pr-8 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface font-semibold focus:bg-surface-container-highest transition-all cursor-pointer"
               >
                 <option value="HI_RES_192">Hi-Res 24/192</option>
                 <option value="LOSSLESS">FLAC 16/44.1</option>
@@ -512,7 +512,7 @@ export default function IntegrationsPage() {
               </select>
             </label>
           </div>
-          <div className="grid grid-cols-3 gap-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
             <input
               value={tidalToken}
               onChange={(e) => {
@@ -520,7 +520,7 @@ export default function IntegrationsPage() {
                 void window.electronAPI.db.updateSettings({ tidalToken: e.target.value });
               }}
               placeholder="Tidal Token"
-              className="px-3 py-2 rounded-xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant/40 focus:bg-surface-container-highest transition-all"
+              className="min-w-0 px-3 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <input
               value={qobuzToken}
@@ -529,7 +529,7 @@ export default function IntegrationsPage() {
                 void window.electronAPI.db.updateSettings({ qobuzToken: e.target.value });
               }}
               placeholder="Qobuz Token"
-              className="px-3 py-2 rounded-xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant/40 focus:bg-surface-container-highest transition-all"
+              className="min-w-0 px-3 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
             <input
               value={deezerArl}
@@ -538,7 +538,7 @@ export default function IntegrationsPage() {
                 void window.electronAPI.db.updateSettings({ deezerArl: e.target.value });
               }}
               placeholder="Deezer ARL"
-              className="px-3 py-2 rounded-xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant/40 focus:bg-surface-container-highest transition-all"
+              className="min-w-0 px-3 py-2 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
             />
           </div>
         </div>
@@ -548,15 +548,15 @@ export default function IntegrationsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* PRIORITY ROUTING */}
         <section className="p-6 rounded-[14px] bg-surface-container/[0.55] border border-[var(--glass-edge)] space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2.5">
-              <Shield size={18} className="text-primary" />
+              <Shield size={18} className="text-primary shrink-0" />
               <span>Smart Switching & Priority</span>
             </h2>
             <select
               value={preferredAudioSource}
               onChange={(e) => setPreferredAudioSource(e.target.value as any)}
-              className="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-bold text-primary focus:bg-surface-container-highest cursor-pointer transition-all"
+              className="px-3 pr-8 py-1.5 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-xs font-bold text-primary focus:bg-surface-container-highest cursor-pointer transition-all"
             >
               <option value="auto">Auto (by priority)</option>
               {sourceOrder.filter(id => id !== 'apple' && enabledSources[id] !== false && available(id, status)).map((s) => (
@@ -655,7 +655,7 @@ export default function IntegrationsPage() {
                         ? 'text-emerald-300'
                         : item.status === 'degraded'
                         ? 'text-amber-300'
-                        : 'text-red-400'
+                        : 'text-error'
                     }`}
                   >
                     <span
@@ -664,7 +664,7 @@ export default function IntegrationsPage() {
                           ? 'bg-emerald-400'
                           : item.status === 'degraded'
                           ? 'bg-amber-400'
-                          : 'bg-red-400'
+                          : 'bg-error'
                       }`}
                     />
                     {item.latencyMs !== null ? `${item.latencyMs}ms` : 'Offline'}
@@ -687,12 +687,12 @@ export default function IntegrationsPage() {
                 value={importUrl}
                 onChange={(e) => setImportUrl(e.target.value)}
                 placeholder="https://open.spotify.com/playlist/... or youtube.com/playlist?list=..."
-                className="flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:bg-surface-container-highest transition-all"
+                className="min-w-0 flex-1 px-3.5 py-2.5 rounded-2xl bg-surface-container-high/80 border border-[var(--glass-edge)] text-xs text-on-surface placeholder:text-on-surface-variant/70 focus:bg-surface-container-highest transition-all"
               />
               <button
                 onClick={handleImportUrl}
                 disabled={importing}
-                className="px-4 py-2.5 rounded-2xl bg-primary hover:bg-rose-400 text-on-primary text-xs font-bold transition-all disabled:opacity-50 shadow-md active:scale-98"
+                className="px-4 py-2.5 rounded-2xl bg-primary hover:opacity-90 text-on-primary text-xs font-bold transition-all disabled:opacity-50 shadow-md active:scale-98 whitespace-nowrap shrink-0"
               >
                 {importing ? 'Importing...' : 'Import URL'}
               </button>

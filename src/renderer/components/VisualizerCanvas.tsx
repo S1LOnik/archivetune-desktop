@@ -26,7 +26,22 @@ export default function VisualizerCanvas({
     const numBands = variant === 'mini' ? 16 : 48;
     let wasmMod: WasmVisualizerModule | null = null;
 
+    const motionReduced = () =>
+      document.documentElement.hasAttribute('data-reduced-motion') ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const shouldLoop = () =>
+      !cancelled && !document.hidden && !motionReduced() && usePlayerStore.getState().isPlaying;
+
+    const scheduleFrame = () => {
+      if (!rafId && !cancelled && !document.hidden) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+
     const draw = (now: number) => {
+      rafId = 0;
       if (cancelled) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
@@ -78,16 +93,42 @@ export default function VisualizerCanvas({
         }
       }
 
-      rafId = requestAnimationFrame(draw);
+      if (shouldLoop()) {
+        rafId = requestAnimationFrame(draw);
+      }
     };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (wasmMod) {
+        scheduleFrame();
+      }
+    };
+
+    const unsubscribePlayer = usePlayerStore.subscribe((state, prev) => {
+      if (state.isPlaying !== prev.isPlaying && wasmMod) {
+        if (state.isPlaying && !document.hidden) {
+          scheduleFrame();
+        } else if (!state.isPlaying && !rafId && !document.hidden) {
+          scheduleFrame();
+        }
+      }
+    });
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     void import('../lib/wasmVisualizer')
       .then((mod) => {
         if (cancelled) return;
         wasmMod = mod;
         void mod.initWasmVisualizer(numBands);
-        lastTs = performance.now();
-        rafId = requestAnimationFrame(draw);
+        if (!document.hidden) {
+          scheduleFrame();
+        }
       })
       .catch(() => {
         // Ignore dynamic visualizer load failures cleanly
@@ -95,7 +136,9 @@ export default function VisualizerCanvas({
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      unsubscribePlayer();
+      if (rafId) cancelAnimationFrame(rafId);
     };
   }, [variant, visualizerMode, seedColor]);
 

@@ -152,7 +152,7 @@ export default function TrackContextMenu() {
           }}
         />}
         <ActionTile
-          icon={<Heart size={19} fill={liked ? 'currentColor' : 'none'} className={liked ? 'text-pink-400' : ''} />}
+          icon={<Heart size={19} fill={liked ? 'currentColor' : 'none'} className={liked ? 'text-primary' : ''} />}
           label={liked ? 'Unlike' : 'Like'}
           onClick={() => {
             toggleLike(track);
@@ -271,7 +271,7 @@ export default function TrackContextMenu() {
         <MenuBtn icon={<Download size={14} />} label="Download" onClick={handleDownload} />
       )}
       <MenuBtn
-        icon={<Ban size={14} className="text-red-400" />}
+        icon={<Ban size={14} className="text-error" />}
         label="Hide Artist"
         onClick={() => {
           toggleBlockArtist(track.artist);

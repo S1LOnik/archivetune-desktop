@@ -916,3 +916,8 @@ html[data-reduced-motion] *::after {
     animation-play-state: running;
   }
 }
+
+html[data-window-hidden] .ambient-breath,
+html[data-window-hidden] .vinyl-disc-rotor {
+  animation-play-state: paused !important;
+}

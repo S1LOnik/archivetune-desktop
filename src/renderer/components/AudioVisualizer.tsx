@@ -59,6 +59,7 @@ export default memo(function AudioVisualizer({
     const accent = resolveVisualizerColor(ctx, themeColor);
 
     let rafId = 0;
+    let disposed = false;
     const bins = 40;
     const levels = new Float32Array(bins).fill(0.12);
     const barGradient = ctx.createLinearGradient(0, canvas.height * 0.3, 0, canvas.height);
@@ -67,8 +68,14 @@ export default memo(function AudioVisualizer({
     let phase = 0;
     let lastFrame = 0;
 
+    const shouldLoop = () => animate && !document.hidden;
+
     const render = (now: number) => {
-      if (animate) rafId = requestAnimationFrame(render);
+      rafId = 0;
+      if (disposed) return;
+      if (shouldLoop()) {
+        rafId = requestAnimationFrame(render);
+      }
       const elapsed = lastFrame ? now - lastFrame : 1000 / 30;
       if (elapsed < 1000 / 30 - 1) return;
       lastFrame = now;
@@ -127,11 +134,29 @@ export default memo(function AudioVisualizer({
           ctx.stroke();
         }
       }
-
     };
 
-    rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (shouldLoop() && !rafId) {
+        lastFrame = 0;
+        rafId = requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (!document.hidden) {
+      rafId = requestAnimationFrame(render);
+    }
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, [visualizerEnabled, activeStyle, animate, themeColor, height]);
 
   if (!visualizerEnabled) return null;

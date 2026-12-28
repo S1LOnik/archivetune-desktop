@@ -486,7 +486,7 @@ export default function NowPlayingSidePanel() {
                       title={liked ? 'Remove from favorites' : 'Add to favorites'}
                       className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                         liked
-                          ? 'text-red-500 bg-red-500/12 hover:bg-red-500/20'
+                          ? 'text-primary bg-primary/15 hover:bg-primary/25'
                           : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80'
                       }`}
                     >

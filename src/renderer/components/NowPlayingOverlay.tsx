@@ -555,7 +555,7 @@ export default function NowPlayingOverlay() {
 
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     ctx.font = '600 26px sans-serif';
-    ctx.fillText('🌸 ArchiveTune Extended Edition', 90, 1260);
+    ctx.fillText('ArchiveTune Extended Edition', 90, 1260);
 
     const dataUrl = canvas.toDataURL('image/png');
     const a = document.createElement('a');
@@ -621,8 +621,8 @@ export default function NowPlayingOverlay() {
       );
     }
     return (
-      <div className="w-full h-full bg-surface-container-high flex items-center justify-center text-6xl">
-        🎵
+      <div className="w-full h-full bg-surface-container-high flex items-center justify-center">
+        <Music2 size={56} className="text-on-surface-variant" aria-hidden="true" />
       </div>
     );
   };

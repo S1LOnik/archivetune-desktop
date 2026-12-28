@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Loader2, Plus, Heart, MoreVertical } from 'lucide-react';
+import { Play, Pause, Loader2, Music, Plus, Heart, MoreVertical } from 'lucide-react';
 import { usePlayerStore, useUIStore } from '../store';
 import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
@@ -112,7 +112,9 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
         {track.thumbnail ? (
           <img loading="lazy" decoding="async" src={track.thumbnail} alt={track.title} className="w-full h-full object-cover" />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-lg">🎵</div>
+          <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+            <Music size={16} aria-hidden="true" />
+          </div>
         )}
       </div>
 
@@ -126,7 +128,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
               Starting…
             </span>
           ) : hasError ? (
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-red-500/20 text-red-300">
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 bg-error/20 text-error">
               Error · retry
             </span>
           ) : badgeText ? (
@@ -162,7 +164,7 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
         }}
         className={`p-1.5 rounded-full transition-all ${
           liked
-            ? 'text-pink-400 opacity-100'
+            ? 'text-primary opacity-100'
             : 'text-on-surface-variant opacity-0 group-hover:opacity-100 hover:text-on-surface'
         }`}
         title={liked ? 'Remove from Liked' : 'Add to Liked'}

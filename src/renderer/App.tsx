@@ -180,6 +180,18 @@ function AppContent() {
   }, [setShowQuickSearch]);
 
   useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.toggleAttribute('data-window-hidden', document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      document.documentElement.removeAttribute('data-window-hidden');
+    };
+  }, []);
+
+  useEffect(() => {
     void hydrateStoresFromDatabase();
   }, []);
 

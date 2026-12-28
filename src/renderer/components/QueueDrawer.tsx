@@ -12,6 +12,7 @@ import {
   ArrowDown,
   Disc3,
   ListMusic,
+  Music,
   Save,
   Sparkles,
 } from 'lucide-react';
@@ -91,7 +92,7 @@ export default function QueueDrawer() {
               <button
                 onClick={clearQueue}
                 title="Clear queue"
-                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-red-400"
+                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-error"
               >
                 <Trash2 size={14} />
               </button>
@@ -158,7 +159,9 @@ export default function QueueDrawer() {
                       {track.thumbnail ? (
                         <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-xs">🎵</div>
+                        <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                          <Music size={14} aria-hidden="true" />
+                        </div>
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -191,7 +194,7 @@ export default function QueueDrawer() {
                       </button>
                       <button
                         onClick={() => removeFromQueue(idx)}
-                        className="p-1 rounded hover:bg-surface-container-highest text-red-400"
+                        className="p-1 rounded hover:bg-surface-container-highest text-error"
                       >
                         <X size={12} />
                       </button>
