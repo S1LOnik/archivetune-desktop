@@ -49,7 +49,7 @@ for (const status of [206, 403, 'ETIMEDOUT']) {
   });
 }
 
-test('Authenticated cookies pass Netscape --cookies jar to yt-dlp without visionos and delete temp file', async t => {
+test('Authenticated session tries unauthenticated visionos first and clears earlier bot_check error', async t => {
   const load = Module._load;
   t.mock.method(Module, '_load', function (name, ...args) {
     if (name === 'electron') return { app: { getPath: () => '/tmp', on() {} }, ipcMain: { handle() {} } };
@@ -74,15 +74,9 @@ test('Authenticated cookies pass Netscape --cookies jar to yt-dlp without vision
     return req;
   });
 
-  let seenCookiePath = '';
-  let seenCookieContent = '';
-  let seenExtractorArgs = '';
+  let seenArgs = [];
   const extract = t.mock.method(childProcess, 'execFile', (_, args, options, callback) => {
-    const cookieIdx = args.indexOf('--cookies');
-    seenCookiePath = cookieIdx >= 0 ? args[cookieIdx + 1] : '';
-    seenCookieContent = seenCookiePath && fs.existsSync(seenCookiePath) ? fs.readFileSync(seenCookiePath, 'utf8') : '';
-    const extIdx = args.indexOf('--extractor-args');
-    seenExtractorArgs = extIdx >= 0 ? args[extIdx + 1] : '';
+    seenArgs = args;
     callback(null, JSON.stringify({ formats: [{ vcodec: 'none', acodec: 'opus', protocol: 'https', url }] }));
   });
 
@@ -96,11 +90,9 @@ test('Authenticated cookies pass Netscape --cookies jar to yt-dlp without vision
   const resolved = await yt.ytmusicGetStreamUrl('zoUGq5m8PEY');
   assert.equal(resolved, url);
   assert.equal(extract.mock.callCount(), 1);
-  assert.ok(seenCookiePath, 'expected --cookies argument');
-  assert.equal(seenExtractorArgs, 'youtube:skip=hls,dash');
-  assert.match(seenCookieContent, /^\.youtube\.com\tTRUE\t\/\tTRUE\t\d+\tSAPISID\ts1$/m);
-  assert.match(seenCookieContent, /^\.youtube\.com\tTRUE\t\/\tTRUE\t\d+\tLOGIN_INFO\tl1$/m);
-  assert.equal(fs.existsSync(seenCookiePath), false, 'temporary cookie file must be deleted after yt-dlp finishes');
+  assert.equal(seenArgs.includes('--cookies'), false, 'fast visionos run must not pass --cookies');
+  const extIdx = seenArgs.indexOf('--extractor-args');
+  assert.equal(seenArgs[extIdx + 1], 'youtube:player_client=visionos;skip=hls,dash');
   assert.equal(yt.ytmusicGetLastStreamError('zoUGq5m8PEY'), null);
 });
 
@@ -136,7 +128,7 @@ test('Bot-check failure records sanitized error when extraction fails without co
   assert.equal(yt.ytmusicGetLastStreamError('zoUGq5m8PEY')?.code, 'bot_check');
 });
 
-test('yt-dlp always passes -4 and forwards cookies to the fallback run', async t => {
+test('yt-dlp always passes -4 and uses cookies only on the fallback run', async t => {
   const load = Module._load;
   t.mock.method(Module, '_load', function (name, ...args) {
     if (name === 'electron') return { app: { getPath: () => '/tmp', on() {} }, ipcMain: { handle() {} } };
@@ -155,16 +147,23 @@ test('yt-dlp always passes -4 and forwards cookies to the fallback run', async t
   t.mock.method(https, 'request', (_, options, callback) => {
     const req = new EventEmitter();
     req.write = () => {};
-    req.end = () => callback(Readable.from([JSON.stringify({ playabilityStatus: { status: 'LOGIN_REQUIRED' } })]));
+    req.end = () => callback(Readable.from([JSON.stringify({
+      playabilityStatus: { status: 'LOGIN_REQUIRED', reason: "Sign in to confirm you're not a bot" },
+    })]));
     return req;
   });
 
   const calls = [];
+  let seenCookiePath = '';
+  let seenCookieContent = '';
   t.mock.method(childProcess, 'execFile', (_, args, options, callback) => {
     calls.push(args);
     if (calls.length === 1) {
       callback(new Error('Command failed'), '', 'ERROR: temporary failure\n');
     } else {
+      const cookieIdx = args.indexOf('--cookies');
+      seenCookiePath = cookieIdx >= 0 ? args[cookieIdx + 1] : '';
+      seenCookieContent = seenCookiePath && fs.existsSync(seenCookiePath) ? fs.readFileSync(seenCookiePath, 'utf8') : '';
       callback(null, JSON.stringify({ formats: [{ vcodec: 'none', acodec: 'opus', protocol: 'https', url }] }));
     }
   });
@@ -180,8 +179,14 @@ test('yt-dlp always passes -4 and forwards cookies to the fallback run', async t
   assert.equal(calls.length, 2);
   assert.ok(calls[0].includes('-4'), 'fast yt-dlp run must include -4');
   assert.ok(calls[1].includes('-4'), 'fallback yt-dlp run must include -4');
-  assert.ok(calls[0].includes('--cookies'), 'fast yt-dlp run must include --cookies');
+  assert.equal(calls[0].includes('--cookies'), false, 'fast visionos run must not include --cookies');
+  assert.equal(calls[0][calls[0].indexOf('--extractor-args') + 1], 'youtube:player_client=visionos;skip=hls,dash');
   assert.ok(calls[1].includes('--cookies'), 'fallback yt-dlp run must include --cookies');
+  assert.equal(calls[1][calls[1].indexOf('--extractor-args') + 1], 'youtube:skip=hls,dash');
+  assert.match(seenCookieContent, /^\.youtube\.com\tTRUE\t\/\tTRUE\t\d+\tSAPISID\ts1$/m);
+  assert.match(seenCookieContent, /^\.youtube\.com\tTRUE\t\/\tTRUE\t\d+\tLOGIN_INFO\tl1$/m);
+  assert.equal(fs.existsSync(seenCookiePath), false, 'temporary cookie file must be deleted after yt-dlp finishes');
+  assert.equal(yt.ytmusicGetLastStreamError('cookiesFb01'), null);
 });
 
 test('generic unavailable yt-dlp failure does not overwrite bot_check error', async t => {

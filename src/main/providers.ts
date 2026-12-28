@@ -1166,7 +1166,7 @@ export async function resolveUniversalStream(
 
   const resolutionTask = (async (): Promise<SmartStreamResolution> => {
     type SourceResult = Awaited<ReturnType<typeof resolveBySourceId>>;
-    const deadline = Date.now() + (priority === 'download' ? 20000 : forceSource ? 8500 : 7500);
+    const deadline = Date.now() + (priority === 'download' ? 20000 : 8500);
     const metadataTimeout = AbortSignal.timeout(priority === 'download' ? 2000 : 450);
     const metadataSignal = externalSignal ? AbortSignal.any([metadataTimeout, externalSignal]) : metadataTimeout;
     const knownIsrc = normalizeIsrc(track.isrc);
@@ -1201,7 +1201,9 @@ export async function resolveUniversalStream(
       const losslessOnly = !canonical && autoLosslessSources.includes(source);
       if (strictRoute && losslessOnly && !exactIsrc && origin !== 'apple') return null;
       const budget = source === 'spotify' && !forceSource ? (priority === 'download' ? 10000 : spotifyBudget)
-        : losslessOnly ? (priority === 'download' ? 4000 : 1500) : (priority === 'download' ? 12000 : 3500);
+        : losslessOnly ? (priority === 'download' ? 4000 : 1500)
+        : priority === 'download' ? 12000
+        : source === 'youtube' ? 8000 : 3500;
       const timeout = AbortSignal.timeout(source === 'apple' ? 2500 : Math.max(0, Math.min(budget, deadline - Date.now())));
       const scopedSignal = AbortSignal.any([signal, timeout]);
       const allowDurationDrift = priority !== 'download' && !losslessOnly && !guardedYouTube;

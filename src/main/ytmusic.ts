@@ -1157,12 +1157,14 @@ export function ytmusicGetStreamUrl(videoId: string, externalSignal?: AbortSigna
         const hasAuthCookies = Boolean(getActiveYouTubeCookieHeader());
         const unverified = new Set<string>();
         const direct = fetchDirectInnerTubeStream(videoId, signal, tier).catch(() => null);
-        // Most tracks need only the direct lookup or the fast extractor; authenticated extraction solves a JS challenge (~3.5s).
-        const fast = Promise.race([direct, delay(hasAuthCookies ? 400 : 200, null, { signal }).catch(() => null)])
-          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier, unverified, hasAuthCookies) : null)))
+        // Always try fast unauthenticated visionos extraction first (~1.5s) because visionos rejects cookies;
+        // fall back to full (authenticated when signed in) extraction if visionos fails or takes too long.
+        const fast = Promise.race([direct, delay(200, null, { signal }).catch(() => null)])
+          .then(url => (url ?? (!signal.aborted ? resolveExtractedStream(videoId, signal, true, tier, unverified, false) : null)))
           .catch(() => null);
-        const fallback = Promise.race([fast, delay(hasAuthCookies ? 13000 : 2000, null, { signal }).catch(() => null)])
-          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier, unverified, hasAuthCookies) : url));
+        const fallback = Promise.race([fast, delay(2200, null, { signal }).catch(() => null)])
+          .then(url => (!signal.aborted && !url ? resolveExtractedStream(videoId, signal, false, tier, unverified, hasAuthCookies) : url))
+          .catch(() => null);
         const url = await firstAvailable([direct, fast, fallback]);
         if (signal.aborted) return null;
         if (url) {
