@@ -88,7 +88,7 @@ export default function QueueDrawer() {
           transition={{ ...panelTransition, opacity: { duration: reducedMotion ? 0 : 0.16 } }}
           className="queue-drawer w-80 flex-shrink-0 flex flex-col h-full overflow-clip"
         >
-          <div className="px-4 py-3 flex items-center justify-between">
+          <div className="px-4 py-3 flex items-center justify-between border-b border-[var(--glass-edge)]">
             <div className="flex items-center gap-2">
               <ListMusic size={17} className="text-primary" />
               <h3 className="text-sm font-bold text-on-surface">
@@ -97,33 +97,36 @@ export default function QueueDrawer() {
             </div>
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={handleSaveAsPlaylist}
                 title="Save queue as playlist"
                 aria-label="Save queue as playlist"
-                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface"
+                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
               >
                 <Save size={14} />
               </button>
               <button
+                type="button"
                 onClick={clearQueue}
                 title="Clear queue"
                 aria-label="Clear queue"
-                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-error"
+                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-error transition-colors"
               >
                 <Trash2 size={14} />
               </button>
               <button
+                type="button"
                 aria-label="Close queue"
                 onClick={() => setQueueDrawerOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant"
+                className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
               >
                 <X size={15} />
               </button>
             </div>
           </div>
 
-          <button onClick={() => setSonicOpen(true)}
-            className="mx-3 flex items-center justify-center gap-2 rounded-xl py-2 bg-primary/10 hover:bg-primary/20 transition-colors text-primary text-sm font-semibold">
+          <button type="button" onClick={() => setSonicOpen(true)}
+            className="mx-3 mt-3 flex items-center justify-center gap-2 rounded-xl py-2 bg-primary/10 hover:bg-primary/20 border border-primary/25 transition-colors text-primary text-sm font-semibold">
             <Disc3 size={16} /> Build a DJ transition
           </button>
           {sonicOpen && (
@@ -166,7 +169,7 @@ export default function QueueDrawer() {
                     key={`${track.id}_${idx}`}
                     className={`group flex items-center gap-2.5 p-2 rounded-xl transition cursor-pointer ${
                       isActive
-                        ? 'bg-primary/15'
+                        ? 'bg-primary/15 ring-1 ring-inset ring-primary/25'
                         : 'hover:bg-surface-container-high'
                     }`}
                     onClick={() => void playFromQueue(queue, idx)}
@@ -195,28 +198,31 @@ export default function QueueDrawer() {
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
+                        type="button"
                         onClick={() => reorderQueue(idx, idx - 1)}
                         disabled={idx === 0}
                         aria-label="Move up"
                         title="Move up"
-                        className="p-1 rounded hover:bg-surface-container-highest disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-surface-container-highest transition-colors disabled:opacity-30"
                       >
                         <ArrowUp size={12} />
                       </button>
                       <button
+                        type="button"
                         onClick={() => reorderQueue(idx, idx + 1)}
                         disabled={idx === queue.length - 1}
                         aria-label="Move down"
                         title="Move down"
-                        className="p-1 rounded hover:bg-surface-container-highest disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-surface-container-highest transition-colors disabled:opacity-30"
                       >
                         <ArrowDown size={12} />
                       </button>
                       <button
+                        type="button"
                         onClick={() => removeFromQueue(idx)}
                         aria-label="Remove from queue"
                         title="Remove from queue"
-                        className="p-1 rounded hover:bg-surface-container-highest text-error"
+                        className="p-1.5 rounded-lg hover:bg-surface-container-highest text-error transition-colors"
                       >
                         <X size={12} />
                       </button>

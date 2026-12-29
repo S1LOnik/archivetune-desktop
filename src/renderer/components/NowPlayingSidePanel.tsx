@@ -367,7 +367,7 @@ export default function NowPlayingSidePanel() {
                 <button
                   type="button"
                   onClick={() => setShowNowPlaying(true)}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-colors"
+                  className="w-7 h-7 rounded-lg border border-transparent hover:border-[var(--glass-edge)] flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-colors"
                   title="Open full-screen Now Playing"
                   aria-label="Open full-screen Now Playing"
                 >
@@ -376,7 +376,7 @@ export default function NowPlayingSidePanel() {
                 <button
                   type="button"
                   onClick={closeNowPlayingPanel}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-colors"
+                  className="w-7 h-7 rounded-lg border border-transparent hover:border-[var(--glass-edge)] flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-colors"
                   title="Close Now Playing panel"
                   aria-label="Close Now Playing panel"
                 >
@@ -474,8 +474,8 @@ export default function NowPlayingSidePanel() {
                       title={liked ? 'Remove from favorites' : 'Add to favorites'}
                       className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                         liked
-                          ? 'text-primary bg-primary/15 hover:bg-primary/25'
-                          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80'
+                          ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25 hover:bg-primary/25'
+                          : 'text-on-surface-variant border border-transparent hover:border-[var(--glass-edge)] hover:text-on-surface hover:bg-surface-container-high/80'
                       }`}
                     >
                       <Heart size={15} className={liked ? 'fill-current' : ''} aria-hidden="true" />
@@ -486,7 +486,7 @@ export default function NowPlayingSidePanel() {
                     onClick={() => setShowNowPlaying(true)}
                     aria-label="Open full-screen view"
                     title="Open full-screen view"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-colors"
+                    className="w-8 h-8 rounded-full border border-transparent hover:border-[var(--glass-edge)] flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-colors"
                   >
                     <Maximize2 size={14} aria-hidden="true" />
                   </button>
@@ -496,7 +496,7 @@ export default function NowPlayingSidePanel() {
               {/* Source / Quality Badge Row */}
               <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
                 {isRemoteControl ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1DB954]/15 text-[#1DB954] text-[10px] font-semibold">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#1DB954]/30 bg-[#1DB954]/15 text-[#1DB954] text-[10px] font-semibold">
                     <Radio size={10} aria-hidden="true" />
                     <span className="truncate max-w-[160px]">{sourceBadgeLabel}</span>
                   </span>
@@ -508,7 +508,7 @@ export default function NowPlayingSidePanel() {
                     aria-label={`Audio source: ${sourceBadgeLabel}`}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold transition hover:brightness-110 max-w-[210px] ${
                       isLosslessActive
-                        ? 'bg-emerald-500/18 text-emerald-300'
+                        ? 'bg-emerald-500/18 text-emerald-300 border border-emerald-500/30'
                         : 'bg-surface-container-high/[0.55] text-primary border border-[var(--glass-edge)]'
                     }`}
                   >
@@ -518,7 +518,7 @@ export default function NowPlayingSidePanel() {
                 )}
 
                 {isLosslessActive && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-300 text-[10px] font-bold tracking-wide">
+                  <span className="px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 text-emerald-300 text-[10px] font-bold tracking-wide">
                     Lossless
                   </span>
                 )}
@@ -549,8 +549,8 @@ export default function NowPlayingSidePanel() {
                       onClick={() => setManualTab(tab.id)}
                       className={`py-1.5 px-2 rounded-[10px] text-[11px] font-semibold transition-all ${
                         selected
-                          ? 'bg-primary/18 text-primary shadow-sm'
-                          : 'text-on-surface-variant hover:text-on-surface'
+                          ? 'bg-primary/18 text-primary shadow-sm ring-1 ring-inset ring-primary/25'
+                          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/40'
                       }`}
                     >
                       {tab.label}
@@ -603,13 +603,13 @@ export default function NowPlayingSidePanel() {
                                 'blur-none opacity-90 text-on-surface-variant hover:text-on-surface hover:opacity-100';
                             } else if (distance === 1) {
                               inactiveStateClass =
-                                'blur-[0.35px] opacity-78 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                                'blur-[0.25px] opacity-85 text-on-surface-variant hover:blur-none hover:opacity-100 hover:text-on-surface';
                             } else if (distance === 2) {
                               inactiveStateClass =
-                                'blur-[0.65px] opacity-64 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                                'blur-[0.45px] opacity-75 text-on-surface-variant hover:blur-none hover:opacity-100 hover:text-on-surface';
                             } else {
                               inactiveStateClass =
-                                'blur-[0.95px] opacity-50 text-on-surface-variant hover:blur-none hover:opacity-95 hover:text-on-surface';
+                                'blur-[0.6px] opacity-65 text-on-surface-variant hover:blur-none hover:opacity-100 hover:text-on-surface';
                             }
                           }
 
@@ -680,21 +680,21 @@ export default function NowPlayingSidePanel() {
                           );
                         })}
                         {lyricsSource && (
-                          <p className="pt-2 pb-1 text-[10px] text-on-surface-variant/60 text-center">
+                          <p className="pt-2 pb-1 text-[10px] text-on-surface-variant/75 text-center">
                             Lyrics source: {lyricsSource}
                           </p>
                         )}
                       </>
                     ) : plain.trim().length > 0 ? (
                       <div className="space-y-2 py-1">
-                        <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
+                        <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/80">
                           Unsynced lyrics
                         </p>
                         <pre className="whitespace-pre-wrap font-sans text-[14px] text-on-surface/90 leading-relaxed">
                           {plain.trim()}
                         </pre>
                         {lyricsSource && (
-                          <p className="pt-2 text-[10px] text-on-surface-variant/60">
+                          <p className="pt-2 text-[10px] text-on-surface-variant/75">
                             Source: {lyricsSource}
                           </p>
                         )}
@@ -713,7 +713,7 @@ export default function NowPlayingSidePanel() {
                         <button
                           type="button"
                           onClick={() => setManualTab('upnext')}
-                          className="mt-3 px-3 py-1.5 rounded-[10px] bg-surface-container-high/[0.55] hover:bg-surface-container-highest/[0.78] border border-[var(--glass-edge)] text-[11px] font-semibold text-primary transition"
+                          className="mt-3 px-3 py-1.5 rounded-xl bg-surface-container-high/[0.55] hover:bg-surface-container-highest/[0.78] border border-[var(--glass-edge)] text-[11px] font-semibold text-primary transition"
                         >
                           View Up Next
                         </button>
@@ -759,7 +759,7 @@ export default function NowPlayingSidePanel() {
                             key={`${item.id}-${queueIdx}`}
                             type="button"
                             onClick={() => playFromQueue(queue, queueIdx)}
-                            className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-surface-container-high/75 transition-colors text-left group"
+                            className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-surface-container-high/75 hover:ring-1 hover:ring-inset hover:ring-[var(--glass-edge)] transition-colors text-left group"
                           >
                             <span className="w-4 text-[10px] font-semibold text-on-surface-variant/70 text-center shrink-0 tabular-nums">
                               {offset + 1}
@@ -810,7 +810,7 @@ export default function NowPlayingSidePanel() {
                 <div className="flex-1 min-h-0 overflow-y-auto rounded-[14px] bg-surface-container/[0.28] border border-[var(--glass-edge)] p-3.5 space-y-3">
                   {displayTrack.album && (
                     <div>
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
+                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/80">
                         Album
                       </p>
                       {displayTrack.albumId ? (
@@ -830,16 +830,16 @@ export default function NowPlayingSidePanel() {
                   )}
 
                   <div className="grid grid-cols-2 gap-2.5">
-                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)]">
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
+                    <div className="p-2.5 rounded-xl bg-surface-container-high/[0.45]">
+                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/80">
                         Duration
                       </p>
                       <p className="mt-0.5 text-xs font-bold text-on-surface tabular-nums">
                         {formatTime(effectiveDuration)}
                       </p>
                     </div>
-                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)]">
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
+                    <div className="p-2.5 rounded-xl bg-surface-container-high/[0.45]">
+                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/80">
                         Source
                       </p>
                       <p className="mt-0.5 text-xs font-bold text-on-surface truncate">
@@ -852,8 +852,8 @@ export default function NowPlayingSidePanel() {
                     displayTrack.bitrate ||
                     displayTrack.sampleRate ||
                     displayTrack.bitDepth) && (
-                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)] space-y-1">
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
+                    <div className="p-2.5 rounded-xl bg-surface-container-high/[0.45] space-y-1">
+                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/80">
                         Audio Format
                       </p>
                       <p className="text-xs font-semibold text-on-surface">
@@ -872,8 +872,8 @@ export default function NowPlayingSidePanel() {
                   )}
 
                   {displayTrack.isrc && (
-                    <div className="p-2.5 rounded-[10px] bg-surface-container-high/[0.32] border border-[var(--glass-edge)]">
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/70">
+                    <div className="p-2.5 rounded-xl bg-surface-container-high/[0.45]">
+                      <p className="text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant/80">
                         ISRC
                       </p>
                       <p className="mt-0.5 text-xs font-mono text-on-surface">
@@ -886,7 +886,7 @@ export default function NowPlayingSidePanel() {
                     <button
                       type="button"
                       onClick={() => setShowNowPlaying(true)}
-                      className="flex-1 py-2 px-3 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-semibold transition"
+                      className="flex-1 py-2 px-3 rounded-xl bg-primary/15 hover:bg-primary/25 ring-1 ring-inset ring-primary/25 text-primary text-xs font-semibold transition"
                     >
                       Open Full-Screen
                     </button>
@@ -894,7 +894,7 @@ export default function NowPlayingSidePanel() {
                       <button
                         type="button"
                         onClick={() => setSourceSwitcherTrack(currentTrack)}
-                        className="py-2 px-3 rounded-[10px] bg-surface-container-high/[0.55] hover:bg-surface-container-highest/[0.78] border border-[var(--glass-edge)] text-on-surface text-xs font-semibold transition"
+                        className="py-2 px-3 rounded-xl bg-surface-container-high/[0.55] hover:bg-surface-container-highest/[0.78] border border-[var(--glass-edge)] text-on-surface text-xs font-semibold transition"
                       >
                         Switch Source
                       </button>

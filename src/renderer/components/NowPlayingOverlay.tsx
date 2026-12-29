@@ -1182,26 +1182,29 @@ export default function NowPlayingOverlay() {
                     <p className="text-xs text-on-surface-variant truncate">{track.artist}</p>
                   </div>
                   <div
-                    className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
+                      type="button"
                       disabled={idx === 0}
                       onClick={() => usePlayerStore.getState().reorderQueue(idx, idx - 1)}
-                      className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                      className="p-1.5 rounded-lg hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-colors disabled:opacity-30"
                     >
                       <ChevronUp size={14} />
                     </button>
                     <button
+                      type="button"
                       disabled={idx === queue.length - 1}
                       onClick={() => usePlayerStore.getState().reorderQueue(idx, idx + 1)}
-                      className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant disabled:opacity-30"
+                      className="p-1.5 rounded-lg hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-colors disabled:opacity-30"
                     >
                       <ChevronDown size={14} />
                     </button>
                     <button
+                      type="button"
                       onClick={() => usePlayerStore.getState().removeFromQueue(idx)}
-                      className="p-1 rounded hover:bg-error/20 text-on-surface-variant hover:text-error"
+                      className="p-1.5 rounded-lg hover:bg-error/20 text-on-surface-variant hover:text-error transition-colors"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -1412,16 +1415,16 @@ export default function NowPlayingOverlay() {
                   : variant === 'timecode'
                     ? isActive
                       ? `${activeFontSizes[lyricsFontSize]} bg-primary/15 text-primary`
-                      : `${fontSizes[lyricsFontSize]} text-on-surface-variant/65 hover:bg-surface-container-high/50`
+                      : `${fontSizes[lyricsFontSize]} text-on-surface-variant/80 hover:bg-surface-container-high/50 hover:text-on-surface`
                     : variant === 'card'
                       ? isActive
                         ? `${activeFontSizes[lyricsFontSize]} bg-tertiary/20 text-tertiary shadow-lg`
-                        : `${fontSizes[lyricsFontSize]} bg-surface/40 text-on-surface-variant/60 hover:text-on-surface`
+                        : `${fontSizes[lyricsFontSize]} bg-surface/40 text-on-surface-variant/80 hover:text-on-surface`
                       : isActive
                         ? `${activeFontSizes[lyricsFontSize]} text-on-surface bg-surface-container-high/50 shadow-sm scale-[1.02] origin-left`
                         : isPast
-                          ? `${fontSizes[lyricsFontSize]} text-on-surface-variant/35 hover:text-on-surface-variant/70`
-                          : `${fontSizes[lyricsFontSize]} text-on-surface-variant/60 hover:text-on-surface`;
+                          ? `${fontSizes[lyricsFontSize]} text-on-surface-variant/60 hover:text-on-surface-variant/90`
+                          : `${fontSizes[lyricsFontSize]} text-on-surface-variant/75 hover:text-on-surface`;
 
               return (
                 <button
@@ -1569,8 +1572,9 @@ export default function NowPlayingOverlay() {
         <div className="relative z-20 flex-shrink-0 flex items-center justify-between px-6 pt-3 pb-2 gap-3 flex-wrap border-b border-[var(--glass-edge)] bg-surface-container/[0.68] backdrop-blur-md">
           <div className="flex items-center gap-2 flex-wrap">
             <button
+              type="button"
               onClick={() => setShowNowPlaying(false)}
-              className="px-3.5 py-1.5 rounded-full bg-surface-container-highest hover:bg-primary hover:text-on-primary text-on-surface text-xs font-bold   transition inline-flex items-center gap-1.5 shadow-sm"
+              className="px-3.5 py-1.5 rounded-full bg-surface-container-highest border border-[var(--glass-edge)] hover:bg-primary hover:border-primary/40 hover:text-on-primary text-on-surface text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
               title="Minimize fullscreen player (Esc)"
             >
               <ChevronDown size={15} />
@@ -1579,7 +1583,7 @@ export default function NowPlayingOverlay() {
             <button
               type="button"
               onClick={() => setSourceSwitcherTrack(currentTrack)}
-              className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15   hover:bg-primary/25 transition inline-flex items-center gap-1.5"
+              className="text-[11px] font-bold text-primary uppercase tracking-widest px-2.5 py-1 rounded-full bg-primary/15 border border-primary/25 hover:bg-primary/25 transition inline-flex items-center gap-1.5"
               title="Select audio source"
             >
               <ArrowLeftRight size={11} aria-hidden="true" />
@@ -1637,8 +1641,9 @@ export default function NowPlayingOverlay() {
               </span>
             )}
             <button
+              type="button"
               onClick={() => setAuditTarget({ track: currentTrack, urlOrPath: currentTrack.path })}
-              className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 text-on-surface-variant hover:text-primary   transition inline-flex items-center gap-1"
+              className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-surface-container-high/80 border border-[var(--glass-edge)] text-on-surface-variant hover:text-primary hover:bg-surface-container-highest transition inline-flex items-center gap-1"
               title="Audio spectrum"
             >
               <Activity size={11} />
@@ -1661,18 +1666,19 @@ export default function NowPlayingOverlay() {
           </div>
 
           {/* 8 Player Styles Selector Pill */}
-          <div className="flex items-center gap-1 bg-surface-container/80 backdrop-blur-md p-1 rounded-full   overflow-x-auto max-w-full">
+          <div className="flex items-center gap-1 bg-surface-container/80 border border-[var(--glass-edge)] backdrop-blur-md p-1 rounded-full overflow-x-auto max-w-full">
             {PLAYER_STYLES.map((st) => {
               const active = playerStyle === st.id;
               return (
                 <button
+                  type="button"
                   key={st.id}
                   aria-pressed={active}
                   onClick={() => setPlayerStyle(st.id)}
                   className={`px-3 py-1 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                     active
                       ? 'bg-primary text-on-primary shadow-sm'
-                      : 'text-on-surface-variant hover:text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/60'
                   }`}
                   title={`${st.label} (${st.badge})`}
                 >
@@ -1686,11 +1692,12 @@ export default function NowPlayingOverlay() {
             <ConnectDevicePopover placement="bottom" />
 
             <button
+              type="button"
               onClick={() => setShowDspModal((v) => !v)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors ${
                 showDspModal || eqEnabled || smartDjAutomix
-                  ? 'bg-primary/20 text-primary  '
-                  : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                  ? 'bg-primary/20 text-primary border-primary/25 ring-1 ring-inset ring-primary/20'
+                  : 'bg-surface-container-high border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
               }`}
               title="Equalizer & transitions"
             >
@@ -1700,8 +1707,9 @@ export default function NowPlayingOverlay() {
 
             {lyrics.length > 0 && (
               <button
+                type="button"
                 onClick={() => setShowShareModal(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--glass-edge)] text-xs font-semibold bg-surface-container-high text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors"
                 title="Create lyrics card"
               >
                 <Share2 size={14} />
@@ -1710,12 +1718,13 @@ export default function NowPlayingOverlay() {
             )}
 
             <button
+              type="button"
               aria-expanded={showQueue}
               onClick={() => setShowQueue((v) => !v)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors ${
                 showQueue
-                  ? 'bg-primary text-on-primary'
-                  : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                  ? 'bg-primary border-primary/30 text-on-primary'
+                  : 'bg-surface-container-high border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
               }`}
             >
               <List size={14} />

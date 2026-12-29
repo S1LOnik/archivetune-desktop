@@ -567,7 +567,7 @@ export default function SettingsPage() {
             if (event.key === 'Enter' && isSearching && results.length) jumpTo(results[0].id);
           }}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full rounded-2xl bg-surface-container-high pl-10 pr-24 py-3 text-sm text-on-surface placeholder:text-on-surface-variant/75 border border-outline-variant/20 focus:outline-none focus:ring-2 focus:ring-primary/50"
+          className="w-full rounded-2xl bg-surface-container-high pl-10 pr-24 py-3 text-sm text-on-surface placeholder:text-on-surface-variant/75 border border-[var(--glass-edge)] focus:outline-none focus:ring-2 focus:ring-primary/50"
         />
         {isSearching && (
           <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
@@ -578,7 +578,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Clear search"
-              className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface"
+              className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors"
             >
               <X size={15} />
             </button>
@@ -604,8 +604,8 @@ export default function SettingsPage() {
           {PLAYBACK_PRESETS.map(({ label, hint }) => (
             <button key={label} disabled={applying} title={hint} aria-pressed={playbackPreset === label}
               onClick={() => void applyPlaybackPreset(label)}
-              className={`rounded-full px-3 py-2 font-bold ${playbackPreset === label
-                ? 'bg-primary text-on-primary' : 'bg-surface-container-high hover:bg-surface-container-highest'}`}>
+              className={`rounded-full border px-3 py-2 font-bold transition-colors ${playbackPreset === label
+                ? 'bg-primary text-on-primary border-primary/40' : 'bg-surface-container-high border-[var(--glass-edge)] hover:bg-surface-container-highest'}`}>
               {label}
             </button>
           ))}
@@ -643,7 +643,7 @@ export default function SettingsPage() {
                   className={`flex flex-col justify-between gap-2 rounded-2xl border p-4 text-left transition-all ${
                     isActive
                       ? 'border-primary bg-primary/15 shadow-sm'
-                      : 'border-outline-variant/20 bg-surface-container-high hover:bg-surface-container-highest'
+                      : 'border-[var(--glass-edge)] bg-surface-container-high hover:bg-surface-container-highest'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1028,7 +1028,7 @@ export default function SettingsPage() {
                     type="text"
                     value={connectName}
                     onChange={(e) => setConnectName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-[var(--glass-edge)] focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                 </div>
                 <div className="flex gap-2 items-end">
@@ -1040,7 +1040,7 @@ export default function SettingsPage() {
                       max={65535}
                       value={connectPort}
                       onChange={(e) => setConnectPort(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-[var(--glass-edge)] focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                   </div>
                   <button
@@ -1074,7 +1074,7 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-high/60 border border-outline-variant/20">
+              <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-high/60 border border-[var(--glass-edge)]">
                 <div className="flex-1 min-w-[200px] space-y-2.5">
                   <div>
                     <p className="text-xs text-on-surface-variant">6-digit Pairing PIN</p>
@@ -1085,14 +1085,14 @@ export default function SettingsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => window.electronAPI?.connect?.regeneratePin()}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container border border-[var(--glass-edge)] text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                     >
                       <RefreshCw size={13} />
                       Refresh PIN
                     </button>
                     <button
                       onClick={handleCopyPairingUri}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container border border-[var(--glass-edge)] text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                     >
                       {copiedUri ? <Check size={13} className="text-tertiary" /> : <Copy size={13} />}
                       {copiedUri ? 'Copied URI' : 'Copy Pair Link'}
@@ -1125,10 +1125,10 @@ export default function SettingsPage() {
                       autoTrustLocalNetwork: !connectStatus.autoTrustLocalNetwork,
                     })
                   }
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+                  className={`px-3.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors shrink-0 ${
                     connectStatus.autoTrustLocalNetwork
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-high text-on-surface-variant'
+                      ? 'bg-primary text-on-primary border-primary/40'
+                      : 'bg-surface-container-high text-on-surface-variant border-[var(--glass-edge)] hover:bg-surface-container-highest'
                   }`}
                 >
                   {connectStatus.autoTrustLocalNetwork ? 'On' : 'Off'}
@@ -1174,7 +1174,7 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-outline-variant/20">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--glass-edge)]">
                 <div className="text-xs text-on-surface-variant">
                   Synced events:{' '}
                   <span className="font-semibold text-on-surface">
@@ -1195,7 +1195,7 @@ export default function SettingsPage() {
                     window.electronAPI?.connect?.syncStatsHint();
                     fetchStatsSummary();
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                 >
                   <RefreshCw size={12} />
                   Sync now

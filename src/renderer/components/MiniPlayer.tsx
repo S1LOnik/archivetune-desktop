@@ -368,10 +368,10 @@ export default function MiniPlayer() {
                 <button
                   type="button"
                   onClick={() => setSourceSwitcherTrack(currentTrack)}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition hover:brightness-110 shadow-sm max-w-[140px] sm:max-w-[220px] ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold transition hover:brightness-110 shadow-sm max-w-[140px] sm:max-w-[220px] ${
                     isLosslessActive
-                      ? 'bg-tertiary/20 text-tertiary'
-                      : 'bg-surface-container-highest text-primary'
+                      ? 'bg-tertiary/20 text-tertiary border-tertiary/30'
+                      : 'bg-surface-container-highest text-primary border-[var(--glass-edge)]'
                   }`}
                   title="Select audio source"
                   aria-label={`Audio source: ${resolvedSourceBadge}`}
@@ -388,7 +388,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={() => toggleLikeCurrent(currentTrack)}
             className={`p-2 rounded-full transition-colors flex-shrink-0 hover:bg-surface-container-high ${
-              liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              liked ? 'text-primary bg-primary/12' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={liked ? 'Remove from Liked' : 'Add to Liked'}
             aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}
@@ -405,7 +405,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={toggleShuffle}
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors hover:bg-surface-container-high ${
-              shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              shuffle ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title="Shuffle"
             aria-label="Shuffle"
@@ -469,7 +469,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={nextRepeat}
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors relative hover:bg-surface-container-high ${
-              repeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              repeat !== 'none' ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={`Repeat · ${REPEAT_LABELS[repeat]}`}
             aria-label={`Repeat: ${REPEAT_LABELS[repeat]}`}
@@ -517,7 +517,7 @@ export default function MiniPlayer() {
             onClick={handleToggleNowPlayingPanel}
             className={`p-2 rounded-full transition hover:bg-surface-container-high ${
               nowPlayingPanelOpen
-                ? 'text-primary bg-primary/15'
+                ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={nowPlayingPanelOpen ? 'Hide Now Playing panel' : 'Show Now Playing panel'}
@@ -531,7 +531,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={toggleQueueDrawer}
             className={`p-2 rounded-full transition hover:bg-surface-container-high ${
-              queueDrawerOpen ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
+              queueDrawerOpen ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title="Queue"
             aria-label="Queue"
@@ -562,7 +562,7 @@ export default function MiniPlayer() {
                 commitVolume(next);
               }}
               aria-label={effectiveVolume === 0 ? 'Unmute' : 'Mute'}
-              className="text-on-surface-variant hover:text-on-surface transition-colors p-1"
+              className="text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high p-2 rounded-full transition-colors"
             >
               {effectiveVolume === 0 ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
             </button>

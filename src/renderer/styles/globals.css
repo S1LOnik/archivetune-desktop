@@ -205,7 +205,8 @@ html[data-glass-effect="off"] {
 html[data-glass-effect="off"] .app-shell {
   background: var(--md-surface);
 }
-html[data-glass-effect="off"] :is(.library-tabs, .featured-source-badge, [class*="backdrop-blur"], [role="tooltip"]) {
+html[data-glass-effect="off"] :is(.library-tabs, .featured-source-badge, .home-section-nav, [class*="backdrop-blur"], [role="tooltip"]) {
+  -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
@@ -454,7 +455,7 @@ html[data-reduced-motion] .playback-spinner { animation-duration: 5s !important;
   gap: .375rem;
   padding: .375rem;
   border-radius: 1rem;
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+  border: 1px solid var(--glass-edge);
   background: color-mix(in srgb, var(--md-surface-container-low) var(--pane-opacity), transparent);
 }
 .filter-group > button { min-height: 2rem; }
@@ -551,7 +552,7 @@ html[data-reduced-motion] .playback-spinner { animation-duration: 5s !important;
 .featured-title, .featured-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .featured-title { font-size: .8125rem; font-weight: 750; }
 .featured-artist { font-size: .75rem; color: #ffffffe0; }
-.featured-play { position: absolute; top: 42%; left: 50%; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--md-primary); color: var(--md-on-primary); transform: translate(-50%, -50%) scale(calc(.8 + .2 * var(--card-factor, 0))); opacity: var(--card-factor, 0); transition: opacity 150ms cubic-bezier(.22, 1, .36, 1), transform 150ms cubic-bezier(.22, 1, .36, 1); }
+.featured-play { position: absolute; top: 42%; left: 50%; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--md-primary); color: var(--md-on-primary); box-shadow: 0 6px 18px rgb(0 0 0 / 35%), 0 0 0 1px color-mix(in srgb, var(--md-on-primary) 16%, transparent); transform: translate(-50%, -50%) scale(calc(.8 + .2 * var(--card-factor, 0))); opacity: var(--card-factor, 0); transition: opacity 150ms cubic-bezier(.22, 1, .36, 1), transform 150ms cubic-bezier(.22, 1, .36, 1), box-shadow 150ms cubic-bezier(.22, 1, .36, 1); }
 .featured-track:hover .featured-play, .featured-track:focus-visible .featured-play { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 
 .featured-track:active .featured-play {
@@ -582,7 +583,7 @@ html[data-reduced-motion] .playback-spinner { animation-duration: 5s !important;
 }
 
 /* Source labels remain legible over every cover. */
-.featured-source-badge { position: absolute; top: 10px; left: 10px; padding: 4px 8px; border-radius: 999px; background: color-mix(in srgb, var(--md-surface-container-highest) 82%, transparent); color: var(--md-on-surface); border: 1px solid var(--glass-edge); font-size: 10px; font-weight: 700; }
+.featured-source-badge { position: absolute; top: 10px; left: 10px; padding: 4px 8px; border-radius: 999px; background: color-mix(in srgb, var(--md-surface-container-highest) 82%, transparent); color: var(--md-on-surface); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); font-size: 10px; font-weight: 700; }
 .featured-source-spotify { color: var(--md-tertiary); }
 .featured-source-yt { color: var(--md-error); }
 .library-tabs { padding: 6px; border-radius: 14px; border: 1px solid var(--glass-edge); background: color-mix(in srgb, var(--md-surface-container-high) var(--panel-opacity), transparent); }
@@ -677,11 +678,12 @@ html[data-reduced-motion] *::after {
   background: currentColor;
   box-shadow: 0 1px 4px rgb(0 0 0 / .25);
   translate: -50% -50%;
+  transition: opacity 150ms var(--motion-spring), transform 150ms var(--motion-spring);
 }
 
 .seek-bar-compact .seek-bar-thumb { opacity: 0; }
 .seek-bar:hover .seek-bar-thumb,
-.seek-bar input:focus-visible + .seek-bar-rail .seek-bar-thumb { opacity: 1; }
+.seek-bar input:focus-visible + .seek-bar-rail .seek-bar-thumb { opacity: 1; transform: scale(1.08); }
 
 .seek-bar input:focus-visible + .seek-bar-rail {
   outline: 2px solid currentColor;
@@ -777,6 +779,8 @@ html[data-reduced-motion] *::after {
   border: 1px solid var(--glass-edge);
   border-radius: 14px;
   background: color-mix(in srgb, var(--md-surface-container) 42%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   transition: border-radius 160ms cubic-bezier(.22, 1, .36, 1), box-shadow 160ms cubic-bezier(.22, 1, .36, 1), background-color 160ms cubic-bezier(.22, 1, .36, 1);
 }
 
@@ -813,6 +817,7 @@ html[data-reduced-motion] *::after {
   font-size: .75rem;
   font-weight: 700;
   white-space: nowrap;
+  transition: background-color 150ms var(--motion-spring), color 150ms var(--motion-spring);
 }
 
 .home-section-nav button:hover {
@@ -842,7 +847,7 @@ html[data-reduced-motion] *::after {
 .btn-tonal {
   background-color: color-mix(in srgb, var(--md-secondary-container) var(--overlay-opacity), transparent);
   color: var(--md-on-secondary-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 30%, transparent);
+  border: 1px solid var(--glass-edge);
 }
 .btn-tonal:hover {
   background-color: color-mix(in srgb, var(--md-secondary-container) 82%, var(--md-on-secondary-container) 18%);

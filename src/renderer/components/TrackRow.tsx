@@ -78,8 +78,8 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       aria-label={`${track.title} — ${track.artist}`}
       className={`track-row group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
         isActive
-          ? 'bg-primary/15 text-primary'
-          : 'hover:bg-surface-container-high text-on-surface'
+          ? 'bg-primary/15 text-primary ring-1 ring-inset ring-primary/25'
+          : 'hover:bg-surface-container-high hover:ring-1 hover:ring-inset hover:ring-[var(--glass-edge)] text-on-surface'
       }`}
     >
       <div className="w-6 text-center flex-shrink-0">
@@ -133,10 +133,10 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
             </span>
           ) : badgeText ? (
             <span
-              className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 uppercase ${
+              className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 uppercase border ${
                 track.lossless
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-surface-container-highest text-primary'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                  : 'bg-surface-container-highest text-primary border-[var(--glass-edge)]'
               }`}
             >
               {badgeText}
@@ -158,14 +158,15 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
 
 
       <button
+        type="button"
         onClick={(e) => {
           e.stopPropagation();
           void toggleLikeCurrent(track);
         }}
-        className={`p-1.5 rounded-full transition-all ${
+        className={`p-1.5 rounded-full hover:bg-surface-container-highest transition-all ${
           liked
             ? 'text-primary opacity-100'
-            : 'text-on-surface-variant opacity-0 group-hover:opacity-100 hover:text-on-surface'
+            : 'text-on-surface-variant opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-on-surface'
         }`}
         title={liked ? 'Remove from Liked' : 'Add to Liked'}
       >
@@ -173,20 +174,22 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       </button>
 
       <button
+        type="button"
         onClick={(e) => {
           e.stopPropagation();
           addToQueue(track);
           pushToast(`"${track.title}" added to queue`, 'info');
         }}
-        className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
         title="Add to Queue"
       >
         <Plus size={14} />
       </button>
 
       <button
+        type="button"
         onClick={(event) => openTrackContextMenu(event, track)}
-        className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
         title="Actions (Right-click)"
       >
         <MoreVertical size={14} />
