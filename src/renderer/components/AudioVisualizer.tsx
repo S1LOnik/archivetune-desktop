@@ -72,7 +72,7 @@ export default memo(function AudioVisualizer({
 
     const render = (now: number) => {
       rafId = 0;
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       if (shouldLoop()) {
         rafId = requestAnimationFrame(render);
       }

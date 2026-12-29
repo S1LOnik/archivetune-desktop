@@ -71,6 +71,7 @@ export default function MiniPlayer() {
     useRemotePlayback();
 
   const {
+    showNowPlaying,
     setShowNowPlaying,
     setSourceSwitcherTrack,
     setAuditTarget,
@@ -542,9 +543,11 @@ export default function MiniPlayer() {
 
           {/* Compact Rust WASM Spectrum */}
           <div className="hidden xl:flex items-center shrink-0">
-            <Suspense fallback={null}>
-              <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
-            </Suspense>
+            {!showNowPlaying && (
+              <Suspense fallback={null}>
+                <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
+              </Suspense>
+            )}
           </div>
 
           <span className="text-xs text-on-surface-variant hidden lg:block tabular-nums font-mono">
