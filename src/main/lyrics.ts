@@ -1527,8 +1527,12 @@ export function setupLyricsIPC(onAlignment?: (payload: LyricsAlignmentUpdatePayl
 
       const local = archive.lookupLocal(track, settings.lyricsGithubEnabled);
       const hasExactTrackKey = lyricsArchiveKeys(track).some(isExactArchiveKey);
+      const shouldCheckRemoteArchive = Boolean(hasExactTrackKey && !local && settings.lyricsGithubEnabled);
+      if (local && settings.lyricsGithubEnabled) {
+        void archive.lookup(track, settings.lyricsGithubRepo).catch(() => {});
+      }
       const checkedRemoteArchive = Boolean((local || hasExactTrackKey) && settings.lyricsGithubEnabled);
-      const localRecord = checkedRemoteArchive
+      const localRecord = shouldCheckRemoteArchive
         ? await archive.lookup(track, settings.lyricsGithubRepo).catch(() => local)
         : local;
       const exactArchiveHit = Boolean(localRecord && isExactArchiveRecordMatch(track, localRecord));

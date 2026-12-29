@@ -577,7 +577,7 @@ export default function NowPlayingSidePanel() {
                       onClick={() => setManualTab(tab.id)}
                       className={`py-1.5 px-2 rounded-[10px] text-[11px] font-semibold transition-all ${
                         selected
-                          ? 'bg-primary/18 text-primary shadow-sm ring-1 ring-inset ring-primary/25'
+                          ? 'bg-primary/[0.18] text-primary shadow-sm ring-1 ring-inset ring-primary/25'
                           : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/40'
                       }`}
                     >
@@ -655,7 +655,7 @@ export default function NowPlayingSidePanel() {
                               onClick={() => handleSeekToLine(line.time, index)}
                               className={`w-full text-left rounded-xl px-2.5 py-2 block ${transitionClass} ${
                                 isCurrent
-                                  ? 'bg-primary/12 text-on-surface blur-none opacity-100'
+                                  ? 'bg-primary/[0.12] text-on-surface blur-none opacity-100'
                                   : `hover:bg-surface-container-high/45 ${inactiveStateClass}`
                               }`}
                             >

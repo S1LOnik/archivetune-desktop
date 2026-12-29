@@ -8,6 +8,8 @@
 
 import net from 'net';
 
+export type MprisLoopStatus = 'None' | 'Track' | 'Playlist';
+
 export interface MprisTrack {
   id: string;
   title: string;
@@ -27,6 +29,8 @@ export interface MprisCallbacks {
   onSeek: (offsetSeconds: number) => void;
   onSetPosition: (positionSeconds: number) => void;
   onSetVolume: (volume: number) => void;
+  onSetLoopStatus?: (loopStatus: MprisLoopStatus) => void;
+  onSetShuffle?: (shuffle: boolean) => void;
   onRaise: () => void;
   onQuit: () => void;
 }
@@ -353,6 +357,10 @@ export class MprisService {
   private positionSec = 0;
   private volume = 0.8;
   private rate = 1.0;
+  private loopStatus: MprisLoopStatus = 'None';
+  private shuffle = false;
+  private canGoNext = false;
+  private canGoPrevious = false;
 
   constructor(private callbacks: MprisCallbacks) {}
 
@@ -400,8 +408,8 @@ export class MprisService {
     this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', [
       ['Metadata', 'a{sv}', (w) => this.writeMetadata(w)],
       ['PlaybackStatus', 's', (w) => w.writeString(this.playbackStatus())],
-      ['CanGoNext', 'b', (w) => w.writeBool(true)],
-      ['CanGoPrevious', 'b', (w) => w.writeBool(true)],
+      ['CanGoNext', 'b', (w) => w.writeBool(this.canGoNext)],
+      ['CanGoPrevious', 'b', (w) => w.writeBool(this.canGoPrevious)],
     ]);
   }
 
@@ -427,6 +435,36 @@ export class MprisService {
     this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', [
       ['Volume', 'd', (w) => w.writeDouble(this.volume)],
     ]);
+  }
+
+  updatePlaybackMode(loopStatus: MprisLoopStatus, shuffle: boolean): void {
+    const changed: Array<[string, string, (w: DbusWriter) => void]> = [];
+    if (this.loopStatus !== loopStatus) {
+      this.loopStatus = loopStatus;
+      changed.push(['LoopStatus', 's', (w) => w.writeString(this.loopStatus)]);
+    }
+    if (this.shuffle !== shuffle) {
+      this.shuffle = shuffle;
+      changed.push(['Shuffle', 'b', (w) => w.writeBool(this.shuffle)]);
+    }
+    if (changed.length > 0) {
+      this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', changed);
+    }
+  }
+
+  updateQueueCapabilities(canGoNext: boolean, canGoPrevious: boolean): void {
+    const changed: Array<[string, string, (w: DbusWriter) => void]> = [];
+    if (this.canGoNext !== canGoNext) {
+      this.canGoNext = canGoNext;
+      changed.push(['CanGoNext', 'b', (w) => w.writeBool(this.canGoNext)]);
+    }
+    if (this.canGoPrevious !== canGoPrevious) {
+      this.canGoPrevious = canGoPrevious;
+      changed.push(['CanGoPrevious', 'b', (w) => w.writeBool(this.canGoPrevious)]);
+    }
+    if (changed.length > 0) {
+      this.emitPropertiesChanged('org.mpris.MediaPlayer2.Player', changed);
+    }
   }
 
   emitSeeked(positionSec: number): void {
@@ -647,16 +685,16 @@ export class MprisService {
     const posUs = BigInt(Math.max(0, Math.round(this.positionSec * 1_000_000)));
     w.writeDictSV([
       ['PlaybackStatus', 's', (dw) => dw.writeString(this.playbackStatus())],
-      ['LoopStatus', 's', (dw) => dw.writeString('None')],
+      ['LoopStatus', 's', (dw) => dw.writeString(this.loopStatus)],
       ['Rate', 'd', (dw) => dw.writeDouble(this.rate)],
-      ['Shuffle', 'b', (dw) => dw.writeBool(false)],
+      ['Shuffle', 'b', (dw) => dw.writeBool(this.shuffle)],
       ['Metadata', 'a{sv}', (dw) => this.writeMetadata(dw)],
       ['Volume', 'd', (dw) => dw.writeDouble(this.volume)],
       ['Position', 'x', (dw) => dw.writeInt64(posUs)],
       ['MinimumRate', 'd', (dw) => dw.writeDouble(0.5)],
       ['MaximumRate', 'd', (dw) => dw.writeDouble(2.0)],
-      ['CanGoNext', 'b', (dw) => dw.writeBool(true)],
-      ['CanGoPrevious', 'b', (dw) => dw.writeBool(true)],
+      ['CanGoNext', 'b', (dw) => dw.writeBool(this.canGoNext)],
+      ['CanGoPrevious', 'b', (dw) => dw.writeBool(this.canGoPrevious)],
       ['CanPlay', 'b', (dw) => dw.writeBool(true)],
       ['CanPause', 'b', (dw) => dw.writeBool(true)],
       ['CanSeek', 'b', (dw) => dw.writeBool(true)],
@@ -702,6 +740,20 @@ export class MprisService {
         const { value } = r.readVariant();
         if (prop === 'Volume' && typeof value === 'number') {
           this.callbacks.onSetVolume(Math.max(0, Math.min(1, value)));
+        } else if (prop === 'Shuffle') {
+          if (typeof value !== 'boolean') {
+            this.sendError(msg.serial, msg.sender, 'org.freedesktop.DBus.Error.InvalidArgs', 'Shuffle must be a boolean');
+            return;
+          }
+          this.updatePlaybackMode(this.loopStatus, value);
+          this.callbacks.onSetShuffle?.(value);
+        } else if (prop === 'LoopStatus') {
+          if (value !== 'None' && value !== 'Track' && value !== 'Playlist') {
+            this.sendError(msg.serial, msg.sender, 'org.freedesktop.DBus.Error.InvalidArgs', `Invalid LoopStatus: ${String(value)}`);
+            return;
+          }
+          this.updatePlaybackMode(value, this.shuffle);
+          this.callbacks.onSetLoopStatus?.(value);
         }
         this.sendReply(msg.serial, msg.sender, '', Buffer.alloc(0));
         return;
@@ -750,6 +802,8 @@ export class MprisService {
 
     if (iface === 'org.mpris.MediaPlayer2.Player') {
       if (prop === 'PlaybackStatus') { body.writeVariant('s', (w) => w.writeString(this.playbackStatus())); return true; }
+      if (prop === 'LoopStatus') { body.writeVariant('s', (w) => w.writeString(this.loopStatus)); return true; }
+      if (prop === 'Shuffle') { body.writeVariant('b', (w) => w.writeBool(this.shuffle)); return true; }
       if (prop === 'Metadata') { body.writeVariant('a{sv}', (w) => this.writeMetadata(w)); return true; }
       if (prop === 'Volume') { body.writeVariant('d', (w) => w.writeDouble(this.volume)); return true; }
       if (prop === 'Position') {
@@ -760,9 +814,9 @@ export class MprisService {
       if (prop === 'Rate') { body.writeVariant('d', (w) => w.writeDouble(this.rate)); return true; }
       if (prop === 'MinimumRate') { body.writeVariant('d', (w) => w.writeDouble(0.5)); return true; }
       if (prop === 'MaximumRate') { body.writeVariant('d', (w) => w.writeDouble(2.0)); return true; }
+      if (prop === 'CanGoNext') { body.writeVariant('b', (w) => w.writeBool(this.canGoNext)); return true; }
+      if (prop === 'CanGoPrevious') { body.writeVariant('b', (w) => w.writeBool(this.canGoPrevious)); return true; }
       if (
-        prop === 'CanGoNext' ||
-        prop === 'CanGoPrevious' ||
         prop === 'CanPlay' ||
         prop === 'CanPause' ||
         prop === 'CanSeek' ||

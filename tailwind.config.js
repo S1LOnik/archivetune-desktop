@@ -18,6 +18,7 @@ module.exports = {
         'on-surface': ({ opacityValue }) => opacityValue === undefined ? 'var(--md-on-surface)' : `color-mix(in srgb, var(--md-on-surface) calc(${opacityValue} * 100%), transparent)`,
         'on-surface-variant': ({ opacityValue }) => opacityValue === undefined ? 'var(--md-on-surface-variant)' : `color-mix(in srgb, var(--md-on-surface-variant) calc(${opacityValue} * 100%), transparent)`,
         'surface-container': ({ opacityValue }) => opacityValue === undefined ? 'var(--md-surface-container)' : `color-mix(in srgb, var(--md-surface-container) calc(${opacityValue} * 100%), transparent)`,
+        'surface-container-low': ({ opacityValue }) => opacityValue === undefined ? 'var(--md-surface-container-low)' : `color-mix(in srgb, var(--md-surface-container-low) calc(${opacityValue} * 100%), transparent)`,
         'surface-container-high': ({ opacityValue }) => opacityValue === undefined ? 'var(--md-surface-container-high)' : `color-mix(in srgb, var(--md-surface-container-high) calc(${opacityValue} * 100%), transparent)`,
         'surface-container-highest': ({ opacityValue }) => opacityValue === undefined ? 'var(--md-surface-container-highest)' : `color-mix(in srgb, var(--md-surface-container-highest) calc(${opacityValue} * 100%), transparent)`,
         outline: ({ opacityValue }) => opacityValue === undefined ? 'var(--md-outline)' : `color-mix(in srgb, var(--md-outline) calc(${opacityValue} * 100%), transparent)`,

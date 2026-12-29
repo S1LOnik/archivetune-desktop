@@ -333,7 +333,7 @@ declare global {
       openExternal: (url: string) => void;
       onMediaSeek: (cb: (event: { position?: number; offset?: number }) => void) => () => void;
       desktop: {
-        updatePlaybackMode: (mode: { shuffle: boolean; repeat: string }) => void;
+        updatePlaybackMode: (mode: { shuffle: boolean; repeat: string; queueLength?: number; queueIndex?: number }) => void;
         onPlaybackMode: (cb: (mode: { shuffle?: boolean; repeat?: 'none' | 'one' | 'all' }) => void) => () => void;
         updateLyrics: (
           trackId: string,

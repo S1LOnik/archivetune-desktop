@@ -839,13 +839,16 @@ export default function NowPlayingOverlay() {
   const renderTransportControls = (playSize = 'w-16 h-16', playColor = 'bg-primary text-on-primary') => (
     <div className="flex items-center gap-6">
       <button
+        type="button"
         onClick={toggleShuffle}
         className={`p-2 rounded-full transition-colors ${
           shuffle ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
         }`}
-        title="Shuffle" aria-pressed={shuffle}
+        title="Shuffle"
+        aria-label="Shuffle"
+        aria-pressed={shuffle}
       >
-        <Shuffle size={19} />
+        <Shuffle size={19} aria-hidden="true" />
       </button>
 
       <motion.button
@@ -901,6 +904,7 @@ export default function NowPlayingOverlay() {
       </motion.button>
 
       <button
+        type="button"
         onClick={nextRepeat}
         className={`p-2 rounded-full transition-colors relative ${
           repeat !== 'none'
@@ -908,8 +912,10 @@ export default function NowPlayingOverlay() {
             : 'text-on-surface-variant hover:text-on-surface'
         }`}
         title={`Repeat · ${REPEAT_LABELS[repeat]}`}
+        aria-label={`Repeat: ${REPEAT_LABELS[repeat]}`}
+        aria-pressed={repeat !== 'none'}
       >
-        <Repeat size={19} />
+        <Repeat size={19} aria-hidden="true" />
         {repeat === 'one' && (
           <span className="absolute -top-0.5 -right-0.5 text-[9px] bg-primary text-on-primary rounded-full w-3.5 h-3.5 flex items-center justify-center font-bold">
             1

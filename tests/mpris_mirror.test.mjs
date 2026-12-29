@@ -4,6 +4,9 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  deriveMprisQueueCapabilities,
+  mprisLoopStatusToRepeat,
+  repeatToMprisLoopStatus,
   resolveMprisMirrorState,
   applyMprisMirrorState,
   resolveMprisControlDispatch,
@@ -380,4 +383,84 @@ test('MPRIS control commands route to remote device when remote is active and to
       value: 42,
     }
   );
+  assert.deepEqual(
+    resolveMprisControlDispatch(remoteMirror, { type: 'setLoopStatus', loopStatus: 'Track' }),
+    {
+      target: 'remote',
+      deviceId: 'oppo-find-x9-pro',
+      action: 'set_repeat',
+      value: 'one',
+    }
+  );
+  assert.deepEqual(
+    resolveMprisControlDispatch(remoteMirror, { type: 'setShuffle', shuffle: true }),
+    {
+      target: 'remote',
+      deviceId: 'oppo-find-x9-pro',
+      action: 'set_shuffle',
+      value: true,
+    }
+  );
+  assert.deepEqual(
+    resolveMprisControlDispatch(localMirror, { type: 'setLoopStatus', loopStatus: 'Playlist' }),
+    {
+      target: 'local',
+      command: 'setRepeat',
+      value: 'all',
+    }
+  );
+  assert.deepEqual(
+    resolveMprisControlDispatch(localMirror, { type: 'setShuffle', shuffle: false }),
+    {
+      target: 'local',
+      command: 'setShuffle',
+      value: false,
+    }
+  );
+});
+
+test('repeatToMprisLoopStatus and mprisLoopStatusToRepeat round-trip playback modes', () => {
+  assert.equal(repeatToMprisLoopStatus('none'), 'None');
+  assert.equal(repeatToMprisLoopStatus('off'), 'None');
+  assert.equal(repeatToMprisLoopStatus('one'), 'Track');
+  assert.equal(repeatToMprisLoopStatus('all'), 'Playlist');
+
+  assert.equal(mprisLoopStatusToRepeat('None'), 'off');
+  assert.equal(mprisLoopStatusToRepeat('Track'), 'one');
+  assert.equal(mprisLoopStatusToRepeat('Playlist'), 'all');
+});
+
+test('deriveMprisQueueCapabilities respects queue bounds and repeat all wrap', () => {
+  assert.deepEqual(deriveMprisQueueCapabilities(0, 0, 'none'), {
+    canGoNext: false,
+    canGoPrevious: false,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(1, 0, 'none'), {
+    canGoNext: false,
+    canGoPrevious: false,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(1, 0, 'all'), {
+    canGoNext: true,
+    canGoPrevious: true,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(3, 0, 'none'), {
+    canGoNext: true,
+    canGoPrevious: false,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(3, 1, 'none'), {
+    canGoNext: true,
+    canGoPrevious: true,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(3, 2, 'none'), {
+    canGoNext: false,
+    canGoPrevious: true,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(3, 2, 'one'), {
+    canGoNext: false,
+    canGoPrevious: true,
+  });
+  assert.deepEqual(deriveMprisQueueCapabilities(3, 2, 'all'), {
+    canGoNext: true,
+    canGoPrevious: true,
+  });
 });

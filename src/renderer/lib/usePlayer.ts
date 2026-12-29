@@ -858,10 +858,20 @@ export function usePlayerEvents() {
 
     let lastStatsTick = 0;
     let lastSystemPositionTick = 0;
-    const publishMode = () => { const { shuffle, repeat } = usePlayerStore.getState(); api.desktop?.updatePlaybackMode({ shuffle, repeat }); };
+    const publishMode = () => {
+      const { shuffle, repeat, queue, queueIndex } = usePlayerStore.getState();
+      api.desktop?.updatePlaybackMode({ shuffle, repeat, queueLength: queue.length, queueIndex });
+    };
     publishMode();
     const unsubMode = usePlayerStore.subscribe((state, previous) => {
-      if (state.shuffle !== previous.shuffle || state.repeat !== previous.repeat) publishMode();
+      if (
+        state.shuffle !== previous.shuffle ||
+        state.repeat !== previous.repeat ||
+        state.queue !== previous.queue ||
+        state.queueIndex !== previous.queueIndex
+      ) {
+        publishMode();
+      }
     });
     const unsubSystemMode = api.desktop?.onPlaybackMode(mode => {
       const state = usePlayerStore.getState();

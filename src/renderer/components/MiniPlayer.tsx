@@ -349,7 +349,7 @@ export default function MiniPlayer() {
                   role={loadingStage === 'slow' ? 'status' : undefined}
                   className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                     loadingStage === 'slow'
-                      ? 'bg-amber-500/20 text-amber-200'
+                      ? 'bg-tertiary/15 text-tertiary'
                       : 'bg-primary/15 text-primary'
                   }`}
                 >
@@ -359,7 +359,7 @@ export default function MiniPlayer() {
                     <button
                       type="button"
                       onClick={() => setSourceSwitcherTrack(currentTrack)}
-                      className="px-1.5 py-0.5 rounded-full bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 font-bold transition flex-shrink-0"
+                      className="px-1.5 py-0.5 rounded-full bg-tertiary/25 hover:bg-tertiary/40 text-on-surface font-bold transition flex-shrink-0"
                     >
                       Source
                     </button>
@@ -389,7 +389,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={() => toggleLikeCurrent(currentTrack)}
             className={`p-2 rounded-full transition-colors flex-shrink-0 hover:bg-surface-container-high ${
-              liked ? 'text-primary bg-primary/12' : 'text-on-surface-variant hover:text-on-surface'
+              liked ? 'text-primary bg-primary/[0.12]' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={liked ? 'Remove from Liked' : 'Add to Liked'}
             aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}

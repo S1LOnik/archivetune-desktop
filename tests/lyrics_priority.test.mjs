@@ -47,3 +47,19 @@ test('timeout preserves readable lyrics and ignores late or mismatched recording
   release(words);
   assert.equal(result, lines);
 });
+
+test('non-karaoke mode enforces overall deadline and skips remaining providers', async () => {
+  let secondCalled = false;
+  let releaseFirst;
+  const firstPending = new Promise(resolve => { releaseFirst = resolve; });
+  const start = Date.now();
+  const result = await chooseLyrics([
+    ['BetterLyrics', () => firstPending],
+    ['Kugou', async () => { secondCalled = true; return words; }],
+  ], 'BetterLyrics', false, 180, 30);
+  const elapsed = Date.now() - start;
+  releaseFirst(lines);
+  assert.equal(result, null);
+  assert.equal(secondCalled, false);
+  assert.ok(elapsed < 250, `Expected non-karaoke deadline near 30ms, got ${elapsed}ms`);
+});
