@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Play, Plus, HardDrive, History, ListMusic, Globe, X } from 'lucide-react';
+import { Search, Play, Plus, HardDrive, History, ListMusic, Globe, X, Music } from 'lucide-react';
 import { Track, useLibraryStore, usePlayerStore, useUIStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import { useModalA11y } from '../lib/useModalA11y';
+import { useInterfaceMotionReduced } from '../lib/useInterfaceMotion';
 
 interface HybridResult {
   track: Track;
@@ -21,13 +23,18 @@ export default function QuickSearchModal() {
   const [ytLoading, setYtLoading] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const reducedMotion = useInterfaceMotionReduced();
+
+  useModalA11y(showQuickSearch, dialogRef, () => setShowQuickSearch(false), {
+    initialFocusRef: inputRef,
+  });
 
   useEffect(() => {
     if (showQuickSearch) {
       setQuery('');
       setYtResults([]);
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [showQuickSearch]);
 
@@ -115,11 +122,6 @@ export default function QuickSearchModal() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      setShowQuickSearch(false);
-      return;
-    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIndex((i) => Math.min(results.length - 1, i + 1));
@@ -143,33 +145,46 @@ export default function QuickSearchModal() {
       onClick={() => setShowQuickSearch(false)}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick search"
         className="glass-overlay flex flex-col w-full max-w-2xl max-h-full overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-outline-variant/30">
-          <Search size={18} className="text-primary shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-outline-variant/30 transition-colors focus-within:border-primary/50 focus-within:bg-primary/[0.03]">
+          <Search size={18} className="text-primary shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={results.length > 0}
+            aria-controls="quick-search-listbox"
+            aria-activedescendant={results.length > 0 ? `quick-search-option-${selectedIndex}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Quick search local library, history, queue & YouTube Music..."
-            className="flex-1 bg-transparent text-sm text-on-surface placeholder:text-on-surface-variant/60 outline-none"
+            className="flex-1 bg-transparent text-sm text-on-surface placeholder:text-on-surface-variant/75 outline-none focus-visible:outline-none"
           />
           {ytLoading && (
-            <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin shrink-0" />
+            <div className={`w-4 h-4 border-2 border-primary border-t-transparent rounded-full shrink-0 ${reducedMotion ? '' : 'animate-spin'}`} />
           )}
           <button
             onClick={() => setShowQuickSearch(false)}
             className="p-1 rounded-lg hover:bg-surface-container-high text-on-surface-variant"
             title="Close (Esc)"
+            aria-label="Close quick search"
           >
             <X size={16} />
           </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-outline-variant/15">
+        <div
+          id="quick-search-listbox"
+          role={results.length > 0 ? 'listbox' : undefined}
+          className="max-h-96 overflow-y-auto divide-y divide-outline-variant/15"
+        >
           {results.length === 0 ? (
             <div className="py-10 text-center text-xs text-on-surface-variant">
               {query.trim().length < 2
@@ -183,7 +198,10 @@ export default function QuickSearchModal() {
               const active = idx === selectedIndex;
               return (
                 <div
+                  id={`quick-search-option-${idx}`}
                   key={`${origin}:${track.id}:${idx}`}
+                  role="option"
+                  aria-selected={active}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => handlePlay(track)}
                   className={`flex items-center gap-3 px-4 py-2.5 cursor-pointer transition-colors ${
@@ -194,7 +212,7 @@ export default function QuickSearchModal() {
                     {track.thumbnail ? (
                       <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
                     ) : (
-                      <span className="text-xs text-primary">♪</span>
+                      <Music size={14} className="text-primary" aria-hidden="true" />
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
@@ -209,6 +227,7 @@ export default function QuickSearchModal() {
                     }}
                     className="p-1.5 rounded-lg hover:bg-surface-container-highest text-on-surface-variant hover:text-primary"
                     title="Add to queue (Shift+Enter)"
+                    aria-label="Add to queue"
                   >
                     <Plus size={14} />
                   </button>
@@ -219,7 +238,7 @@ export default function QuickSearchModal() {
           )}
         </div>
 
-        <div className="flex items-center justify-between px-4 py-2 bg-surface-container-high/60 text-[11px] text-on-surface-variant border-t border-outline-variant/20">
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface-container-high/60 text-[11px] text-on-surface-variant border-t border-outline-variant/20">
           <span>↑↓ Navigate · Enter Play · Shift+Enter Queue · Esc Close</span>
           <span className="font-mono text-primary">Ctrl+K</span>
         </div>

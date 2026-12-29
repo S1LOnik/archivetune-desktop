@@ -3,7 +3,39 @@ import {
   type ConnectDeviceInfo,
   type PlaybackState,
   type RemoteAction,
+  type RepeatMode,
 } from './connectProtocol';
+
+export type MprisLoopStatus = 'None' | 'Track' | 'Playlist';
+
+export function repeatToMprisLoopStatus(repeat: string | null | undefined): MprisLoopStatus {
+  if (repeat === 'one') return 'Track';
+  if (repeat === 'all') return 'Playlist';
+  return 'None';
+}
+
+export function mprisLoopStatusToRepeat(loopStatus: MprisLoopStatus): RepeatMode {
+  if (loopStatus === 'Track') return 'one';
+  if (loopStatus === 'Playlist') return 'all';
+  return 'off';
+}
+
+export function deriveMprisQueueCapabilities(
+  queueLength: number,
+  queueIndex: number,
+  repeat: string | null | undefined
+): { canGoNext: boolean; canGoPrevious: boolean } {
+  if (!Number.isFinite(queueLength) || queueLength <= 0) {
+    return { canGoNext: false, canGoPrevious: false };
+  }
+  if (repeat === 'all') {
+    return { canGoNext: true, canGoPrevious: true };
+  }
+  return {
+    canGoNext: queueIndex < queueLength - 1,
+    canGoPrevious: queueIndex > 0,
+  };
+}
 
 export interface MprisTrack {
   id: string;
@@ -64,11 +96,13 @@ export type MprisControlCommand =
   | { type: 'previous' }
   | { type: 'seekRelative'; offsetSeconds: number }
   | { type: 'setPosition'; positionSeconds: number }
-  | { type: 'setVolume'; volume: number };
+  | { type: 'setVolume'; volume: number }
+  | { type: 'setLoopStatus'; loopStatus: MprisLoopStatus }
+  | { type: 'setShuffle'; shuffle: boolean };
 
 export type MprisControlDispatch =
   | { target: 'local'; command: string; value?: unknown }
-  | { target: 'remote'; deviceId: string; action: RemoteAction; value?: number };
+  | { target: 'remote'; deviceId: string; action: RemoteAction; value?: number | boolean | string };
 
 const SEEK_JUMP_THRESHOLD_SEC = 2.0;
 
@@ -240,6 +274,20 @@ export function resolveMprisControlDispatch(
           action: 'set_volume',
           value: Math.max(0, Math.min(1, command.volume)),
         };
+      case 'setLoopStatus':
+        return {
+          target: 'remote',
+          deviceId,
+          action: 'set_repeat',
+          value: mprisLoopStatusToRepeat(command.loopStatus),
+        };
+      case 'setShuffle':
+        return {
+          target: 'remote',
+          deviceId,
+          action: 'set_shuffle',
+          value: command.shuffle,
+        };
     }
   }
 
@@ -257,5 +305,9 @@ export function resolveMprisControlDispatch(
       return { target: 'local', command: 'setPosition', value: command.positionSeconds };
     case 'setVolume':
       return { target: 'local', command: 'setVolume', value: command.volume };
+    case 'setLoopStatus':
+      return { target: 'local', command: 'setRepeat', value: mprisLoopStatusToRepeat(command.loopStatus) };
+    case 'setShuffle':
+      return { target: 'local', command: 'setShuffle', value: command.shuffle };
   }
 }

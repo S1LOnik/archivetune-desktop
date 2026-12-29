@@ -159,6 +159,68 @@ test('backup import restores nested defaults and rejects malformed settings with
   fs.writeFileSync(file, '{"settings":[]}');
   assert.equal((await invoke('db:importBackup')).ok, false);
   assert.equal(db.getDb(), beforeInvalidImport);
+
+  // Secret stripping, 0o600 backup mode, secret preservation, and top-level schema validation
+  db.updateSettings({
+    lastfmApiKey: 'secret-api-key',
+    lastfmSecret: 'secret-shared',
+    lastfmSessionKey: 'secret-session',
+    listenBrainzToken: 'secret-lb-token',
+    poToken: 'secret-po-token',
+  });
+  const liveDb = db.getDb();
+  liveDb.youtubeAuth.savedAccounts = [{
+    id: 'yt-1',
+    name: 'Test',
+    cookie: 'SAPISID=secret-cookie',
+    visitorData: 'secret-visitor',
+    dataSyncId: 'secret-sync',
+    addedAt: Date.now(),
+  }];
+  liveDb.soundcloudAuth.oauthToken = 'secret-sc-token';
+
+  const initial = await invoke('db:getInitialState');
+  for (const key of ['musicCredentials', 'lastfmApiKey', 'lastfmSecret', 'lastfmSessionKey', 'listenBrainzToken', 'poToken']) {
+    assert.equal(key in initial.settings, false);
+  }
+  assert.equal(initial.youtubeAuth.savedAccounts[0].cookie, '');
+  assert.equal('visitorData' in initial.youtubeAuth.savedAccounts[0], false);
+  assert.equal('dataSyncId' in initial.youtubeAuth.savedAccounts[0], false);
+  assert.equal(initial.soundcloudAuth.oauthToken, '');
+
+  if (fs.existsSync(file)) fs.unlinkSync(file);
+  const exp = await invoke('db:exportBackup');
+  assert.equal(exp.ok, true);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
+  const exported = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal('lastfmApiKey' in exported.settings, false);
+  assert.equal('listenBrainzToken' in exported.settings, false);
+  assert.equal('poToken' in exported.settings, false);
+  assert.equal(exported.youtubeAuth.savedAccounts[0].cookie, '');
+  assert.equal(exported.soundcloudAuth.oauthToken, '');
+
+  fs.writeFileSync(file, JSON.stringify({
+    settings: { lastfmApiKey: 'attacker-key', enabledSources: { youtube: true } },
+    youtubeAuth: { activeAccountId: 'evil', savedAccounts: [{ id: 'evil', name: 'Evil', cookie: 'BAD=1', addedAt: 1 }] },
+    soundcloudAuth: { oauthToken: 'evil-sc' },
+  }));
+  const imp = await invoke('db:importBackup');
+  assert.equal(imp.ok, true);
+  assert.equal(db.getDb().settings.lastfmApiKey, 'secret-api-key');
+  assert.equal(db.getDb().settings.listenBrainzToken, 'secret-lb-token');
+  assert.equal(db.getDb().youtubeAuth.savedAccounts[0].cookie, 'SAPISID=secret-cookie');
+  assert.equal(db.getDb().soundcloudAuth.oauthToken, 'secret-sc-token');
+
+  const beforeMalformed = db.getDb();
+  fs.writeFileSync(file, JSON.stringify({ settings: {}, likedSongs: {} }));
+  assert.equal((await invoke('db:importBackup')).ok, false);
+  assert.equal(db.getDb(), beforeMalformed);
+  fs.writeFileSync(file, JSON.stringify({ settings: {}, stats: [] }));
+  assert.equal((await invoke('db:importBackup')).ok, false);
+  assert.equal(db.getDb(), beforeMalformed);
+
   await db.flushDb();
 });
 

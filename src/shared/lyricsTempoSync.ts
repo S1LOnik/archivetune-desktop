@@ -123,6 +123,42 @@ export function scaleTimestampSec(origSec: number, tempoRatio: number, offsetMs:
   return scaleTimestampMs(Math.round(origSec * 1000), tempoRatio, offsetMs) / 1000;
 }
 
+/**
+ * Convert playback position into lyrics lookup time using the unified offset sign:
+ * positive `offsetMs` delays lyrics (matches `scaleTimestampMs`), negative advances them.
+ */
+export function effectiveLyricPositionSec(positionSec: number, offsetMs: number): number {
+  const safePos = Number.isFinite(positionSec) ? positionSec : 0;
+  const safeOffset = Number.isFinite(offsetMs) ? offsetMs : 0;
+  return safePos - safeOffset / 1000;
+}
+
+/**
+ * Binary-search the last lyric line whose timestamp is `<= posSec + lookaheadSec`.
+ * Assumes `lines` is sorted in non-decreasing order by `time`.
+ */
+export function findActiveLyricIndex(
+  lines: readonly LyricLineLike[],
+  posSec: number,
+  lookaheadSec = 0
+): number {
+  if (!lines || lines.length === 0) return -1;
+  const target = posSec + lookaheadSec;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let active = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid].time <= target) {
+      active = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return active;
+}
+
 export function scaleLyricsLines<T extends LyricLineLike>(
   lines: readonly T[],
   tempoRatio: number,

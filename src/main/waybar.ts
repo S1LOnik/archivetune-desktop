@@ -8,6 +8,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { effectiveLyricPositionSec } from '../shared/lyricsTempoSync';
 
 export interface WaybarTrackMeta {
   id: string;
@@ -279,7 +280,7 @@ export function updateWaybarPlayback(isPlaying: boolean, position: number, durat
   if (duration > 0) state.duration = duration;
   let lyric = '';
   if (lyricsDemand && state.syncedLyrics.length) {
-    const effectivePosition = position + offsetMs / 1000;
+    const effectivePosition = effectiveLyricPositionSec(position, offsetMs);
     for (let i = state.syncedLyrics.length - 1; i >= 0; i--) {
       const line = state.syncedLyrics[i];
       if (line.time <= effectivePosition) {

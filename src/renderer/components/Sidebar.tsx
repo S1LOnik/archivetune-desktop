@@ -115,7 +115,7 @@ export default function Sidebar() {
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="app-sidebar-compact-btn flex-1 min-w-0 flex items-center gap-2.5 pl-[10px] pr-2 py-1.5 rounded-[14px] hover:bg-surface-container-high/60 active:scale-[0.985] transition-all text-left"
+            className="app-sidebar-compact-btn flex-1 min-w-0 flex items-center gap-2.5 pl-[10px] pr-2 py-1.5 rounded-[14px] border border-transparent hover:border-[var(--glass-edge)] hover:bg-surface-container-high/75 active:scale-[0.985] transition-all text-left"
           >
             <div className="w-8 h-8 shrink-0 rounded-xl bg-gradient-to-br from-primary/30 to-tertiary/20 text-primary flex items-center justify-center shadow-sm">
               <Sparkles size={17} aria-hidden="true" />
@@ -131,7 +131,7 @@ export default function Sidebar() {
             aria-label="Collapse sidebar"
             aria-expanded={!collapsed}
             title="Collapse sidebar"
-            className={`app-sidebar-compact-btn shrink-0 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/70 transition-all duration-200 ${
+            className={`app-sidebar-compact-btn shrink-0 flex items-center justify-center rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80 transition-all duration-200 ${
               collapsed
                 ? 'w-0 h-7 opacity-0 pointer-events-none overflow-hidden'
                 : 'w-7 h-7 opacity-100'
@@ -161,7 +161,7 @@ export default function Sidebar() {
             )
           }
           onBlur={hideRailTooltip}
-          className="app-sidebar-compact-btn relative w-full h-9 mb-3 rounded-[14px] bg-surface-container-high/60 hover:bg-surface-container-highest/80 cursor-pointer transition-all shadow-sm overflow-hidden"
+          className="app-sidebar-compact-btn relative w-full h-9 mb-3 rounded-[14px] border border-[var(--glass-edge)] bg-surface-container-high/60 hover:bg-surface-container-highest/80 cursor-pointer transition-all shadow-sm overflow-hidden"
           aria-label="Music service connections"
         >
           {/* Expanded layout */}
@@ -218,17 +218,17 @@ export default function Sidebar() {
           >
             <span
               className={`w-2 h-2 rounded-full transition-colors ${
-                spotifyConnected ? 'bg-primary' : 'bg-on-surface-variant/35'
+                spotifyConnected ? 'bg-primary' : 'bg-on-surface-variant/45'
               }`}
             />
             <span
               className={`w-2 h-2 rounded-full transition-colors ${
-                ytmConnected ? 'bg-tertiary' : 'bg-on-surface-variant/35'
+                ytmConnected ? 'bg-tertiary' : 'bg-on-surface-variant/45'
               }`}
             />
             <span
               className={`w-2 h-2 rounded-full transition-colors ${
-                scConnected ? 'bg-secondary' : 'bg-on-surface-variant/35'
+                scConnected ? 'bg-secondary' : 'bg-on-surface-variant/45'
               }`}
             />
           </span>
@@ -273,8 +273,8 @@ export default function Sidebar() {
                 onBlur={hideRailTooltip}
                 className={`relative w-full flex items-center justify-between pl-[17px] pr-3 py-2.5 rounded-[14px] text-sm font-semibold transition-all duration-150 overflow-hidden ${
                   active
-                    ? 'bg-primary/15 text-primary shadow-sm'
-                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/60'
+                    ? 'bg-primary/15 text-primary shadow-sm ring-1 ring-inset ring-primary/25'
+                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/75'
                 }`}
               >
                 <span className="flex items-center gap-3.5 min-w-0">
@@ -339,8 +339,8 @@ export default function Sidebar() {
             aria-expanded={queueDrawerOpen}
             className={`relative w-full flex items-center justify-between pl-[17px] pr-3 py-2.5 rounded-[14px] text-xs font-semibold transition-all shadow-sm overflow-hidden ${
               queueDrawerOpen
-                ? 'bg-primary text-on-primary'
-                : 'bg-surface-container-high/80 text-on-surface hover:bg-surface-container-highest'
+                ? 'bg-primary text-on-primary ring-1 ring-inset ring-primary/30'
+                : 'bg-surface-container-high/80 text-on-surface hover:bg-surface-container-highest border border-[var(--glass-edge)]'
             }`}
           >
             <span className="flex items-center gap-3 min-w-0">

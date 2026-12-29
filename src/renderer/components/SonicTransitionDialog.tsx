@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import SmartDjBackgroundSetting from './SmartDjBackgroundSetting';
+import StyledSelect from './StyledSelect';
 import { X } from 'lucide-react';
 import type { Track } from '../types/electron';
 import { usePlayerStore } from '../store';
@@ -51,7 +52,7 @@ export default function SonicTransitionDialog({ close }: { close: () => void }) 
   }
 
   const seconds = Math.round(route.reduce((sum, track) => sum + track.duration, 0));
-  const select = 'block w-full mt-1 p-2 rounded-lg bg-surface-container-high text-on-surface';
+  const select = 'block w-full p-2 rounded-lg bg-surface-container-high text-on-surface cursor-pointer';
   return (
     <dialog ref={dialog} onClose={close} aria-labelledby="sonic-title"
       className="m-auto w-[28rem] max-w-[94vw] rounded-2xl bg-surface-container text-on-surface p-5 text-sm backdrop:bg-black/60">
@@ -70,16 +71,16 @@ export default function SonicTransitionDialog({ close }: { close: () => void }) 
         <fieldset disabled={busy} className="space-y-3 min-w-0" onChange={() => setRoute([])}>
           {['From', 'To'].map((label, i) => (
             <label key={label} className="block">{label}
-              <select className={select} value={i ? end : start}
+              <StyledSelect wrapperClassName="block w-full mt-1" className={select} value={i ? end : start}
                 onChange={event => (i ? setEnd : setStart)(event.target.value)}>
                 {choices.map(row => <option key={row.id} value={row.id}>{row.title} — {row.artist}</option>)}
-              </select>
+              </StyledSelect>
             </label>
           ))}
           <label className="block">Mix length
-            <select className={select} value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
+            <StyledSelect wrapperClassName="block w-full mt-1" className={select} value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
               {[15, 30, 45, 60].map(n => <option key={n} value={n}>{n} minutes</option>)}
-            </select>
+            </StyledSelect>
           </label>
         </fieldset>
         {start === end && <p className="mt-3">Choose a different destination.</p>}

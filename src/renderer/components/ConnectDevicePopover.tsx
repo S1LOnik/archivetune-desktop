@@ -196,7 +196,7 @@ export default function ConnectDevicePopover({
     >
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
-              <Wifi size={15} className="text-[#1DB954]" />
+              <Wifi size={15} className="text-primary" />
               <span className="text-xs font-semibold text-on-surface tracking-wide">
                 ArchiveTune Connect
               </span>
@@ -231,14 +231,14 @@ export default function ConnectDevicePopover({
                   key={dev.deviceId}
                   className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-colors ${
                     isActive
-                      ? 'bg-[#1DB954]/10 border-[#1DB954]/40'
+                      ? 'bg-primary/10 border-primary/40'
                       : 'bg-surface-container border-outline-variant/20'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <DevIcon
                       size={18}
-                      className={isActive ? 'text-[#1DB954] shrink-0' : 'text-on-surface-variant shrink-0'}
+                      className={isActive ? 'text-primary shrink-0' : 'text-on-surface-variant shrink-0'}
                     />
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-on-surface truncate">
@@ -247,7 +247,7 @@ export default function ConnectDevicePopover({
                       <p className="text-[10px] text-on-surface-variant flex items-center gap-1 truncate">
                         <span
                           className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                            isActive ? 'bg-[#1DB954]' : dev.isOnline ? 'bg-primary' : 'bg-outline-variant'
+                            isActive ? 'bg-primary' : dev.isOnline ? 'bg-tertiary' : 'bg-outline-variant'
                           }`}
                         />
                         {isActive
@@ -275,7 +275,7 @@ export default function ConnectDevicePopover({
                       onClick={() => handleTransfer(dev.deviceId)}
                       disabled={transferringId !== null}
                       aria-label={`Transfer playback to ${dev.deviceName}`}
-                      className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1DB954] text-black text-[11px] font-semibold hover:brightness-110 transition-all disabled:opacity-50"
+                      className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-on-primary text-[11px] font-semibold hover:brightness-110 transition-all disabled:opacity-50"
                     >
                       <ArrowRightLeft size={11} />
                       Transfer Here
@@ -309,7 +309,7 @@ export default function ConnectDevicePopover({
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     onClick={() => window.electronAPI?.connect?.sendCommand(activeDeviceId, 'toggle_play')}
-                    className="w-7 h-7 rounded-full bg-[#1DB954] text-black flex items-center justify-center hover:brightness-110"
+                    className="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center hover:brightness-110"
                     title={activeRemoteState.isPlaying ? 'Pause' : 'Play'}
                   >
                     {activeRemoteState.isPlaying ? (
@@ -378,7 +378,7 @@ export default function ConnectDevicePopover({
                 <div className="flex items-center justify-between">
                   <button
                     onClick={() => setShowQr((v) => !v)}
-                    className="text-[#1DB954] hover:underline font-medium"
+                    className="text-primary hover:underline font-medium"
                   >
                     {showQr ? 'Hide QR' : 'Show QR & PIN'}
                   </button>
@@ -408,7 +408,7 @@ export default function ConnectDevicePopover({
         }}
         className={`relative p-2 rounded-lg transition-colors ${
           isRemoteActive
-            ? 'text-[#1DB954] bg-[#1DB954]/15 hover:bg-[#1DB954]/25'
+            ? 'text-primary bg-primary/15 hover:bg-primary/25'
             : remoteOnline
             ? 'text-primary hover:bg-surface-container-high'
             : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
@@ -418,7 +418,7 @@ export default function ConnectDevicePopover({
         <TriggerIcon size={compact ? 16 : 18} />
         {remoteOnline && (
           <span
-            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#1DB954] ring-2 ring-surface-container"
+            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary ring-2 ring-surface-container"
             title="Device online"
           />
         )}

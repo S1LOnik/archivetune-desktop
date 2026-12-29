@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
 import {
@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Smartphone,
   PanelRight,
+  Music,
 } from 'lucide-react';
 import { resolveShellLayout } from '../../shared/desktopShellLayout';
 import { usePlayerStore, useUIStore } from '../store';
@@ -31,8 +32,9 @@ import { REPEAT_LABELS } from '../lib/interfaceText';
 import PlaybackPulse from './PlaybackPulse';
 import SeekBar from './SeekBar';
 import { usePlayer } from '../lib/usePlayer';
-import VisualizerCanvas from './VisualizerCanvas';
 import ConnectDevicePopover from './ConnectDevicePopover';
+
+const VisualizerCanvas = lazy(() => import('./VisualizerCanvas'));
 
 function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -69,6 +71,7 @@ export default function MiniPlayer() {
     useRemotePlayback();
 
   const {
+    showNowPlaying,
     setShowNowPlaying,
     setSourceSwitcherTrack,
     setAuditTarget,
@@ -287,8 +290,8 @@ export default function MiniPlayer() {
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-primary text-xl font-bold">
-                🎵
+              <div className="w-full h-full flex items-center justify-center text-primary">
+                <Music size={20} aria-hidden="true" />
               </div>
             )}
             <div className="absolute inset-0 bg-surface/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-2xl">
@@ -346,7 +349,7 @@ export default function MiniPlayer() {
                   role={loadingStage === 'slow' ? 'status' : undefined}
                   className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                     loadingStage === 'slow'
-                      ? 'bg-amber-500/20 text-amber-200'
+                      ? 'bg-tertiary/15 text-tertiary'
                       : 'bg-primary/15 text-primary'
                   }`}
                 >
@@ -356,7 +359,7 @@ export default function MiniPlayer() {
                     <button
                       type="button"
                       onClick={() => setSourceSwitcherTrack(currentTrack)}
-                      className="px-1.5 py-0.5 rounded-full bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 font-bold transition flex-shrink-0"
+                      className="px-1.5 py-0.5 rounded-full bg-tertiary/25 hover:bg-tertiary/40 text-on-surface font-bold transition flex-shrink-0"
                     >
                       Source
                     </button>
@@ -366,10 +369,10 @@ export default function MiniPlayer() {
                 <button
                   type="button"
                   onClick={() => setSourceSwitcherTrack(currentTrack)}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition hover:brightness-110 shadow-sm max-w-[140px] sm:max-w-[220px] ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold transition hover:brightness-110 shadow-sm max-w-[140px] sm:max-w-[220px] ${
                     isLosslessActive
-                      ? 'bg-tertiary/20 text-tertiary'
-                      : 'bg-surface-container-highest text-primary'
+                      ? 'bg-tertiary/20 text-tertiary border-tertiary/30'
+                      : 'bg-surface-container-highest text-primary border-[var(--glass-edge)]'
                   }`}
                   title="Select audio source"
                   aria-label={`Audio source: ${resolvedSourceBadge}`}
@@ -386,7 +389,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={() => toggleLikeCurrent(currentTrack)}
             className={`p-2 rounded-full transition-colors flex-shrink-0 hover:bg-surface-container-high ${
-              liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              liked ? 'text-primary bg-primary/[0.12]' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={liked ? 'Remove from Liked' : 'Add to Liked'}
             aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}
@@ -403,7 +406,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={toggleShuffle}
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors hover:bg-surface-container-high ${
-              shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              shuffle ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title="Shuffle"
             aria-label="Shuffle"
@@ -467,7 +470,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={nextRepeat}
             className={`hidden sm:inline-flex p-2 rounded-full transition-colors relative hover:bg-surface-container-high ${
-              repeat !== 'none' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+              repeat !== 'none' ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={`Repeat · ${REPEAT_LABELS[repeat]}`}
             aria-label={`Repeat: ${REPEAT_LABELS[repeat]}`}
@@ -515,7 +518,7 @@ export default function MiniPlayer() {
             onClick={handleToggleNowPlayingPanel}
             className={`p-2 rounded-full transition hover:bg-surface-container-high ${
               nowPlayingPanelOpen
-                ? 'text-primary bg-primary/15'
+                ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title={nowPlayingPanelOpen ? 'Hide Now Playing panel' : 'Show Now Playing panel'}
@@ -529,7 +532,7 @@ export default function MiniPlayer() {
             type="button"
             onClick={toggleQueueDrawer}
             className={`p-2 rounded-full transition hover:bg-surface-container-high ${
-              queueDrawerOpen ? 'text-primary bg-primary/15' : 'text-on-surface-variant hover:text-on-surface'
+              queueDrawerOpen ? 'text-primary bg-primary/15 ring-1 ring-inset ring-primary/25' : 'text-on-surface-variant hover:text-on-surface'
             }`}
             title="Queue"
             aria-label="Queue"
@@ -540,7 +543,11 @@ export default function MiniPlayer() {
 
           {/* Compact Rust WASM Spectrum */}
           <div className="hidden xl:flex items-center shrink-0">
-            <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
+            {!showNowPlaying && (
+              <Suspense fallback={null}>
+                <VisualizerCanvas variant="mini" className="w-16 h-6 opacity-85" />
+              </Suspense>
+            )}
           </div>
 
           <span className="text-xs text-on-surface-variant hidden lg:block tabular-nums font-mono">
@@ -558,7 +565,7 @@ export default function MiniPlayer() {
                 commitVolume(next);
               }}
               aria-label={effectiveVolume === 0 ? 'Unmute' : 'Mute'}
-              className="text-on-surface-variant hover:text-on-surface transition-colors p-1"
+              className="text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high p-2 rounded-full transition-colors"
             >
               {effectiveVolume === 0 ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
             </button>

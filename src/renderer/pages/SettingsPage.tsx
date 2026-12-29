@@ -1,6 +1,7 @@
 import SmartAutoQualitySetting from '../components/SmartAutoQualitySetting';
 import MusicAccounts, { useMusicStatus } from '../components/MusicAccounts';
 import { available, musicIds, musicSources } from '../../shared/musicSources';
+import { PLAYER_STYLES } from '../../shared/playerStyles';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
@@ -8,6 +9,7 @@ import DesktopUpdates from '../components/DesktopUpdates';
 import HomeSectionsEditor from '../components/HomeSectionsEditor';
 import LyricsArchiveSettings from '../components/LyricsArchiveSettings';
 import SmartDjBackgroundSetting from '../components/SmartDjBackgroundSetting';
+import StyledSelect from '../components/StyledSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { INTERFACE_MOTION_PRESETS, useInterfaceMotion } from '../lib/useInterfaceMotion';
@@ -84,17 +86,6 @@ const SEED_COLORS = [
   { name: 'Ruby Red', hex: '#ffaaa5' },
   { name: 'Violet Dark', hex: '#a29bfe' },
   { name: 'Sky Blue', hex: '#74b9ff' },
-];
-
-const PLAYER_STYLES: Array<{ id: PlayerStyleId; name: string; desc: string }> = [
-  { id: 'flamingo', name: 'Flamingo (Apple Music)', desc: 'Split layout, dynamic cover art, and karaoke glow' },
-  { id: 'v8_immersive', name: 'V8 Immersive Extended', desc: 'Fullscreen Motion Canvas with frosted dock' },
-  { id: 'v10_expressive', name: 'V10 Expressive', desc: 'Centered Material 3 Expressive design' },
-  { id: 'bitchord', name: 'BitChord', desc: 'High-contrast minimalist player' },
-  { id: 'simpmusic', name: 'SimpMusic', desc: 'Card-based layout with synced lyrics' },
-  { id: 'spatialflow', name: 'SpatialFlow', desc: '3D album artwork and ambient lighting' },
-  { id: 'tiktok', name: 'TikTok Vertical', desc: 'Vertical fullscreen feed' },
-  { id: 'classic', name: 'Classic ArchiveTune', desc: 'Classic ArchiveTune style' },
 ];
 
 const AUTOMIX_MODES: Array<{ id: AutomixMode; label: string; desc: string }> = [
@@ -377,13 +368,15 @@ export default function SettingsPage() {
   const handleSaveScrobble = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const secretPatch: Record<string, string> = {};
+      if (apiKey.trim()) secretPatch.lastfmApiKey = apiKey.trim();
+      if (apiSecret.trim()) secretPatch.lastfmSecret = apiSecret.trim();
+      if (sessionKey.trim()) secretPatch.lastfmSessionKey = sessionKey.trim();
+      if (lbToken.trim()) secretPatch.listenBrainzToken = lbToken.trim();
       const res = await window.electronAPI?.scrobble?.configure(apiKey, apiSecret, sessionKey);
-      setDesktopSetting({
-        lastfmApiKey: apiKey,
-        lastfmSecret: apiSecret,
-        lastfmSessionKey: sessionKey,
-        listenBrainzToken: lbToken,
-      });
+      if (Object.keys(secretPatch).length > 0) {
+        setDesktopSetting(secretPatch);
+      }
       if (res?.ok) {
         pushToast('Last.fm & ListenBrainz settings saved', 'success');
       } else {
@@ -564,7 +557,7 @@ export default function SettingsPage() {
             if (event.key === 'Enter' && isSearching && results.length) jumpTo(results[0].id);
           }}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full rounded-2xl bg-surface-container-high pl-10 pr-24 py-3 text-sm text-on-surface placeholder:text-on-surface-variant/75 border border-outline-variant/20 focus:outline-none focus:ring-2 focus:ring-primary/50"
+          className="w-full rounded-2xl bg-surface-container-high pl-10 pr-24 py-3 text-sm text-on-surface placeholder:text-on-surface-variant/75 border border-[var(--glass-edge)] focus:outline-none focus:ring-2 focus:ring-primary/50"
         />
         {isSearching && (
           <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
@@ -575,7 +568,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Clear search"
-              className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface"
+              className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors"
             >
               <X size={15} />
             </button>
@@ -601,8 +594,8 @@ export default function SettingsPage() {
           {PLAYBACK_PRESETS.map(({ label, hint }) => (
             <button key={label} disabled={applying} title={hint} aria-pressed={playbackPreset === label}
               onClick={() => void applyPlaybackPreset(label)}
-              className={`rounded-full px-3 py-2 font-bold ${playbackPreset === label
-                ? 'bg-primary text-on-primary' : 'bg-surface-container-high hover:bg-surface-container-highest'}`}>
+              className={`rounded-full border px-3 py-2 font-bold transition-colors ${playbackPreset === label
+                ? 'bg-primary text-on-primary border-primary/40' : 'bg-surface-container-high border-[var(--glass-edge)] hover:bg-surface-container-highest'}`}>
               {label}
             </button>
           ))}
@@ -640,7 +633,7 @@ export default function SettingsPage() {
                   className={`flex flex-col justify-between gap-2 rounded-2xl border p-4 text-left transition-all ${
                     isActive
                       ? 'border-primary bg-primary/15 shadow-sm'
-                      : 'border-outline-variant/20 bg-surface-container-high hover:bg-surface-container-highest'
+                      : 'border-[var(--glass-edge)] bg-surface-container-high hover:bg-surface-container-highest'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -839,6 +832,8 @@ export default function SettingsPage() {
                 return (
                   <button
                     key={st.id}
+                    type="button"
+                    aria-pressed={active}
                     onClick={() => setPlayerStyle(st.id)}
                     className={`text-left p-3 rounded-xl transition-all ${
                       active
@@ -846,7 +841,7 @@ export default function SettingsPage() {
                         : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
-                    <p className="text-xs font-bold text-on-surface">{st.name}</p>
+                    <p className="text-xs font-bold text-on-surface">{st.label}</p>
                     <p className="text-[11px] text-on-surface-variant mt-0.5 line-clamp-2">{st.desc}</p>
                   </button>
                 );
@@ -881,10 +876,10 @@ export default function SettingsPage() {
             <label className="text-xs font-semibold text-on-surface-variant mb-2 block">
               Output device
             </label>
-            <select
+            <StyledSelect
               value={audioDevice || 'auto'}
               onChange={(e) => void handleAudioDeviceChange(e.target.value)}
-              className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 text-xs font-semibold text-on-surface outline-none"
+              className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 text-xs font-semibold text-on-surface outline-none cursor-pointer"
             >
               <option value="auto">System default device</option>
               {audioDevices.map((dev) => (
@@ -892,7 +887,7 @@ export default function SettingsPage() {
                   {dev.description || dev.id}
                 </option>
               ))}
-            </select>
+            </StyledSelect>
           </div>
 
           <div data-setting="quality"><SmartAutoQualitySetting /></div>
@@ -1025,7 +1020,7 @@ export default function SettingsPage() {
                     type="text"
                     value={connectName}
                     onChange={(e) => setConnectName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-[var(--glass-edge)] focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                 </div>
                 <div className="flex gap-2 items-end">
@@ -1037,7 +1032,7 @@ export default function SettingsPage() {
                       max={65535}
                       value={connectPort}
                       onChange={(e) => setConnectPort(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="w-full px-3 py-2 text-sm rounded-xl bg-surface-container-high text-on-surface border border-[var(--glass-edge)] focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                   </div>
                   <button
@@ -1071,7 +1066,7 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-high/60 border border-outline-variant/20">
+              <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-high/60 border border-[var(--glass-edge)]">
                 <div className="flex-1 min-w-[200px] space-y-2.5">
                   <div>
                     <p className="text-xs text-on-surface-variant">6-digit Pairing PIN</p>
@@ -1082,14 +1077,14 @@ export default function SettingsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => window.electronAPI?.connect?.regeneratePin()}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container border border-[var(--glass-edge)] text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                     >
                       <RefreshCw size={13} />
                       Refresh PIN
                     </button>
                     <button
                       onClick={handleCopyPairingUri}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container border border-[var(--glass-edge)] text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                     >
                       {copiedUri ? <Check size={13} className="text-tertiary" /> : <Copy size={13} />}
                       {copiedUri ? 'Copied URI' : 'Copy Pair Link'}
@@ -1122,10 +1117,10 @@ export default function SettingsPage() {
                       autoTrustLocalNetwork: !connectStatus.autoTrustLocalNetwork,
                     })
                   }
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+                  className={`px-3.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors shrink-0 ${
                     connectStatus.autoTrustLocalNetwork
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-high text-on-surface-variant'
+                      ? 'bg-primary text-on-primary border-primary/40'
+                      : 'bg-surface-container-high text-on-surface-variant border-[var(--glass-edge)] hover:bg-surface-container-highest'
                   }`}
                 >
                   {connectStatus.autoTrustLocalNetwork ? 'On' : 'Off'}
@@ -1171,7 +1166,7 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-outline-variant/20">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--glass-edge)]">
                 <div className="text-xs text-on-surface-variant">
                   Synced events:{' '}
                   <span className="font-semibold text-on-surface">
@@ -1192,7 +1187,7 @@ export default function SettingsPage() {
                     window.electronAPI?.connect?.syncStatsHint();
                     fetchStatsSummary();
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] text-xs font-medium text-on-surface hover:bg-surface-container-highest transition-colors"
                 >
                   <RefreshCw size={12} />
                   Sync now
@@ -1453,8 +1448,12 @@ export default function SettingsPage() {
                           <p className="text-[11px] text-on-surface-variant">Desktop history mixes strip (30 / 60 / 90)</p>
                         </div>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-checked={showMixesForYou}
+                          aria-label="Mixes for you"
                           onClick={() => setShowMixesForYou(!showMixesForYou)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                             showMixesForYou
                               ? 'bg-primary text-on-primary'
                               : 'bg-surface-container-highest text-on-surface-variant'
@@ -1469,8 +1468,12 @@ export default function SettingsPage() {
                           <p className="text-[11px] text-on-surface-variant">YTM + Spotify semi-random discovery strip</p>
                         </div>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-checked={showSpeedDial}
+                          aria-label="Speed dial"
                           onClick={() => setShowSpeedDial(!showSpeedDial)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                             showSpeedDial
                               ? 'bg-primary text-on-primary'
                               : 'bg-surface-container-highest text-on-surface-variant'
@@ -1500,85 +1503,96 @@ export default function SettingsPage() {
                   <div>
                     <label className="text-xs font-semibold text-on-surface-variant mb-2 block">AutoMix transition mode</label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                      {AUTOMIX_MODES.map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => setAutomixMode(m.id)}
-                          className={`p-2.5 rounded-xl text-left transition-all ${
-                            automixMode === m.id
-                              ? 'bg-primary/15'
-                              : 'bg-surface-container-high'
-                          }`}
-                        >
-                          <p className="text-xs font-bold text-on-surface">{m.label}</p>
-                          <p className="text-[10px] text-on-surface-variant mt-0.5">{m.desc}</p>
-                        </button>
-                      ))}
+                      {AUTOMIX_MODES.map((m) => {
+                        const active = automixMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setAutomixMode(m.id)}
+                            className={`p-3 rounded-xl text-left transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                              active
+                                ? 'bg-primary/15 border-primary/50 shadow-sm'
+                                : 'bg-surface-container-high border-[var(--glass-edge)] hover:bg-surface-container-highest'
+                            }`}
+                          >
+                            <p className={`text-xs font-bold ${active ? 'text-primary' : 'text-on-surface'}`}>
+                              {m.label}
+                            </p>
+                            <p className="text-[10px] text-on-surface-variant mt-0.5">{m.desc}</p>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div data-setting="speed" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="speed" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Playback speed</span>
-                        <span className="text-primary">{speed.toFixed(2)}x</span>
+                        <span className="text-primary tabular-nums">{speed.toFixed(2)}x</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Playback speed"
                         min={0.5}
                         max={2.0}
                         step={0.05}
                         value={speed}
                         onChange={(e) => void changeSpeed(Number(e.target.value))}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
 
-                    <div data-setting="pitch" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="pitch" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Pitch shift</span>
-                        <span className="text-primary">{pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st</span>
+                        <span className="text-primary tabular-nums">{pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Pitch shift"
                         min={-6}
                         max={6}
                         step={1}
                         value={pitchSemitones}
                         onChange={(e) => setDspOption({ pitchSemitones: Number(e.target.value) })}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
 
-                    <div data-setting="bass" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="bass" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Bass Boost (+60Hz)</span>
-                        <span className="text-primary">+{bassBoost} dB</span>
+                        <span className="text-primary tabular-nums">+{bassBoost} dB</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Bass boost"
                         min={0}
                         max={12}
                         step={1}
                         value={bassBoost}
                         onChange={(e) => setDspOption({ bassBoost: Number(e.target.value) })}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
 
-                    <div data-setting="stereo" className="p-3 rounded-xl bg-surface-container-high space-y-2">
+                    <div data-setting="stereo" className="p-3 rounded-xl bg-surface-container-high border border-[var(--glass-edge)] space-y-2">
                       <div className="flex justify-between text-xs font-bold">
                         <span>Stereo Widener (Soundstage)</span>
-                        <span className="text-primary">{Math.round(stereoWidener * 100)}%</span>
+                        <span className="text-primary tabular-nums">{Math.round(stereoWidener * 100)}%</span>
                       </div>
                       <input
                         type="range"
+                        aria-label="Stereo widener"
                         min={0}
                         max={1}
                         step={0.1}
                         value={stereoWidener}
                         onChange={(e) => setDspOption({ stereoWidener: Number(e.target.value) })}
-                        className="w-full accent-primary cursor-pointer"
+                        className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                     </div>
                   </div>
@@ -1595,16 +1609,20 @@ export default function SettingsPage() {
                       { label: 'Prebuffer next track (Deck B)', desc: 'Instant start from memory', val: prebufferNextTrack, fn: () => setDspOption({ prebufferNextTrack: !prebufferNextTrack }) },
                     ].map((item) => (
                       <button
-                        key={item.label} data-setting={item.label}
+                        key={item.label}
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(item.val)}
+                        data-setting={item.label}
                         onClick={item.fn}
-                        className="flex items-center justify-between p-3 rounded-xl bg-surface-container-high text-left"
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-[var(--glass-edge)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <p className="text-xs font-bold text-on-surface">{item.label}</p>
                           <p className="text-[11px] text-on-surface-variant">{item.desc}</p>
                         </div>
                         <span
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
                             item.val ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                           }`}
                         >
@@ -1624,41 +1642,51 @@ export default function SettingsPage() {
                       <Sliders size={18} className="text-primary" />
                       <span className="text-sm font-bold text-on-surface">10-Band Parametric Equalizer</span>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-checked={eqEnabled}
+                        aria-label="Toggle 10-band equalizer"
                         onClick={() => setEqualizerState(!eqEnabled, eqBands, eqPreset)}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
-                          eqEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          eqEnabled ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
                         }`}
                       >
-                        {eqEnabled ? 'ON' : 'OFF (BYPASS)'}
+                        {eqEnabled ? 'On' : 'Off'}
                       </button>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {Object.keys(EQ_PRESET_MAP).map((presetName) => (
-                        <button
-                          key={presetName}
-                          onClick={() => setEqualizerState(true, EQ_PRESET_MAP[presetName], presetName)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                            eqPreset === presetName && eqEnabled
-                              ? 'bg-primary text-on-primary'
-                              : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
-                          }`}
-                        >
-                          {presetName}
-                        </button>
-                      ))}
+                      {Object.keys(EQ_PRESET_MAP).map((presetName) => {
+                        const isActivePreset = eqPreset === presetName && eqEnabled;
+                        return (
+                          <button
+                            key={presetName}
+                            type="button"
+                            aria-pressed={isActivePreset}
+                            onClick={() => setEqualizerState(true, EQ_PRESET_MAP[presetName], presetName)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                              isActivePreset
+                                ? 'bg-primary text-on-primary border-primary/50'
+                                : 'bg-surface-container-high border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
+                            }`}
+                          >
+                            {presetName}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 pt-2">
+                  <div className={`grid grid-cols-5 sm:grid-cols-10 gap-2 pt-2 transition-opacity ${eqEnabled ? '' : 'opacity-65'}`}>
                     {EQ_LABELS.map((label, idx) => {
                       const val = eqBands[idx] ?? 0;
                       return (
-                        <div key={label} className="flex flex-col items-center bg-surface-container-high p-2 rounded-xl gap-1.5">
+                        <div key={label} className="flex flex-col items-center bg-surface-container-high border border-[var(--glass-edge)] p-2 rounded-xl gap-1.5">
                           <span className="text-[10px] font-bold text-primary tabular-nums">
                             {val > 0 ? `+${val}` : val}dB
                           </span>
                           <input
                             type="range"
+                            aria-label={`Equalizer ${label} gain`}
                             min={-12}
                             max={12}
                             step={0.5}
@@ -1668,7 +1696,7 @@ export default function SettingsPage() {
                               nextBands[idx] = parseFloat(e.target.value);
                               setEqualizerState(true, nextBands, 'Custom');
                             }}
-                            className="w-full accent-primary cursor-pointer"
+                            className="w-full accent-primary cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           />
                           <span className="text-[10px] text-on-surface-variant font-semibold">{label}</span>
                         </div>
@@ -1947,31 +1975,35 @@ export default function SettingsPage() {
                     <p className="text-xs font-bold text-on-surface-variant">Last.fm &amp; ListenBrainz API</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
-                        type="text"
+                        type="password"
+                        autoComplete="off"
                         value={apiKey}
                         onChange={(e) => setApiKey(e.target.value)}
-                        placeholder="Last.fm API Key"
+                        placeholder="Last.fm API Key (leave blank to keep)"
                         className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                       />
                       <input
                         type="password"
+                        autoComplete="off"
                         value={apiSecret}
                         onChange={(e) => setApiSecret(e.target.value)}
-                        placeholder="Last.fm API Secret"
-                        className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={sessionKey}
-                        onChange={(e) => setSessionKey(e.target.value)}
-                        placeholder="Last.fm Session Key"
+                        placeholder="Last.fm API Secret (leave blank to keep)"
                         className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                       />
                       <input
                         type="password"
+                        autoComplete="off"
+                        value={sessionKey}
+                        onChange={(e) => setSessionKey(e.target.value)}
+                        placeholder="Last.fm Session Key (leave blank to keep)"
+                        className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
+                      />
+                      <input
+                        type="password"
+                        autoComplete="off"
                         value={lbToken}
                         onChange={(e) => setLbToken(e.target.value)}
-                        placeholder="ListenBrainz User Token"
+                        placeholder="ListenBrainz User Token (leave blank to keep)"
                         className="bg-surface-container-high px-3 py-2 rounded-xl text-xs text-on-surface outline-none"
                       />
                     </div>
@@ -1994,16 +2026,19 @@ export default function SettingsPage() {
                       </p>
                     </div>
                     <button
+                      type="button"
+                      role="switch"
+                      aria-checked={waybarExport}
                       onClick={() => {
                         const next = !waybarExport;
                         setWaybarExport(next);
                         window.electronAPI?.desktop?.setWaybarExport(next);
                       }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                         waybarExport ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
                       }`}
                     >
-                      {waybarExport ? 'Enabled' : 'Disabled'}
+                      {waybarExport ? 'On' : 'Off'}
                     </button>
                   </div>
                 </section>
@@ -2021,14 +2056,18 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="flex items-center justify-between flex-wrap gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center flex-wrap gap-2">
                       <span className="text-xs font-semibold text-on-surface-variant">Download format:</span>
                       {(['original', 'flac', 'mp3', 'opus'] as const).map((fmt) => (
                         <button
                           key={fmt}
+                          type="button"
+                          aria-pressed={downloadFormat === fmt}
                           onClick={() => setDesktopSetting({ downloadFormat: fmt })}
-                          className={`px-3 py-1 rounded-lg text-xs font-bold uppercase ${
-                            downloadFormat === fmt ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant'
+                          className={`px-3 py-1 rounded-lg text-xs font-bold uppercase transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                            downloadFormat === fmt
+                              ? 'bg-primary text-on-primary'
+                              : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
                           }`}
                         >
                           {fmt}
@@ -2036,38 +2075,62 @@ export default function SettingsPage() {
                       ))}
                     </div>
 
-                    <button
-                      onClick={() => setDesktopSetting({ embedMetadataAndLyrics: !embedMetadataAndLyrics })}
-                      className="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-bold text-on-surface"
-                    >
-                      Embed tags & cover art: {embedMetadataAndLyrics ? 'Yes' : 'No'}
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs font-semibold text-on-surface-variant">Embed tags &amp; cover art</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={embedMetadataAndLyrics}
+                        onClick={() => setDesktopSetting({ embedMetadataAndLyrics: !embedMetadataAndLyrics })}
+                        className={`px-3 py-1 rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                          embedMetadataAndLyrics
+                            ? 'bg-primary text-on-primary'
+                            : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        {embedMetadataAndLyrics ? 'On' : 'Off'}
+                      </button>
+                    </div>
                   </div>
 
-                  <div data-setting="backup" className="flex items-center gap-3 pt-2">
+                  <div data-setting="backup" className="flex flex-wrap items-center gap-3 pt-2">
                     <button
+                      type="button"
                       onClick={handleExportBackup}
-                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary text-xs font-bold hover:bg-primary/25"
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 text-primary text-xs font-bold hover:bg-primary/25 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       <HardDriveDownload size={14} /> Export backup (.json)
                     </button>
                     <button
+                      type="button"
                       onClick={handleImportBackup}
-                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-bold hover:bg-surface-container-highest"
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container-high text-on-surface text-xs font-bold hover:bg-surface-container-highest transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       Restore from backup
                     </button>
                   </div>
 
                   <div data-setting="shortcuts" className="pt-3 space-y-2">
-                    <p className="text-xs font-bold text-on-surface">Player shortcuts:</p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-on-surface-variant">
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Space</strong> — Play / Pause</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Esc</strong> — Minimize player / window</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">← / →</strong> — Seek ±5s</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">J / L</strong> — Seek ±10s</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">M</strong> — Mute / Unmute</div>
-                      <div className="p-2 rounded-lg bg-surface-container-high"><strong className="text-primary">Ctrl+Q</strong> — Queue</div>
+                    <p className="text-xs font-bold text-on-surface">Player shortcuts</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-on-surface-variant">
+                      {[
+                        { keys: 'Space', desc: 'Play / Pause' },
+                        { keys: 'Esc', desc: 'Minimize player / window' },
+                        { keys: '← / →', desc: 'Seek ±5s' },
+                        { keys: 'J / L', desc: 'Seek ±10s' },
+                        { keys: 'M', desc: 'Mute / Unmute' },
+                        { keys: 'Ctrl+Q', desc: 'Queue' },
+                      ].map((shortcut) => (
+                        <div
+                          key={shortcut.keys}
+                          className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-high"
+                        >
+                          <kbd className="px-1.5 py-0.5 rounded bg-surface-container-highest text-primary font-mono text-[10px] font-bold border border-[var(--glass-edge)] shrink-0">
+                            {shortcut.keys}
+                          </kbd>
+                          <span className="truncate">{shortcut.desc}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </section>

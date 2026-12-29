@@ -31,9 +31,12 @@ import { getMergedRemoteHistory } from './remoteHistory';
 import type { ConnectServerStatus, ConnectStatsSongMeta, LivePlaybackPatch, LocalSnapshot, LocalUpdate, RemoteAction, ConnectTrack } from '../shared/connectProtocol';
 import {
   applyMprisMirrorState,
+  deriveMprisQueueCapabilities,
+  repeatToMprisLoopStatus,
   resolveMprisControlDispatch,
   resolveMprisMirrorState,
   type MprisControlCommand,
+  type MprisLoopStatus,
   type MprisMirrorSnapshot,
   type MprisPlaybackState,
 } from '../shared/mprisMirror';
@@ -88,6 +91,12 @@ let statsStore: StatsStore | null = null;
 let connectServer: ConnectServer | null = null;
 let latestLocalTrack: MprisTrack | null = null;
 let latestLocalPlayback: MprisPlaybackState = { isPlaying: false, positionSec: 0, durationSec: 0 };
+let latestLocalMode: { loopStatus: MprisLoopStatus; shuffle: boolean; canGoNext: boolean; canGoPrevious: boolean } = {
+  loopStatus: 'None',
+  shuffle: false,
+  canGoNext: false,
+  canGoPrevious: false,
+};
 let latestConnectStatus: ConnectServerStatus | null = null;
 let lastMprisSnapshot: MprisMirrorSnapshot | null = null;
 let remoteMprisTick: NodeJS.Timeout | null = null;
@@ -116,6 +125,19 @@ function stopRemoteMprisTick() {
 function syncMprisFromState(nowMs = Date.now()) {
   const next = getCurrentMprisMirrorState(nowMs);
   lastMprisSnapshot = applyMprisMirrorState(mprisService, lastMprisSnapshot, next, nowMs);
+  if (next.mode === 'remote' && next.remoteState) {
+    const loopStatus = repeatToMprisLoopStatus(next.remoteState.repeatMode);
+    const caps = deriveMprisQueueCapabilities(
+      next.remoteState.queue?.length ?? 0,
+      next.remoteState.currentIndex ?? 0,
+      next.remoteState.repeatMode
+    );
+    mprisService?.updatePlaybackMode(loopStatus, Boolean(next.remoteState.shuffle));
+    mprisService?.updateQueueCapabilities(caps.canGoNext, caps.canGoPrevious);
+  } else {
+    mprisService?.updatePlaybackMode(latestLocalMode.loopStatus, latestLocalMode.shuffle);
+    mprisService?.updateQueueCapabilities(latestLocalMode.canGoNext, latestLocalMode.canGoPrevious);
+  }
   if (next.mode === 'remote' && next.isPlaying) {
     if (!remoteMprisTick) {
       remoteMprisTick = setInterval(() => {
@@ -263,6 +285,8 @@ app.whenReady().then(async () => {
     onSeek: (offset) => dispatchMprisControl({ type: 'seekRelative', offsetSeconds: offset }),
     onSetPosition: (pos) => dispatchMprisControl({ type: 'setPosition', positionSeconds: pos }),
     onSetVolume: (vol) => dispatchMprisControl({ type: 'setVolume', volume: vol }),
+    onSetLoopStatus: (loopStatus) => dispatchMprisControl({ type: 'setLoopStatus', loopStatus }),
+    onSetShuffle: (shuffle) => dispatchMprisControl({ type: 'setShuffle', shuffle }),
     onRaise: () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
@@ -501,6 +525,27 @@ app.whenReady().then(async () => {
     }
   );
   ipcMain.on('connect:updateLiveSync', (_e, patch: LivePlaybackPatch) => connectServer?.updateDesktopLiveSync(patch));
+  ipcMain.on(
+    'desktop:updatePlaybackMode',
+    (_e, mode: { shuffle?: boolean; repeat?: string; queueLength?: number; queueIndex?: number }) => {
+      const loopStatus = repeatToMprisLoopStatus(mode?.repeat);
+      const shuffle = Boolean(mode?.shuffle);
+      const queueCaps =
+        typeof mode?.queueLength === 'number' && typeof mode?.queueIndex === 'number'
+          ? deriveMprisQueueCapabilities(mode.queueLength, mode.queueIndex, mode.repeat)
+          : { canGoNext: latestLocalMode.canGoNext, canGoPrevious: latestLocalMode.canGoPrevious };
+      latestLocalMode = {
+        loopStatus,
+        shuffle,
+        canGoNext: queueCaps.canGoNext,
+        canGoPrevious: queueCaps.canGoPrevious,
+      };
+      if (getCurrentMprisMirrorState().mode === 'local') {
+        mprisService?.updatePlaybackMode(loopStatus, shuffle);
+        mprisService?.updateQueueCapabilities(queueCaps.canGoNext, queueCaps.canGoPrevious);
+      }
+    }
+  );
   ipcMain.handle(
     'connect:sendCommand',
     (_e, targetDeviceId: string, action: RemoteAction, value?: unknown, track?: ConnectTrack | null) =>

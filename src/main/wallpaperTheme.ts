@@ -30,9 +30,24 @@ export function getDefaultWallpaperSchemePaths(homeDir = os.homedir()): {
   };
 }
 
+const MAX_SCHEME_FILE_BYTES = 1024 * 1024;
+let lastWarnedSchemeKey = '';
+
+function warnInvalidSchemeOnce(key: string, message: string): void {
+  if (lastWarnedSchemeKey === key) return;
+  lastWarnedSchemeKey = key;
+  console.warn(message);
+}
+
 function tryReadFile(filePath: string): string | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size > MAX_SCHEME_FILE_BYTES) {
+      if (stat.size > MAX_SCHEME_FILE_BYTES) {
+        warnInvalidSchemeOnce(`size:${filePath}:${stat.size}`, `[wallpaperTheme] Ignoring oversized scheme file: ${filePath}`);
+      }
+      return null;
+    }
     return fs.readFileSync(filePath, 'utf-8');
   } catch {
     return null;
@@ -48,13 +63,21 @@ export function readWallpaperPalette(options?: WallpaperPalettePathOptions): Wal
   const caelestiaRaw = tryReadFile(caelestiaPath);
   if (caelestiaRaw) {
     const parsed = parseCaelestiaScheme(caelestiaRaw);
-    if (parsed) return parsed;
+    if (parsed) {
+      lastWarnedSchemeKey = '';
+      return parsed;
+    }
+    warnInvalidSchemeOnce(`caelestia:${caelestiaPath}:${caelestiaRaw.length}`, `[wallpaperTheme] Malformed Caelestia scheme JSON: ${caelestiaPath}`);
   }
 
   const pywalRaw = tryReadFile(pywalPath);
   if (pywalRaw) {
     const parsed = parsePywalColors(pywalRaw);
-    if (parsed) return parsed;
+    if (parsed) {
+      lastWarnedSchemeKey = '';
+      return parsed;
+    }
+    warnInvalidSchemeOnce(`pywal:${pywalPath}:${pywalRaw.length}`, `[wallpaperTheme] Malformed pywal colors JSON: ${pywalPath}`);
   }
 
   return {
@@ -168,6 +191,17 @@ export class WallpaperThemeWatcher {
 
   private syncWatchers(): void {
     const targets = [this.caelestiaPath, this.pywalPath];
+    const desiredDirs = new Set(targets.map((targetFile) => path.dirname(targetFile)));
+    for (const [watchedDir, watcher] of this.watchers.entries()) {
+      if (!desiredDirs.has(watchedDir)) {
+        try {
+          watcher.close();
+        } catch {
+          /* ignore */
+        }
+        this.watchers.delete(watchedDir);
+      }
+    }
     for (const targetFile of targets) {
       const dir = path.dirname(targetFile);
       if (this.watchers.has(dir)) continue;

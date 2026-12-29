@@ -116,7 +116,7 @@ export default function TogetherPage() {
               </span>
               <button
                 onClick={handleLeave}
-                className="px-2.5 py-1 rounded-xl bg-red-500/15 text-red-300 text-xs font-semibold flex items-center gap-1"
+                className="px-2.5 py-1 rounded-xl bg-error/15 text-error text-xs font-semibold flex items-center gap-1"
               >
                 <LogOut size={12} /> Leave
               </button>

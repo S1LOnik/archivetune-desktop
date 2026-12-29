@@ -1,15 +1,21 @@
 import { resolveVisualizerColor } from '../lib/visualizerColor';
 import React, { useEffect, useRef } from 'react';
 import { usePlayerStore, useUIStore } from '../store';
-import {
-  hashTrackId,
-  initWasmVisualizer,
-  stepWasmVisualizer,
-} from '../lib/wasmVisualizer';
+
+type WasmVisualizerModule = typeof import('../lib/wasmVisualizer');
 
 interface VisualizerCanvasProps {
   variant?: 'full' | 'mini';
   className?: string;
+}
+
+const FRAME_INTERVAL_MS = 1000 / 30 - 1; // ~30 fps cap (~33 ms)
+
+interface BarGradientCache {
+  ctx: CanvasRenderingContext2D | null;
+  height: number;
+  color: string;
+  gradient: CanvasGradient | null;
 }
 
 export default function VisualizerCanvas({
@@ -17,82 +23,172 @@ export default function VisualizerCanvas({
   className = '',
 }: VisualizerCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const visualizerEnabled = useUIStore((s) => s.visualizerEnabled);
   const visualizerMode = useUIStore((s) => s.visualizerMode);
   const seedColor = useUIStore((s) => s.seedColor);
+  const active = visualizerEnabled && visualizerMode !== 'off';
 
   useEffect(() => {
-    if (variant === 'full' && visualizerMode === 'off') return;
+    if (!active) return;
 
     let cancelled = false;
     let rafId = 0;
-    let lastTs = performance.now();
+    let lastTs = 0;
+    let colorDirty = true;
+    let cachedColor = '';
+    const barGradientCache: BarGradientCache = {
+      ctx: null,
+      height: 0,
+      color: '',
+      gradient: null,
+    };
     const numBands = variant === 'mini' ? 16 : 48;
+    let wasmMod: WasmVisualizerModule | null = null;
 
-    initWasmVisualizer(numBands);
+    const motionReduced = () =>
+      document.documentElement.hasAttribute('data-reduced-motion') ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const shouldLoop = () =>
+      !cancelled && !document.hidden && !motionReduced() && usePlayerStore.getState().isPlaying;
+
+    const scheduleFrame = () => {
+      if (!rafId && !cancelled && !document.hidden) {
+        lastTs = 0;
+        rafId = requestAnimationFrame(draw);
+      }
+    };
 
     const draw = (now: number) => {
-      if (cancelled) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      rafId = 0;
+      if (cancelled || document.hidden) return;
+
+      const elapsed = lastTs ? now - lastTs : FRAME_INTERVAL_MS;
+      if (lastTs && elapsed < FRAME_INTERVAL_MS) {
+        if (shouldLoop()) {
+          rafId = requestAnimationFrame(draw);
+        }
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, elapsed / 1000));
       lastTs = now;
 
       const canvas = canvasRef.current;
-      if (canvas) {
+      if (canvas && wasmMod) {
         const dpr = window.devicePixelRatio || 1;
         const rect = canvas.getBoundingClientRect();
-        const w = Math.max(1, Math.floor(rect.width));
-        const h = Math.max(1, Math.floor(rect.height));
+        if (rect.width > 0 && rect.height > 0) {
+          const w = Math.max(1, Math.floor(rect.width));
+          const h = Math.max(1, Math.floor(rect.height));
+          const targetW = Math.floor(w * dpr);
+          const targetH = Math.floor(h * dpr);
 
-        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-          canvas.width = Math.floor(w * dpr);
-          canvas.height = Math.floor(h * dpr);
-        }
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+            colorDirty = true;
+          }
 
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, w, h);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            if (colorDirty || !cachedColor) {
+              cachedColor = resolveVisualizerColor(
+                ctx,
+                getComputedStyle(document.documentElement)
+                  .getPropertyValue('--md-primary')
+                  .trim() || seedColor
+              );
+              colorDirty = false;
+            }
 
-          const st = usePlayerStore.getState();
-          const trackKey = st.currentTrack ? `${st.currentTrack.id}:${st.currentTrack.title}` : 'idle';
-          const frame = stepWasmVisualizer(
-            dt,
-            st.isPlaying,
-            st.position,
-            st.volume,
-            st.speed,
-            hashTrackId(trackKey),
-            numBands
-          );
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
 
-          if (frame) {
-            const primary = resolveVisualizerColor(ctx,
-              getComputedStyle(document.documentElement)
-                .getPropertyValue('--md-primary')
-                .trim() || seedColor
+            const st = usePlayerStore.getState();
+            const trackKey = st.currentTrack ? `${st.currentTrack.id}:${st.currentTrack.title}` : 'idle';
+            const frame = wasmMod.stepWasmVisualizer(
+              dt,
+              st.isPlaying,
+              st.position,
+              st.volume,
+              st.speed,
+              wasmMod.hashTrackId(trackKey),
+              numBands
             );
 
-            if (variant === 'mini' || visualizerMode === 'bars') {
-              drawBars(ctx, w, h, frame.bands, frame.peaks, primary, variant === 'mini');
-            } else if (visualizerMode === 'wave') {
-              drawWave(ctx, w, h, frame.waveform, frame.beat, primary);
-            } else if (visualizerMode === 'orb') {
-              drawOrb(ctx, w, h, frame.bands, frame.bass, frame.beat, primary);
+            if (frame) {
+              if (variant === 'mini' || visualizerMode === 'bars') {
+                drawBars(ctx, w, h, frame.bands, frame.peaks, cachedColor, variant === 'mini', barGradientCache);
+              } else if (visualizerMode === 'wave') {
+                drawWave(ctx, w, h, frame.waveform, frame.beat, cachedColor);
+              } else if (visualizerMode === 'orb') {
+                drawOrb(ctx, w, h, frame.bands, frame.bass, frame.beat, cachedColor);
+              }
             }
           }
         }
       }
 
-      rafId = requestAnimationFrame(draw);
+      if (shouldLoop()) {
+        rafId = requestAnimationFrame(draw);
+      }
     };
 
-    rafId = requestAnimationFrame(draw);
+    const themeObserver = new MutationObserver(() => {
+      colorDirty = true;
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'data-theme', 'class'],
+    });
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastTs = 0;
+      } else if (wasmMod) {
+        scheduleFrame();
+      }
+    };
+
+    const unsubscribePlayer = usePlayerStore.subscribe((state, prev) => {
+      if (state.isPlaying !== prev.isPlaying && wasmMod) {
+        if (state.isPlaying && !document.hidden) {
+          scheduleFrame();
+        } else if (!state.isPlaying && !rafId && !document.hidden) {
+          scheduleFrame();
+        }
+      }
+    });
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    void import('../lib/wasmVisualizer')
+      .then((mod) => {
+        if (cancelled) return;
+        wasmMod = mod;
+        void mod.initWasmVisualizer(numBands);
+        if (!document.hidden) {
+          scheduleFrame();
+        }
+      })
+      .catch(() => {
+        // Ignore dynamic visualizer load failures cleanly
+      });
+
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      themeObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      unsubscribePlayer();
+      if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [variant, visualizerMode, seedColor]);
+  }, [active, variant, visualizerMode, seedColor]);
 
-  if (variant === 'full' && visualizerMode === 'off') {
+  if (!active) {
     return null;
   }
 
@@ -112,17 +208,30 @@ function drawBars(
   bands: Float32Array,
   peaks: Float32Array,
   color: string,
-  compact: boolean
+  compact: boolean,
+  gradientCache: BarGradientCache
 ) {
   const n = bands.length;
   const gap = compact ? 2 : 3;
   const barW = Math.max(2, (w - gap * (n - 1)) / n);
   const radius = Math.min(3, barW / 2);
 
-  const grad = ctx.createLinearGradient(0, h, 0, 0);
-  grad.addColorStop(0, `color-mix(in srgb, ${color} 33%, transparent)`);
-  grad.addColorStop(0.6, `color-mix(in srgb, ${color} 80%, transparent)`);
-  grad.addColorStop(1, color);
+  if (
+    !gradientCache.gradient ||
+    gradientCache.ctx !== ctx ||
+    gradientCache.height !== h ||
+    gradientCache.color !== color
+  ) {
+    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, `color-mix(in srgb, ${color} 33%, transparent)`);
+    grad.addColorStop(0.6, `color-mix(in srgb, ${color} 80%, transparent)`);
+    grad.addColorStop(1, color);
+    gradientCache.ctx = ctx;
+    gradientCache.height = h;
+    gradientCache.color = color;
+    gradientCache.gradient = grad;
+  }
+  const grad = gradientCache.gradient;
 
   for (let i = 0; i < n; i++) {
     const val = bands[i];

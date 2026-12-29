@@ -2,6 +2,7 @@ import { lyricsProviders, type LyricsProvider } from '../../shared/lyricsPriorit
 import { useEffect, useState } from 'react';
 import { normalizeLyricsGithubRepo } from '../../shared/lyricsArchiveConfig';
 import { usePlayerStore, useUIStore } from '../store';
+import StyledSelect from './StyledSelect';
 
 const buttonClass = 'rounded-lg bg-surface-container-highest px-3 py-2 text-xs font-bold text-on-surface hover:bg-primary/15 disabled:opacity-40';
 
@@ -40,31 +41,39 @@ export default function LyricsArchiveSettings() {
     <div className="space-y-3 rounded-xl bg-surface-container-high p-3 text-on-surface">
       <label className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold">
         Lyrics priority
-        <select className={buttonClass} value={karaoke ? 'words' : 'pin'}
+        <StyledSelect className={`${buttonClass} cursor-pointer`} value={karaoke ? 'words' : 'pin'}
           onChange={event => setSettings({ lyricsPrioritizeWords: event.target.value === 'words' })}>
           <option value="pin">Pin preferred provider</option>
           <option value="words">Best word-synced regardless of source</option>
-        </select>
+        </StyledSelect>
       </label>
-      <label className="flex items-center justify-between gap-2 text-sm">
+      <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
         {karaoke ? 'Preferred provider for ties' : 'Preferred provider'}
-        <select className={buttonClass} value={preferred}
+        <StyledSelect className={`${buttonClass} cursor-pointer`} value={preferred}
           onChange={event => setSettings({ lyricsPreferredProvider: event.target.value as LyricsProvider })}>
           {lyricsProviders.map(name => <option key={name} value={name}>{name === 'Lyrics Archive' ? 'Lyrics Archive (local / GitHub)' : name}</option>)}
-        </select>
+        </StyledSelect>
       </label>
       <p className="text-xs text-on-surface-variant">
         {karaoke ? 'Keep the preferred match if no word timing is available.' : 'Try other sources only if the preferred provider has no match.'}
       </p>
-      <label className="flex items-center justify-between gap-3 text-sm font-bold">
-        GitHub lyrics provider
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={event => setSettings({ lyricsGithubEnabled: event.target.checked })}
-          className="size-4 accent-primary"
-        />
-      </label>
+      <div className="flex items-center justify-between gap-3 text-sm font-bold">
+        <span id="lyrics-github-provider-label">GitHub lyrics provider</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-labelledby="lyrics-github-provider-label"
+          onClick={() => setSettings({ lyricsGithubEnabled: !enabled })}
+          className={`px-3 py-1 rounded-full text-xs font-bold transition-colors ${
+            enabled
+              ? 'bg-primary text-on-primary'
+              : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          {enabled ? 'On' : 'Off'}
+        </button>
+      </div>
       <form className="space-y-1" onSubmit={event => {
         event.preventDefault();
         if (normalized) {

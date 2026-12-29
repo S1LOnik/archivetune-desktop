@@ -152,7 +152,7 @@ export default function TrackContextMenu() {
           }}
         />}
         <ActionTile
-          icon={<Heart size={19} fill={liked ? 'currentColor' : 'none'} className={liked ? 'text-pink-400' : ''} />}
+          icon={<Heart size={19} fill={liked ? 'currentColor' : 'none'} className={liked ? 'text-primary' : ''} />}
           label={liked ? 'Unlike' : 'Like'}
           onClick={() => {
             toggleLike(track);
@@ -186,7 +186,7 @@ export default function TrackContextMenu() {
           onClick={() => setShowPlaylistSub((s) => !s)}
         />
         {showPlaylistSub && (
-          <div className="mx-2 my-1 p-1 rounded-xl bg-surface-container max-h-36 overflow-y-auto space-y-0.5  ">
+          <div className="mx-2 my-1 p-1 rounded-xl bg-surface-container max-h-36 overflow-y-auto space-y-0.5">
             {playlists.length === 0 ? (
               <div className="px-2 py-1 text-[11px] text-on-surface-variant">No playlists</div>
             ) : (
@@ -271,7 +271,7 @@ export default function TrackContextMenu() {
         <MenuBtn icon={<Download size={14} />} label="Download" onClick={handleDownload} />
       )}
       <MenuBtn
-        icon={<Ban size={14} className="text-red-400" />}
+        icon={<Ban size={14} className="text-error" />}
         label="Hide Artist"
         onClick={() => {
           toggleBlockArtist(track.artist);

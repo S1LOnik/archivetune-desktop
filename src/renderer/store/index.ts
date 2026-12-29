@@ -107,6 +107,7 @@ interface PlayerState {
   bassBoost: number;
   stereoWidener: number;
   silenceSkip: boolean;
+  keyboardShortcutsEnabled: boolean;
   audioDevice: string;
   crossfade: number;
   audioQualityMode: AppSettings['audioQualityMode'];
@@ -281,6 +282,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
+  keyboardShortcutsEnabled: true,
 
   setCurrentTrack: (track) => {
     set({
@@ -1678,6 +1680,7 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
         'music_offtopic',
       ],
       aiContentFilter: s.aiContentFilter ?? false,
+      keyboardShortcutsEnabled: s.keyboardShortcutsEnabled ?? true,
       likedSongs: db.likedSongs ?? [],
       playlists: db.playlists ?? [],
       history: db.history ?? [],

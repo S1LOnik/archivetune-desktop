@@ -169,13 +169,17 @@ test('at-napi loads in Node and exposes at-core / at-proto functions', () => {
   assert.equal(ranked[2].kind, 'tailscale');
 
   const clockSync = core.createClockSync();
-  assert.ok(clockSync);
-  assert.equal(Number.isFinite(clockSync.estimatedOffsetMs()), true);
-  const offsetAfterPong = clockSync.recordWsPong(1000, 1050, 1020);
-  assert.equal(Number.isFinite(offsetAfterPong), true);
-  const handoff = JSON.parse(clockSync.scheduleHandoffJson(2000, 200));
-  assert.equal(typeof handoff.targetServerTimeMs, 'number');
-  assert.ok(handoff.targetServerTimeMs >= 2200);
+  if (nativeLoaded) {
+    assert.ok(clockSync);
+    assert.equal(Number.isFinite(clockSync.estimatedOffsetMs()), true);
+    const offsetAfterPong = clockSync.recordWsPong(1000, 1050, 1020);
+    assert.equal(Number.isFinite(offsetAfterPong), true);
+    const handoff = JSON.parse(clockSync.scheduleHandoffJson(2000, 200));
+    assert.equal(typeof handoff.targetServerTimeMs, 'number');
+    assert.ok(handoff.targetServerTimeMs >= 2200);
+  } else {
+    assert.equal(clockSync, null);
+  }
 });
 
 test('Connect v2 info advertises ranked endpoints, capabilities, and rejects ?token= on HTTP', async () => {
@@ -203,8 +207,8 @@ test('Connect v2 info advertises ranked endpoints, capabilities, and rejects ?to
     assert.equal(info.protocolVersion, 2);
     assert.ok(Array.isArray(info.endpoints) && info.endpoints.length >= 1);
     assert.equal(info.endpoints[0].kind, 'usb_adb');
-    assert.equal(info.capabilities.crdtQueue, true);
-    assert.equal(info.capabilities.scheduledHandoff, true);
+    assert.equal(info.capabilities.crdtQueue, core.isNativeCoreLoaded());
+    assert.equal(info.capabilities.scheduledHandoff, core.isNativeCoreLoaded());
     assert.equal(info.capabilities.cacheServe, true);
 
     let authToken;
@@ -368,7 +372,7 @@ test('Connect v2 WS supports ?token= upgrade, NTP clockOffsetMs pong, CRDT queue
     const welcome = await client.nextMessage();
     assert.equal(welcome.type, 'welcome');
 
-    // Ping/pong carries clockOffsetMs computed by ClockSyncHandle
+    // Ping/pong carries clockOffsetMs computed by native ClockSyncHandle when loaded
     client.ws.send(JSON.stringify({ type: 'ping', ts: Date.now() - 25 }));
     let pong = await client.nextMessage();
     while (pong.type !== 'pong') {
@@ -379,53 +383,74 @@ test('Connect v2 WS supports ?token= upgrade, NTP clockOffsetMs pong, CRDT queue
 
     const nowMs = Date.now();
     const handoff = server.scheduleHandoff(nowMs, 200);
-    assert.ok(handoff && typeof handoff.targetServerTimeMs === 'number');
-    assert.ok(handoff.targetServerTimeMs >= nowMs + 150);
+    if (core.isNativeCoreLoaded()) {
+      assert.ok(handoff && typeof handoff.targetServerTimeMs === 'number');
+      assert.ok(handoff.targetServerTimeMs >= nowMs + 150);
 
-    // CRDT queue operation updates server CRDT handle
-    const phoneCrdt = core.createQueueCrdt('sync-phone-1');
-    assert.ok(phoneCrdt);
-    const opJson = phoneCrdt.localInsert(
-      'item-1',
-      null,
-      JSON.stringify({
-        id: 'yt:abc123',
-        title: 'Test',
-        artist: 'Test Artist',
-        durationMs: 180_000,
-        source: 'youtube',
-      })
-    );
-    client.ws.send(
-      JSON.stringify({
-        type: 'queue_op',
-        deviceId: 'sync-phone-1',
-        opJson,
-      })
-    );
-    const ack = await queueOpReceived;
-    assert.equal(typeof ack.materializedQueueJson, 'string');
-    assert.ok(ack.materializedQueueJson.includes('yt:abc123'));
-    assert.ok((server.getCrdtQueueJson() || '').includes('yt:abc123'));
+      // CRDT queue operation updates server native CRDT handle
+      const phoneCrdt = core.createQueueCrdt('sync-phone-1');
+      assert.ok(phoneCrdt);
+      const opJson = phoneCrdt.localInsert(
+        'item-1',
+        null,
+        JSON.stringify({
+          id: 'yt:abc123',
+          title: 'Test',
+          artist: 'Test Artist',
+          durationMs: 180_000,
+          source: 'youtube',
+        })
+      );
+      client.ws.send(
+        JSON.stringify({
+          type: 'queue_op',
+          deviceId: 'sync-phone-1',
+          opJson,
+        })
+      );
+      const ack = await queueOpReceived;
+      assert.equal(typeof ack.materializedQueueJson, 'string');
+      assert.ok(ack.materializedQueueJson.includes('yt:abc123'));
+      assert.ok((server.getCrdtQueueJson() || '').includes('yt:abc123'));
 
-    // Server local CRDT op broadcasts queue_op to connected clients
-    server.applyLocalQueueOp({
-      type: 'insert',
-      itemId: 'item-2',
-      afterItemId: 'item-1',
-      trackJson: JSON.stringify({
-        id: 'yt:def456',
-        title: 'Second',
-        artist: 'Artist 2',
-        durationMs: 200_000,
-        source: 'youtube',
-      }),
-    });
-    let broadcastMsg = await client.nextMessage();
-    while (broadcastMsg.type !== 'queue_op') {
-      broadcastMsg = await client.nextMessage();
+      // Server local CRDT op broadcasts queue_op to connected clients
+      server.applyLocalQueueOp({
+        type: 'insert',
+        itemId: 'item-2',
+        afterItemId: 'item-1',
+        trackJson: JSON.stringify({
+          id: 'yt:def456',
+          title: 'Second',
+          artist: 'Artist 2',
+          durationMs: 200_000,
+          source: 'youtube',
+        }),
+      });
+      let broadcastMsg = await client.nextMessage();
+      while (broadcastMsg.type !== 'queue_op') {
+        broadcastMsg = await client.nextMessage();
+      }
+      assert.ok((broadcastMsg.materializedQueueJson || '').includes('yt:def456'));
+    } else {
+      assert.equal(handoff, null);
+      assert.equal(core.createQueueCrdt('sync-phone-1'), null);
+      assert.equal(server.getCrdtQueueJson(), null);
+      assert.equal(
+        server.applyLocalQueueOp({
+          type: 'insert',
+          itemId: 'item-2',
+          afterItemId: 'item-1',
+          trackJson: JSON.stringify({
+            id: 'yt:def456',
+            title: 'Second',
+            artist: 'Artist 2',
+            durationMs: 200_000,
+            source: 'youtube',
+          }),
+        }),
+        null
+      );
     }
-    assert.ok((broadcastMsg.materializedQueueJson || '').includes('yt:def456'));
 
     // SQLite CacheStoreHandle stats merge inside StatsStore
     const upsert = stats.upsertEvents(

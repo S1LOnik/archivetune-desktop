@@ -116,7 +116,7 @@ export default function SpotifyNativeStatus({ onStatusChange }: { onStatusChange
       </div>
 
       {(error || state?.lastError || (state && !state.bundled)) && (
-        <div className="p-2.5 rounded-xl bg-red-500/10 text-red-300 text-xs flex items-center gap-2">
+        <div className="p-2.5 rounded-xl bg-error/10 text-error text-xs flex items-center gap-2">
           <AlertCircle size={14} className="shrink-0" />
           <span>{error || state?.lastError || 'The Rust Spotify engine is missing from this build.'}</span>
         </div>

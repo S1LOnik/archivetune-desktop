@@ -43,18 +43,18 @@ export default function DesktopUpdates() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!updater || busy || ready} onClick={() => run('check')}
-            className="inline-flex items-center gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-xs font-bold text-on-surface hover:bg-surface-container-highest disabled:opacity-50">
-            <RefreshCw size={14} /> Check for updates
+            className="inline-flex items-center gap-2 rounded-xl bg-surface-container-high px-3 py-2 text-xs font-bold text-on-surface hover:bg-surface-container-highest focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary transition-colors disabled:opacity-50">
+            <RefreshCw size={14} className={state?.phase === 'checking' ? 'animate-spin motion-reduce:animate-none' : ''} /> Check for updates
           </button>
           {state?.canInstall && !ready && (
             <button type="button" disabled={busy} onClick={() => run('install')}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-on-primary disabled:opacity-50">
+              className="inline-flex items-center gap-2 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-on-primary hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary transition-opacity disabled:opacity-50">
               <Download size={14} /> Update
             </button>
           )}
           {ready && (
             <button type="button" onClick={() => run('restart')}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-on-primary">
+              className="inline-flex items-center gap-2 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-on-primary hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary transition-opacity">
               <RotateCw size={14} /> Restart
             </button>
           )}
@@ -98,7 +98,7 @@ export default function DesktopUpdates() {
           { url: DESKTOP_ISSUES_URL, label: 'Report a bug' },
         ].map(({ url, label }) => (
           <button key={url} type="button" onClick={() => window.electronAPI?.openExternal(url)}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline">
+            className="inline-flex items-center gap-1.5 rounded text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary">
             {label} <ExternalLink size={12} />
           </button>
         ))}

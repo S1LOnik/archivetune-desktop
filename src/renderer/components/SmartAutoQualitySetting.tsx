@@ -1,6 +1,7 @@
 import { usePlayerStore } from '../store';
 import React, { useEffect, useState } from 'react';
 import type { QualityMode, QualityStatus } from '../../shared/smartAutoQuality';
+import StyledSelect from './StyledSelect';
 
 export default function SmartAutoQualitySetting() {
   const mode = usePlayerStore(state => state.audioQualityMode);
@@ -37,14 +38,14 @@ export default function SmartAutoQualitySetting() {
   return (
     <div className="space-y-2 text-xs text-on-surface-variant">
       <label htmlFor="audio-quality" className="block font-semibold">Streaming quality</label>
-      <select id="audio-quality" disabled={!status} value={mode}
+      <StyledSelect id="audio-quality" disabled={!status} value={mode}
         onChange={event => void change(event.target.value as QualityMode)}
-        className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 font-semibold text-on-surface">
+        className="w-full bg-surface-container-high rounded-xl px-3.5 py-2.5 font-semibold text-on-surface cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
         <option value="manual">Manual · provider preferences</option>
         <option value="auto">Smart Auto · adapt to connection</option>
         <option value="saver">Data Saver · low bitrate</option>
         <option value="max">Max · highest available</option>
-      </select>
+      </StyledSelect>
       {status?.mode === mode && <p>Next stream tier: <strong>{status.tier}</strong> · {speed} · Stalls: {status.stalls} · {status.reason}</p>}
       {error && <p role="alert">Could not update streaming quality.</p>}
     </div>

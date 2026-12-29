@@ -1,4 +1,5 @@
 import { formatCount, trackCount } from '../lib/interfaceText';
+import { useModalA11y } from '../lib/useModalA11y';
 import React, { Fragment, useState, useMemo, useEffect, useCallback, useDeferredValue, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,6 +22,7 @@ import {
   ChevronRight,
   Zap,
   Layers,
+  Music,
   X,
 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
@@ -124,10 +126,10 @@ const DesktopWidgetTile = React.memo(function DesktopWidgetTile({
           <div className="w-full h-full flex items-center justify-center text-2xl text-primary">♪</div>
         )}
         <span
-          className={`absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded uppercase backdrop-blur-md ${
+          className={`absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded uppercase backdrop-blur-md border ${
             isSp
-              ? 'bg-tertiary/85 text-surface'
-              : 'bg-surface/80 text-secondary'
+              ? 'bg-tertiary/85 text-surface border-tertiary/40'
+              : 'bg-surface/80 text-secondary border-[var(--glass-edge)]'
           }`}
         >
           {isSp ? 'SP' : 'YT'}
@@ -200,16 +202,10 @@ export default function HomePage() {
     homeLayout,
   } = useUIStore();
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const customizeDrawerRef = useRef<HTMLElement | null>(null);
   const { reducedMotion, panelTransition } = useInterfaceMotion();
 
-  useEffect(() => {
-    if (!customizeOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCustomizeOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [customizeOpen]);
+  useModalA11y(customizeOpen, customizeDrawerRef, () => setCustomizeOpen(false));
 
   useEffect(() => {
     ensureWasmLoaded().then((exp) => {
@@ -626,7 +622,7 @@ export default function HomePage() {
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
                 <button
                   onClick={() => setSpeedDialPage((p) => (p + 2) % 3)}
-                  className="p-1.5 rounded-lg bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface transition-colors"
+                  className="p-1.5 rounded-xl bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface transition-colors"
                   aria-label="Previous Speed dial page"
                 >
                   <ChevronLeft size={14} />
@@ -649,7 +645,7 @@ export default function HomePage() {
 
                 <button
                   onClick={() => setSpeedDialPage((p) => (p + 1) % 3)}
-                  className="p-1.5 rounded-lg bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface transition-colors"
+                  className="p-1.5 rounded-xl bg-surface-container-high/[0.48] hover:bg-surface-container-highest/[0.72] border border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface transition-colors"
                   aria-label="Next Speed dial page"
                 >
                   <ChevronRight size={14} />
@@ -745,7 +741,7 @@ export default function HomePage() {
 
     moodChips: () =>
       chips.length > 0 ? (
-        <div id="home-mood-chips" tabIndex={-1} className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+        <div id="home-mood-chips" tabIndex={-1} className="flex items-center gap-2 overflow-x-auto pb-1 pr-6 scrollbar-none carousel-fade-x">
           <button
             onClick={() => setSelectedChip(null)}
             className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
@@ -817,7 +813,7 @@ export default function HomePage() {
                         className="w-12 h-12 object-cover group-hover:scale-105 transition-transform"
                       />
                     ) : (
-                      <div className="w-12 h-12 flex items-center justify-center text-lg">🎵</div>
+                      <div className="w-12 h-12 flex items-center justify-center"><Music size={18} className="text-on-surface-variant" aria-hidden="true" /></div>
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -835,7 +831,7 @@ export default function HomePage() {
                     </div>
                     <p className="text-[11px] text-on-surface-variant truncate mt-0.5">{track.artist}</p>
                   </div>
-                  <div className={`mr-2 transition-opacity ${isLoading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
+                  <div className={`mr-2 transition-opacity ${isLoading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}>
                     <div className="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-md">
                       {isLoading ? <Loader2 size={15} className="animate-spin playback-spinner" /> : <Play size={13} fill="currentColor" />}
                     </div>
@@ -874,7 +870,7 @@ export default function HomePage() {
                 </button>
               )}
             </div>
-            <div className="flex gap-3.5 overflow-x-auto pb-2 scrollbar-none">
+            <div className="flex gap-3.5 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x">
               {shelf.items.map((item, i) => (
                 <div
                   key={`${item.id}-${i}`}
@@ -894,7 +890,7 @@ export default function HomePage() {
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                      <div className="w-full h-full flex items-center justify-center"><Music size={24} className="text-on-surface-variant" aria-hidden="true" /></div>
                     )}
                     <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-secondary uppercase">
                       {item.type === 'song' ? 'YT' : item.type}
@@ -1035,7 +1031,7 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div className="flex gap-3.5 overflow-x-auto pb-2 scrollbar-none">
+          <div className="flex gap-3.5 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x">
             {spotifyPlaylists.map((pl: any) => (
               <div
                 key={pl.id}
@@ -1052,7 +1048,7 @@ export default function HomePage() {
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-3xl">💚</div>
                   )}
-                  <span className="absolute top-2 left-2 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary">
+                  <span className="absolute top-2 left-2 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary backdrop-blur-md border border-tertiary/30">
                     SPOTIFY
                   </span>
                   <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -1091,7 +1087,7 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none">
+          <div className="flex gap-3 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x">
             {spotifyTracks.slice(0, 14).map((track, i) => (
               <div
                 key={`sp-top-${track.id}-${i}`}
@@ -1107,9 +1103,9 @@ export default function HomePage() {
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                    <div className="w-full h-full flex items-center justify-center"><Music size={24} className="text-on-surface-variant" aria-hidden="true" /></div>
                   )}
-                  <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary">
+                  <span className="absolute top-1.5 left-1.5 text-[9px] font-black px-1.5 py-0.5 rounded bg-surface/80 text-tertiary backdrop-blur-md border border-tertiary/30">
                     SP
                   </span>
                   <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -1150,7 +1146,7 @@ export default function HomePage() {
               <Play size={12} fill="currentColor" /> Play all
             </button>
           </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none cursor-grab active:cursor-grabbing select-none"
+          <div className="flex gap-3 overflow-x-auto pb-2 pr-6 scrollbar-none carousel-fade-x cursor-grab active:cursor-grabbing select-none"
             onPointerDown={(event) => { if (event.button === 0 && event.pointerType === 'mouse') { listenDragged.current = false; listenDrag.current = { startX: event.clientX, scrollLeft: event.currentTarget.scrollLeft, moved: false }; } }}
             onPointerMove={(event) => { const drag = listenDrag.current; if (!drag) return; const delta = event.clientX - drag.startX; if (Math.abs(delta) > 5) { drag.moved = true; listenDragged.current = true; event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.scrollLeft = drag.scrollLeft - delta; } }}
             onPointerUp={() => { listenDrag.current = null; }}
@@ -1173,7 +1169,7 @@ export default function HomePage() {
                       className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-2xl">🎵</div>
+                    <div className="w-full h-full flex items-center justify-center"><Music size={24} className="text-on-surface-variant" aria-hidden="true" /></div>
                   )}
                   <div className="absolute inset-0 bg-surface/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                     <div className="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
@@ -1244,7 +1240,7 @@ export default function HomePage() {
             <button
               onClick={handleRefresh}
               disabled={isRefreshing || isFetching}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 text-xs font-bold text-primary transition-all active:scale-95 disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/15 hover:bg-primary/25 border border-primary/25 text-xs font-bold text-primary transition-all active:scale-95 disabled:opacity-50"
             >
               <RefreshCw size={14} className={isRefreshing || isFetching ? 'animate-spin' : ''} />
               <span>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
@@ -1370,6 +1366,7 @@ export default function HomePage() {
               aria-hidden="true"
             />
             <motion.aside
+              ref={customizeDrawerRef}
               key="home-customize-drawer"
               role="dialog"
               aria-modal="true"
@@ -1381,7 +1378,7 @@ export default function HomePage() {
               style={{ width: 'min(380px, 92vw)', height: '100%' }}
               className="glass-overlay relative z-10 flex flex-col px-4 pb-4 pt-11"
             >
-              <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-outline-variant/15 flex-shrink-0">
+              <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--glass-edge)] flex-shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <SlidersHorizontal size={17} className="text-primary flex-shrink-0" />
                   <h2 className="text-sm font-bold text-on-surface truncate">Customize home</h2>

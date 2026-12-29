@@ -12,3 +12,8 @@ rust-wasm/target/
 /.wave2/
 /native/.core-build/
 /native/.core-resources/
+archivetune.db
+archivetune.db-wal
+archivetune.db-shm
+archivetune-state.json
+native/at_napi.node

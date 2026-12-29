@@ -10,6 +10,8 @@ import {
 export interface SmoothPlaybackPositionOptions extends PlaybackClockInput {
   /** Only run the rAF loop while lyrics (or another high-rate consumer) are visible. */
   active: boolean;
+  /** Minimum interval between React state updates while advancing (0 = every frame). */
+  minIntervalMs?: number;
 }
 
 const getNowMs = () =>
@@ -25,6 +27,7 @@ export function useSmoothPlaybackPosition({
   isBuffering = false,
   playbackSpeed = 1,
   active,
+  minIntervalMs = 0,
 }: SmoothPlaybackPositionOptions): number {
   const anchorRef = useRef<PlaybackClockAnchor>(
     createPlaybackClockAnchor(
@@ -32,6 +35,7 @@ export function useSmoothPlaybackPosition({
       getNowMs(),
     ),
   );
+  const lastEmitRef = useRef<number>(0);
   const [smoothPositionSec, setSmoothPositionSec] = useState<number>(() =>
     samplePlaybackClockPosition(anchorRef.current, getNowMs()),
   );
@@ -44,6 +48,7 @@ export function useSmoothPlaybackPosition({
       nowMs,
     );
     anchorRef.current = nextAnchor;
+    lastEmitRef.current = nowMs;
     const sampled = samplePlaybackClockPosition(nextAnchor, nowMs);
     setSmoothPositionSec((prev) => (Math.abs(prev - sampled) > 1e-4 ? sampled : prev));
   }, [trackId, positionSec, durationSec, isPlaying, isBuffering, playbackSpeed]);
@@ -54,8 +59,12 @@ export function useSmoothPlaybackPosition({
 
     let rafId = 0;
     const tick = () => {
-      const sampled = samplePlaybackClockPosition(anchorRef.current, getNowMs());
-      setSmoothPositionSec((prev) => (Math.abs(prev - sampled) > 1e-4 ? sampled : prev));
+      const nowMs = getNowMs();
+      if (minIntervalMs <= 0 || nowMs - lastEmitRef.current >= minIntervalMs) {
+        lastEmitRef.current = nowMs;
+        const sampled = samplePlaybackClockPosition(anchorRef.current, nowMs);
+        setSmoothPositionSec((prev) => (Math.abs(prev - sampled) > 1e-4 ? sampled : prev));
+      }
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -63,7 +72,7 @@ export function useSmoothPlaybackPosition({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [active, trackId, isPlaying, isBuffering]);
+  }, [active, trackId, isPlaying, isBuffering, minIntervalMs]);
 
   return active ? smoothPositionSec : positionSec;
 }

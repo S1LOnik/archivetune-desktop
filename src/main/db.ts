@@ -925,13 +925,121 @@ export function deleteLyricsAlignment(trackId: string): boolean {
   return true;
 }
 
-function publicSettings<T extends Partial<AppSettings>>({ musicCredentials, ...settings }: T) {
-  return settings;
+export const SECRET_SETTING_KEYS = [
+  'musicCredentials',
+  'tidalToken',
+  'qobuzToken',
+  'deezerArl',
+  'soundcloudToken',
+  'youtubeCookie',
+  'lastfmApiKey',
+  'lastfmSecret',
+  'lastfmSessionKey',
+  'listenBrainzToken',
+  'poToken',
+] as const;
+
+const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
+
+const BACKUP_ARRAY_KEYS = [
+  'directories',
+  'localTracks',
+  'likedSongs',
+  'playlists',
+  'history',
+  'blockedArtists',
+  'recognitionHistory',
+] as const;
+
+const BACKUP_OBJECT_KEYS = [
+  'pinnedMixes',
+  'lyricsAlignments',
+  'stats',
+  'queueState',
+] as const;
+
+const BACKUP_ALLOWED_KEYS = new Set<string>([
+  'version',
+  'settings',
+  ...BACKUP_ARRAY_KEYS,
+  ...BACKUP_OBJECT_KEYS,
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function stripSecretSettings<T extends Partial<AppSettings>>(settings: T): Partial<AppSettings> {
+  const clean: Record<string, unknown> = { ...settings };
+  for (const key of SECRET_SETTING_KEYS) {
+    delete clean[key];
+  }
+  return clean as Partial<AppSettings>;
+}
+
+function publicSettings<T extends Partial<AppSettings>>(settings: T) {
+  return stripSecretSettings(settings);
 }
 
 function publicState() {
   const db = getDb();
-  return { ...db, settings: publicSettings(db.settings) };
+  return {
+    ...db,
+    settings: publicSettings(db.settings),
+    youtubeAuth: {
+      activeAccountId: db.youtubeAuth.activeAccountId,
+      savedAccounts: db.youtubeAuth.savedAccounts.map(({ cookie: _c, visitorData: _v, dataSyncId: _d, ...rest }) => ({
+        ...rest,
+        cookie: '',
+      })),
+    },
+    soundcloudAuth: {
+      ...db.soundcloudAuth,
+      oauthToken: '',
+    },
+  };
+}
+
+function preserveLocalSecrets(
+  imported: Partial<AppSettings>,
+  current: AppSettings,
+): Partial<AppSettings> {
+  const merged: Record<string, unknown> = { ...restoreSettings(stripSecretSettings(imported)) };
+  for (const key of SECRET_SETTING_KEYS) {
+    if (key in current) {
+      merged[key] = current[key];
+    }
+  }
+  return merged as Partial<AppSettings>;
+}
+
+function validateBackupPayload(parsed: unknown): { ok: true; data: Partial<DatabaseSchema> } | { ok: false; error: string } {
+  if (!isPlainObject(parsed)) {
+    return { ok: false, error: 'Invalid backup file schema' };
+  }
+  if (!isPlainObject(parsed.settings)) {
+    return { ok: false, error: 'Invalid backup file schema' };
+  }
+  if (parsed.version !== undefined && (typeof parsed.version !== 'number' || !Number.isFinite(parsed.version))) {
+    return { ok: false, error: 'Invalid backup version' };
+  }
+  for (const key of BACKUP_ARRAY_KEYS) {
+    if (parsed[key] !== undefined && !Array.isArray(parsed[key])) {
+      return { ok: false, error: `Invalid backup field: ${key}` };
+    }
+  }
+  for (const key of BACKUP_OBJECT_KEYS) {
+    if (parsed[key] !== undefined && !isPlainObject(parsed[key])) {
+      return { ok: false, error: `Invalid backup field: ${key}` };
+    }
+  }
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (BACKUP_ALLOWED_KEYS.has(key)) {
+      filtered[key] = value;
+    }
+  }
+  return { ok: true, data: filtered as Partial<DatabaseSchema> };
 }
 
 export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void): void {
@@ -940,7 +1048,9 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
   });
 
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
-    return publicSettings(updateSettings(publicSettings(partial)));
+    if (!isPlainObject(partial)) return publicSettings(getDb().settings);
+    const { musicCredentials: _ignored, ...safePartial } = partial;
+    return publicSettings(updateSettings(safePartial));
   });
 
   ipcMain.handle('db:saveQueueState', (_e, queueState: DatabaseSchema['queueState']) => {
@@ -1066,7 +1176,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       filters: [{ name: 'ArchiveTune Backup JSON', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-    await fs.promises.writeFile(result.filePath, JSON.stringify(publicState(), null, 2), 'utf-8');
+    await fs.promises.writeFile(result.filePath, JSON.stringify(publicState(), null, 2), { encoding: 'utf-8', mode: 0o600 });
     return { ok: true, filePath: result.filePath };
   });
 
@@ -1078,16 +1188,22 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
     });
     if (result.canceled || result.filePaths.length === 0) return { ok: false, canceled: true };
     try {
+      const stat = await fs.promises.stat(result.filePaths[0]);
+      if (stat.size > MAX_BACKUP_BYTES) {
+        return { ok: false, error: 'Backup file exceeds maximum allowed size (32 MB)' };
+      }
       const parsed = JSON.parse(await fs.promises.readFile(result.filePaths[0], 'utf-8'));
-      if (!parsed || typeof parsed !== 'object' || !parsed.settings ||
-          typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)) {
-        return { ok: false, error: 'Invalid backup file schema' };
+      const validation = validateBackupPayload(parsed);
+      if (!validation.ok) {
+        return { ok: false, error: validation.error };
       }
       const cur = getDb();
       dbCache = {
         ...cur,
-        ...parsed,
-        settings: { ...restoreSettings(parsed.settings), musicCredentials: cur.settings.musicCredentials },
+        ...validation.data,
+        settings: preserveLocalSecrets(validation.data.settings!, cur.settings) as AppSettings,
+        youtubeAuth: cur.youtubeAuth,
+        soundcloudAuth: cur.soundcloudAuth,
       };
       saveDbImmediate();
       return { ok: true, state: publicState() };

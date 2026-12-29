@@ -250,19 +250,19 @@ export default function SearchPage() {
                 <X size={14} />
               </button>
             )}
-            {searching && <Loader2 size={16} className="text-primary animate-spin flex-shrink-0" />}
+            {searching && <Loader2 size={16} className="text-primary animate-spin motion-reduce:animate-none flex-shrink-0" />}
           </div>
           <button
             type="submit"
             disabled={!query.trim()}
-            className="px-6 py-3 bg-primary text-on-primary rounded-2xl text-sm font-bold hover:opacity-90 transition-opacity disabled:opacity-40 shadow-md shadow-primary/20"
+            className="px-6 py-3 bg-primary text-on-primary rounded-2xl text-sm font-bold hover:opacity-90 transition-all disabled:bg-surface-container-highest disabled:text-on-surface-variant disabled:shadow-none disabled:opacity-90 shadow-md shadow-primary/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
             Search
           </button>
         </form>
 
         {showSuggestions && suggestions.length > 0 && (
-          <div className="search-suggestions absolute left-0 right-24 top-full mt-2 z-40 rounded-2xl bg-surface-container-high shadow-xl overflow-hidden py-1">
+          <div className="search-suggestions absolute left-0 right-0 sm:right-24 top-full mt-2 z-40 rounded-2xl bg-surface-container-high/95 backdrop-blur-md border border-[var(--glass-edge)] shadow-xl overflow-hidden py-1">
             {suggestions.map((sug, idx) => (
               <button
                 key={`${sug}-${idx}`}
@@ -292,12 +292,13 @@ export default function SearchPage() {
           return (
             <button
               key={tab.id}
+              type="button"
               aria-pressed={active}
               onClick={() => {
                 setSourceFilter(tab.id as 'all' | AudioSourceId);
                 if (query.trim()) void runSearch(query, tab.id);
               }}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 active
                   ? 'bg-primary text-on-primary shadow-md shadow-primary/20'
                   : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
@@ -330,12 +331,13 @@ export default function SearchPage() {
           ).map((et) => (
             <button
               key={et.id}
+              type="button"
               aria-pressed={entityFilter === et.id}
               onClick={() => setEntityFilter(et.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 entityFilter === et.id
-                  ? 'bg-surface-container-highest text-primary  '
-                  : 'bg-surface-container/60 text-on-surface-variant hover:text-on-surface'
+                  ? 'bg-surface-container-highest border-primary/40 text-primary'
+                  : 'bg-surface-container/60 border-[var(--glass-edge)] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/80'
               }`}
             >
               {et.label}
@@ -346,11 +348,18 @@ export default function SearchPage() {
 
       {/* Results sections */}
       {searching ? (
-        <div className="status-panel" role="status">Searching selected sources…</div>
+        <div className="status-panel" role="status">
+          <Loader2 size={20} aria-hidden="true" className="text-primary animate-spin motion-reduce:animate-none" />
+          <span>Searching selected sources…</span>
+        </div>
       ) : searchError ? (
         <div className="status-panel" role="status">
           <p>Search failed to load</p>
-          <button className="text-primary font-semibold" onClick={() => void runSearch(submittedQuery, activeSourceTab)}>
+          <button
+            type="button"
+            className="text-primary font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md px-2 py-1"
+            onClick={() => void runSearch(submittedQuery, activeSourceTab)}
+          >
             Retry Search
           </button>
         </div>
@@ -368,32 +377,37 @@ export default function SearchPage() {
               <h2 className="text-sm font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-2">
                 <User size={15} className="text-primary" /> Artists
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-                {artists.slice(0, entityFilter === 'artists' ? 24 : 6).map((art: any, idx: number) => (
-                  <button
-                    key={`art-${art.id}-${idx}`}
-                    onClick={() => navigate(`/artist/${encodeURIComponent(art.id)}`)}
-                    className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center transition-all flex flex-col items-center gap-2"
-                  >
-                    <div className="w-20 h-20 rounded-full overflow-hidden bg-surface-container-highest shadow">
-                      {art.thumbnail ? (
-                        <img
-                          src={art.thumbnail}
-                          alt={art.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
-                          <User size={28} />
-                        </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                {artists.slice(0, entityFilter === 'artists' ? 24 : 6).map((art: any, idx: number) => {
+                  const artistName = art.name || art.title || 'Artist';
+                  const artistMeta = art.subscribers || art.subtitle || '';
+                  return (
+                    <button
+                      key={`art-${art.id}-${idx}`}
+                      type="button"
+                      onClick={() => navigate(`/artist/${encodeURIComponent(art.id)}`)}
+                      className="group p-3 rounded-2xl bg-surface-container/[0.72] hover:bg-surface-container-high/[0.92] border border-[var(--glass-edge)] text-center transition-all flex flex-col items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <div className="w-20 h-20 rounded-full overflow-hidden bg-surface-container-highest shadow shrink-0">
+                        {art.thumbnail ? (
+                          <img
+                            src={art.thumbnail}
+                            alt={artistName}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform motion-reduce:transform-none"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                            <User size={28} />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-xs font-bold text-on-surface truncate w-full">{artistName}</p>
+                      {artistMeta && (
+                        <p className="text-[10px] text-on-surface-variant truncate w-full">{artistMeta}</p>
                       )}
-                    </div>
-                    <p className="text-xs font-bold text-on-surface truncate w-full">{art.name}</p>
-                    {art.subscribers && (
-                      <p className="text-[10px] text-on-surface-variant truncate w-full">{art.subscribers}</p>
-                    )}
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}
@@ -405,29 +419,33 @@ export default function SearchPage() {
                 <AlbumIcon size={15} className="text-primary" /> Albums
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-                {albums.slice(0, entityFilter === 'albums' ? 25 : 5).map((alb: any, idx: number) => (
-                  <button
-                    key={`alb-${alb.id}-${idx}`}
-                    onClick={() => navigate(`/album/${encodeURIComponent(alb.id)}`)}
-                    className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
-                  >
-                    <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">
-                      {alb.thumbnail ? (
-                        <img
-                          src={alb.thumbnail}
-                          alt={alb.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-2xl">💿</div>
-                      )}
-                    </div>
-                    <p className="text-xs font-bold text-on-surface truncate w-full">{alb.title}</p>
-                    <p className="text-[11px] text-on-surface-variant truncate w-full">
-                      {alb.artist || alb.year || 'Album'}
-                    </p>
-                  </button>
-                ))}
+                {albums.slice(0, entityFilter === 'albums' ? 25 : 5).map((alb: any, idx: number) => {
+                  const albumMeta = alb.artist || alb.subtitle || alb.year || 'Album';
+                  return (
+                    <button
+                      key={`alb-${alb.id}-${idx}`}
+                      type="button"
+                      onClick={() => navigate(`/album/${encodeURIComponent(alb.id)}`)}
+                      className="group p-3 rounded-2xl bg-surface-container/[0.72] hover:bg-surface-container-high/[0.92] border border-[var(--glass-edge)] text-left transition-all flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">
+                        {alb.thumbnail ? (
+                          <img
+                            src={alb.thumbnail}
+                            alt={alb.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform motion-reduce:transform-none"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                            <Disc3 size={28} aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-xs font-bold text-on-surface truncate w-full">{alb.title}</p>
+                      <p className="text-[11px] text-on-surface-variant truncate w-full">{albumMeta}</p>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}
@@ -439,29 +457,33 @@ export default function SearchPage() {
                 <ListMusic size={15} className="text-primary" /> Playlists
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-                {playlists.slice(0, entityFilter === 'playlists' ? 25 : 5).map((pl: any, idx: number) => (
-                  <button
-                    key={`pl-${pl.id}-${idx}`}
-                    onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`, { state: { playlist: pl } })}
-                    className="group p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left transition-all flex flex-col gap-2"
-                  >
-                    <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">
-                      {pl.thumbnail ? (
-                        <img
-                          src={pl.thumbnail}
-                          alt={pl.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-2xl">🎶</div>
-                      )}
-                    </div>
-                    <p className="text-xs font-bold text-on-surface truncate w-full">{pl.title}</p>
-                    <p className="text-[11px] text-on-surface-variant truncate w-full">
-                      {pl.author || 'Playlist'}
-                    </p>
-                  </button>
-                ))}
+                {playlists.slice(0, entityFilter === 'playlists' ? 25 : 5).map((pl: any, idx: number) => {
+                  const playlistMeta = pl.author || pl.subtitle || 'Playlist';
+                  return (
+                    <button
+                      key={`pl-${pl.id}-${idx}`}
+                      type="button"
+                      onClick={() => navigate(`/playlist/${encodeURIComponent(pl.id)}`, { state: { playlist: pl } })}
+                      className="group p-3 rounded-2xl bg-surface-container/[0.72] hover:bg-surface-container-high/[0.92] border border-[var(--glass-edge)] text-left transition-all flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest w-full">
+                        {pl.thumbnail ? (
+                          <img
+                            src={pl.thumbnail}
+                            alt={pl.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform motion-reduce:transform-none"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                            <ListMusic size={28} aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-xs font-bold text-on-surface truncate w-full">{pl.title}</p>
+                      <p className="text-[11px] text-on-surface-variant truncate w-full">{playlistMeta}</p>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}

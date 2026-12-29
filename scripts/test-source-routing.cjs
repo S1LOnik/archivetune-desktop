@@ -31,6 +31,13 @@ let spotifyRecording = null;
 spotify.getSpotifyTrackRecording = async () => spotifyRecording;
 const track = { id: 'spotify:5WETPr3XdOG4DPEq1mIzsg', title: 'Ветер меняет направление', artist: 'Moya Mishel', duration: 167, source: 'spotify' };
 const candidate = (duration, title = track.title) => ({ id: 'candidate01', title, artist: track.artist, duration });
+let completed = false;
+process.on('beforeExit', () => {
+  if (!completed) {
+    console.error('Source routing test exited before completion');
+    process.exitCode = 1;
+  }
+});
 (async () => {
   for (const wrong of [candidate(122), candidate(0), candidate(167, track.title + ' remix'), candidate(167, track.title + ' (Radio Edit)')]) {
     candidates = [wrong];
@@ -302,6 +309,10 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
     return req;
   };
   const originalNative = native.resolveNativeSpotify;
+  const prevEnabledSources = { ...settings.enabledSources };
+  const prevSourceOrder = [...settings.sourceOrder];
+  const prevTidalQuality = settings.tidalQuality;
+  const prevDeezerQuality = settings.deezerQuality;
   try {
     settings.enabledSources = { ...settings.enabledSources, qobuz: true, tidal: true, deezer: true };
     settings.tidalQuality = 'HIGH';
@@ -365,6 +376,10 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
     https.request = originalRequest;
     native.resolveNativeSpotify = originalNative;
     spotifyRecording = null;
+    settings.enabledSources = prevEnabledSources;
+    settings.sourceOrder = prevSourceOrder;
+    settings.tidalQuality = prevTidalQuality;
+    settings.deezerQuality = prevDeezerQuality;
   }
 
   candidates = [candidate(167)];
@@ -559,6 +574,7 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
       // 3. Hanging lossless endpoints do not block YouTube longer than ~2.2s
       invalidateUniversalResolutionCache();
       const ytHangTrack = { id: 'abcdefghijK', title: 'Hang Test', artist: 'Test Artist', duration: 180, source: 'youtube' };
+      const prevRequestR3 = https.request;
       https.request = (_url, options) => {
         const req = new EventEmitter();
         req.setTimeout = () => req;
@@ -570,7 +586,19 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
         return req;
       };
       const t0 = Date.now();
-      const hangRes = await resolveUniversalStream(ytHangTrack, undefined, [], { priority: 'playback' });
+      // AbortSignal.timeout() is unref'd in Node, and this mock https.request has no socket handle.
+      // Round 3 puts jiosaavn ahead of youtube in sourceOrder; disable it here so only lossless hangs.
+      const prevJiosaavn = settings.enabledSources.jiosaavn;
+      settings.enabledSources.jiosaavn = false;
+      const keepAlive = setTimeout(() => {}, 5000);
+      let hangRes;
+      try {
+        hangRes = await resolveUniversalStream(ytHangTrack, undefined, [], { priority: 'playback' });
+      } finally {
+        clearTimeout(keepAlive);
+        settings.enabledSources.jiosaavn = prevJiosaavn;
+        https.request = prevRequestR3;
+      }
       const elapsed = Date.now() - t0;
       assert.equal(hangRes.actualSource, 'youtube');
       assert.ok(elapsed < 2200, `Hanging lossless endpoints blocked YouTube for ${elapsed}ms (expected < 2200ms)`);
@@ -636,8 +664,9 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
 
       // 2.1s-4s duration drift on non-versioned YouTube -> Spotify match succeeds
       const driftYt = { id: 'driftVid001', title: 'Drift Song (Official HD Video) [4K]', artist: 'Drift Artist', duration: 200, source: 'youtube' };
+      const driftSpotifyId = 'driftMatch001234567890'; // 22-char Spotify track ID
       spotify.spotifySearchCandidates = async () => [{
-        id: 'spotify:driftMatch001',
+        id: `spotify:${driftSpotifyId}`,
         title: 'Drift Song',
         artist: 'Drift Artist',
         duration: 203,
@@ -645,7 +674,7 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
       }];
       const driftRes = await resolveUniversalStream(driftYt, undefined, [], { priority: 'playback' });
       assert.equal(driftRes.actualSource, 'spotify', '3s duration drift on non-versioned YouTube track must match Spotify');
-      assert.equal(driftRes.spotifyId, 'driftMatch001');
+      assert.equal(driftRes.spotifyId, driftSpotifyId);
 
       // Covers, karaoke, sped-up, slowed, remix, live must still be rejected
       for (const badTitle of [
@@ -706,5 +735,6 @@ const candidate = (duration, title = track.title) => ({ id: 'candidate01', title
     }
   }
 
+  completed = true;
   console.log('Source routing: recording checks, FLAC/native/YouTube/SoundCloud URN priority, and native download fallback passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -15,8 +15,17 @@ export async function chooseLyrics<T extends Match>(
     } catch { return null; }
   };
   if (!karaoke) {
+    const deadline = Date.now() + timeoutMs;
     for (const request of ordered) {
-      const result = await read(request);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        read(request),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), remaining); }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
       if (result) return result;
     }
     return null;
