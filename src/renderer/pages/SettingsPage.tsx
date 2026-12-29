@@ -1,6 +1,7 @@
 import SmartAutoQualitySetting from '../components/SmartAutoQualitySetting';
 import MusicAccounts, { useMusicStatus } from '../components/MusicAccounts';
 import { available, musicIds, musicSources } from '../../shared/musicSources';
+import { PLAYER_STYLES } from '../../shared/playerStyles';
 import { INTERFACE_LOCALE } from '../lib/interfaceText';
 import { useShallow } from 'zustand/react/shallow';
 import CacheSettings from '../components/CacheSettings';
@@ -85,17 +86,6 @@ const SEED_COLORS = [
   { name: 'Ruby Red', hex: '#ffaaa5' },
   { name: 'Violet Dark', hex: '#a29bfe' },
   { name: 'Sky Blue', hex: '#74b9ff' },
-];
-
-const PLAYER_STYLES: Array<{ id: PlayerStyleId; name: string; desc: string }> = [
-  { id: 'flamingo', name: 'Flamingo (Apple Music)', desc: 'Split layout, dynamic cover art, and karaoke glow' },
-  { id: 'v8_immersive', name: 'V8 Immersive Extended', desc: 'Fullscreen Motion Canvas with frosted dock' },
-  { id: 'v10_expressive', name: 'V10 Expressive', desc: 'Centered Material 3 Expressive design' },
-  { id: 'bitchord', name: 'BitChord', desc: 'High-contrast minimalist player' },
-  { id: 'simpmusic', name: 'SimpMusic', desc: 'Card-based layout with synced lyrics' },
-  { id: 'spatialflow', name: 'SpatialFlow', desc: '3D album artwork and ambient lighting' },
-  { id: 'tiktok', name: 'TikTok Vertical', desc: 'Vertical fullscreen feed' },
-  { id: 'classic', name: 'Classic ArchiveTune', desc: 'Classic ArchiveTune style' },
 ];
 
 const AUTOMIX_MODES: Array<{ id: AutomixMode; label: string; desc: string }> = [
@@ -842,6 +832,8 @@ export default function SettingsPage() {
                 return (
                   <button
                     key={st.id}
+                    type="button"
+                    aria-pressed={active}
                     onClick={() => setPlayerStyle(st.id)}
                     className={`text-left p-3 rounded-xl transition-all ${
                       active
@@ -849,7 +841,7 @@ export default function SettingsPage() {
                         : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
-                    <p className="text-xs font-bold text-on-surface">{st.name}</p>
+                    <p className="text-xs font-bold text-on-surface">{st.label}</p>
                     <p className="text-[11px] text-on-surface-variant mt-0.5 line-clamp-2">{st.desc}</p>
                   </button>
                 );
@@ -1456,8 +1448,12 @@ export default function SettingsPage() {
                           <p className="text-[11px] text-on-surface-variant">Desktop history mixes strip (30 / 60 / 90)</p>
                         </div>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-checked={showMixesForYou}
+                          aria-label="Mixes for you"
                           onClick={() => setShowMixesForYou(!showMixesForYou)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                             showMixesForYou
                               ? 'bg-primary text-on-primary'
                               : 'bg-surface-container-highest text-on-surface-variant'
@@ -1472,8 +1468,12 @@ export default function SettingsPage() {
                           <p className="text-[11px] text-on-surface-variant">YTM + Spotify semi-random discovery strip</p>
                         </div>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-checked={showSpeedDial}
+                          aria-label="Speed dial"
                           onClick={() => setShowSpeedDial(!showSpeedDial)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                             showSpeedDial
                               ? 'bg-primary text-on-primary'
                               : 'bg-surface-container-highest text-on-surface-variant'

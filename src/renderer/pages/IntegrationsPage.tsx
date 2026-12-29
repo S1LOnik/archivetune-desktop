@@ -216,7 +216,7 @@ export default function IntegrationsPage() {
         <h1>Integrations</h1>
         <button
           onClick={() => void handleCheckLatencies()}
-          className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface flex items-center gap-2 transition-all shadow-sm active:scale-98"
+          className="px-4 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-container-highest text-xs font-semibold text-on-surface flex items-center gap-2 transition-all shadow-sm active:scale-[0.98]"
         >
           <Activity size={15} className={checkingLatency ? 'animate-spin motion-reduce:animate-none text-primary' : 'text-primary'} />
           <span>Check latency</span>
@@ -275,7 +275,7 @@ export default function IntegrationsPage() {
               ) : (
                 <button
                   onClick={handleSpotifyLogin}
-                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition-all shadow-md active:scale-98 whitespace-nowrap shrink-0"
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition-all shadow-md active:scale-[0.98] whitespace-nowrap shrink-0"
                 >
                   Sign in to Spotify
                 </button>
@@ -353,7 +353,7 @@ export default function IntegrationsPage() {
                 )}
                 <button
                   onClick={handleYtmLogin}
-                  className="px-4 py-2 rounded-xl bg-primary hover:opacity-90 text-on-primary text-xs font-black transition-all shadow-md active:scale-98 whitespace-nowrap shrink-0"
+                  className="px-4 py-2 rounded-xl bg-primary hover:opacity-90 text-on-primary text-xs font-black transition-all shadow-md active:scale-[0.98] whitespace-nowrap shrink-0"
                 >
                   {ytmConnected ? '+ Account' : 'Sign in with Google'}
                 </button>
@@ -709,7 +709,7 @@ export default function IntegrationsPage() {
               <button
                 onClick={handleImportUrl}
                 disabled={importing}
-                className="px-4 py-2.5 rounded-2xl bg-primary hover:opacity-90 text-on-primary text-xs font-bold transition-all disabled:opacity-50 shadow-md active:scale-98 whitespace-nowrap shrink-0"
+                className="px-4 py-2.5 rounded-2xl bg-primary hover:opacity-90 text-on-primary text-xs font-bold transition-all disabled:opacity-50 shadow-md active:scale-[0.98] whitespace-nowrap shrink-0"
               >
                 {importing ? 'Importing...' : 'Import URL'}
               </button>

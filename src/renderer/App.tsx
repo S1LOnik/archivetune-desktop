@@ -386,7 +386,10 @@ function AppContent() {
           </Suspense>
         </ModalErrorBoundary>
       )}
-      <ToastContainer />
+      <ToastContainer
+        hasMiniPlayer={showMiniPlayer}
+        hasRemoteBanner={Boolean(remoteActiveTrack)}
+      />
     </div>
   );
 }

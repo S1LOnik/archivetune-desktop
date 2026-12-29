@@ -158,6 +158,10 @@ export default function QuickSearchModal() {
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={results.length > 0}
+            aria-controls="quick-search-listbox"
+            aria-activedescendant={results.length > 0 ? `quick-search-option-${selectedIndex}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Quick search local library, history, queue & YouTube Music..."
@@ -176,7 +180,11 @@ export default function QuickSearchModal() {
           </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-outline-variant/15">
+        <div
+          id="quick-search-listbox"
+          role={results.length > 0 ? 'listbox' : undefined}
+          className="max-h-96 overflow-y-auto divide-y divide-outline-variant/15"
+        >
           {results.length === 0 ? (
             <div className="py-10 text-center text-xs text-on-surface-variant">
               {query.trim().length < 2
@@ -190,7 +198,10 @@ export default function QuickSearchModal() {
               const active = idx === selectedIndex;
               return (
                 <div
+                  id={`quick-search-option-${idx}`}
                   key={`${origin}:${track.id}:${idx}`}
+                  role="option"
+                  aria-selected={active}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => handlePlay(track)}
                   className={`flex items-center gap-3 px-4 py-2.5 cursor-pointer transition-colors ${

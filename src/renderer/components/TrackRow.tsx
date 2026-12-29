@@ -166,8 +166,9 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
         className={`p-1.5 rounded-full hover:bg-surface-container-highest transition-all ${
           liked
             ? 'text-primary opacity-100'
-            : 'text-on-surface-variant opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-on-surface'
+            : 'text-on-surface-variant opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:text-on-surface'
         }`}
+        aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}
         title={liked ? 'Remove from Liked' : 'Add to Liked'}
       >
         <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
@@ -180,7 +181,8 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
           addToQueue(track);
           pushToast(`"${track.title}" added to queue`, 'info');
         }}
-        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        aria-label="Add to queue"
         title="Add to Queue"
       >
         <Plus size={14} />
@@ -189,7 +191,8 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       <button
         type="button"
         onClick={(event) => openTrackContextMenu(event, track)}
-        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto p-1.5 rounded-full hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface transition-all"
+        aria-label="Track actions"
         title="Actions (Right-click)"
       >
         <MoreVertical size={14} />

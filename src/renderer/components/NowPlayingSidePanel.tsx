@@ -199,7 +199,16 @@ export default function NowPlayingSidePanel() {
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const manualScrollUntilRef = useRef(0);
+  const manualScrollTimerRef = useRef<number | null>(null);
   const [userScrolledLyrics, setUserScrolledLyrics] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (manualScrollTimerRef.current !== null) {
+        window.clearTimeout(manualScrollTimerRef.current);
+      }
+    };
+  }, []);
 
   const smoothPosSec = useSmoothPlaybackPosition({
     trackId: displayTrack?.id ?? null,
@@ -220,6 +229,10 @@ export default function NowPlayingSidePanel() {
 
   useEffect(() => {
     manualScrollUntilRef.current = 0;
+    if (manualScrollTimerRef.current !== null) {
+      window.clearTimeout(manualScrollTimerRef.current);
+      manualScrollTimerRef.current = null;
+    }
     setUserScrolledLyrics(false);
     if (lyricsContainerRef.current) {
       lyricsContainerRef.current.scrollTop = 0;
@@ -245,20 +258,35 @@ export default function NowPlayingSidePanel() {
   useEffect(() => {
     if (!panelOpen || activeTab !== 'lyrics' || activeLineIndex < 0) return;
     if (Date.now() < manualScrollUntilRef.current) return;
+    if (userScrolledLyrics) setUserScrolledLyrics(false);
     const lineEl = lineRefs.current[activeLineIndex];
     if (!lineEl) return;
     scrollLyricLineToCenter(lineEl, reducedMotion ? 'auto' : 'smooth');
-  }, [activeLineIndex, activeTab, panelOpen, reducedMotion]);
+  }, [activeLineIndex, activeTab, panelOpen, reducedMotion, userScrolledLyrics]);
 
   const handleLyricsUserScroll = () => {
     manualScrollUntilRef.current = Date.now() + 4000;
-    if (!userScrolledLyrics && synced.length > 0) {
-      setUserScrolledLyrics(true);
+    if (manualScrollTimerRef.current !== null) {
+      window.clearTimeout(manualScrollTimerRef.current);
+      manualScrollTimerRef.current = null;
+    }
+    if (synced.length > 0) {
+      if (!userScrolledLyrics) setUserScrolledLyrics(true);
+      manualScrollTimerRef.current = window.setTimeout(() => {
+        manualScrollTimerRef.current = null;
+        if (Date.now() >= manualScrollUntilRef.current) {
+          setUserScrolledLyrics(false);
+        }
+      }, 4000);
     }
   };
 
   const handleResyncLyrics = () => {
     manualScrollUntilRef.current = 0;
+    if (manualScrollTimerRef.current !== null) {
+      window.clearTimeout(manualScrollTimerRef.current);
+      manualScrollTimerRef.current = null;
+    }
     setUserScrolledLyrics(false);
     if (activeLineIndex >= 0) {
       scrollLyricLineToCenter(
@@ -496,7 +524,7 @@ export default function NowPlayingSidePanel() {
               {/* Source / Quality Badge Row */}
               <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
                 {isRemoteControl ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#1DB954]/30 bg-[#1DB954]/15 text-[#1DB954] text-[10px] font-semibold">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-primary/30 bg-primary/15 text-primary text-[10px] font-semibold">
                     <Radio size={10} aria-hidden="true" />
                     <span className="truncate max-w-[160px]">{sourceBadgeLabel}</span>
                   </span>
@@ -508,7 +536,7 @@ export default function NowPlayingSidePanel() {
                     aria-label={`Audio source: ${sourceBadgeLabel}`}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold transition hover:brightness-110 max-w-[210px] ${
                       isLosslessActive
-                        ? 'bg-emerald-500/18 text-emerald-300 border border-emerald-500/30'
+                        ? 'bg-tertiary/15 text-tertiary border border-tertiary/30'
                         : 'bg-surface-container-high/[0.55] text-primary border border-[var(--glass-edge)]'
                     }`}
                   >
@@ -518,7 +546,7 @@ export default function NowPlayingSidePanel() {
                 )}
 
                 {isLosslessActive && (
-                  <span className="px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 text-emerald-300 text-[10px] font-bold tracking-wide">
+                  <span className="px-2 py-0.5 rounded-full border border-tertiary/30 bg-tertiary/15 text-tertiary text-[10px] font-bold tracking-wide">
                     Lossless
                   </span>
                 )}

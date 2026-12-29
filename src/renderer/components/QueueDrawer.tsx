@@ -167,12 +167,20 @@ export default function QueueDrawer() {
                 return (
                   <div
                     key={`${track.id}_${idx}`}
-                    className={`group flex items-center gap-2.5 p-2 rounded-xl transition cursor-pointer ${
+                    role="button"
+                    tabIndex={0}
+                    className={`group flex items-center gap-2.5 p-2 rounded-xl transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       isActive
                         ? 'bg-primary/15 ring-1 ring-inset ring-primary/25'
                         : 'hover:bg-surface-container-high'
                     }`}
                     onClick={() => void playFromQueue(queue, idx)}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        void playFromQueue(queue, idx);
+                      }
+                    }}
                   >
                     <div className="w-9 h-9 rounded-lg overflow-hidden bg-surface-container-high flex-shrink-0">
                       {track.thumbnail ? (

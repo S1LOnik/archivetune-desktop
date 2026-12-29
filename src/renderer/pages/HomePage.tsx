@@ -1,4 +1,5 @@
 import { formatCount, trackCount } from '../lib/interfaceText';
+import { useModalA11y } from '../lib/useModalA11y';
 import React, { Fragment, useState, useMemo, useEffect, useCallback, useDeferredValue, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -201,16 +202,10 @@ export default function HomePage() {
     homeLayout,
   } = useUIStore();
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const customizeDrawerRef = useRef<HTMLElement | null>(null);
   const { reducedMotion, panelTransition } = useInterfaceMotion();
 
-  useEffect(() => {
-    if (!customizeOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCustomizeOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [customizeOpen]);
+  useModalA11y(customizeOpen, customizeDrawerRef, () => setCustomizeOpen(false));
 
   useEffect(() => {
     ensureWasmLoaded().then((exp) => {
@@ -1371,6 +1366,7 @@ export default function HomePage() {
               aria-hidden="true"
             />
             <motion.aside
+              ref={customizeDrawerRef}
               key="home-customize-drawer"
               role="dialog"
               aria-modal="true"

@@ -111,7 +111,8 @@ export default function ArtistPage() {
   );
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-7">
+    <div className="screen">
+      <div className="max-w-5xl mx-auto w-full space-y-7">
       <button
         type="button"
         onClick={() => navigate(-1)}
@@ -170,6 +171,7 @@ export default function ArtistPage() {
 
       {albums.length > 0 && renderReleaseGrid('Discography & Releases', albums)}
       {singles.length > 0 && renderReleaseGrid('Singles & EPs', singles)}
+      </div>
     </div>
   );
 }

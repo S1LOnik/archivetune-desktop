@@ -72,7 +72,8 @@ export default function AlbumPage() {
     [album.artist, album.year].filter(Boolean).join(' • ') || album.subtitle || '';
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6">
+    <div className="screen">
+      <div className="max-w-5xl mx-auto w-full space-y-6">
       <button
         type="button"
         onClick={() => navigate(-1)}
@@ -137,6 +138,7 @@ export default function AlbumPage() {
         {tracks.map((t, i) => (
           <TrackRow key={`${t.id}_${i}`} track={t} index={i} showIndex queue={tracks} />
         ))}
+      </div>
       </div>
     </div>
   );
