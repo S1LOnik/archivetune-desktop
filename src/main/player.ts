@@ -650,7 +650,7 @@ class DualDeckMpvPlayer {
         preampDb: s.replayGainPreampDb ?? 0,
         preventClipping: s.replayGainPreventClipping ?? true,
         fallbackGainDb: s.replayGainFallbackGainDb ?? 0,
-        dynamicNormalization: s.dynamicNormalization ?? false,
+        dynamicNormalization: s.dynamicNormalization ?? true,
       });
       if (normFilter) filters.push(normFilter);
     }

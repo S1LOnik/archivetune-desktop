@@ -1726,7 +1726,7 @@ export default function SettingsPage() {
                       <div>
                         <p className="text-xs font-bold text-on-surface">ReplayGain &amp; Loudness Normalization</p>
                         <p className="text-[11px] text-on-surface-variant">
-                          Apply track or album gain metadata; dynamic normalization (dynaudnorm) is opt-in only.
+                          Apply track or album gain metadata; dynamic normalization (dynaudnorm) is enabled by default and can be toggled below.
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">

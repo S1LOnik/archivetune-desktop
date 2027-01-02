@@ -441,7 +441,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   replayGainPreampDb: 0,
   replayGainFallbackGainDb: 0,
   replayGainPreventClipping: true,
-  dynamicNormalization: false,
+  dynamicNormalization: true,
   keyboardShortcutsEnabled: true,
   localHotkeys: { ...DEFAULT_LOCAL_HOTKEYS },
   globalHotkeys: { ...DEFAULT_GLOBAL_HOTKEYS },
