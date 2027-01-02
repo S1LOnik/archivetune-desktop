@@ -26,7 +26,7 @@ function runHelper(helperPath, args, env) {
   });
 }
 
-test('local desktop Transfer to PC handoff starts promptly (<500ms) with 15s lease and completes cleanly', async (t) => {
+test('local desktop Transfer to PC handoff starts promptly (<500ms) with 20s lease and completes cleanly', async (t) => {
   const startNow = Date.now();
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: startNow });
 
@@ -94,7 +94,7 @@ test('local desktop Transfer to PC handoff starts promptly (<500ms) with 15s lea
   const leaseDuration = server.pendingTransfer.frame.expiresAtMs - beforeTransfer;
   assert.ok(startDelta >= 0 && startDelta < 500, `expected startAtMs - now < 500ms, got ${startDelta}ms`);
   assert.equal(startDelta, 50);
-  assert.equal(leaseDuration, 15_000);
+  assert.equal(leaseDuration, 20_000);
 
   // Does not fire before startAtMs.
   t.mock.timers.tick(49);
@@ -107,7 +107,7 @@ test('local desktop Transfer to PC handoff starts promptly (<500ms) with 15s lea
 
   // Simulate YouTube resolution + mpv cold start taking 10.5s (would have failed old 9s lease).
   t.mock.timers.tick(10_500);
-  assert.ok(server.pendingTransfer, '15s lease must still be alive after 10.5s');
+  assert.ok(server.pendingTransfer, '20s lease must still be alive after 10.5s');
 
   server.updateDesktopState({
     ...phoneState,
@@ -122,6 +122,117 @@ test('local desktop Transfer to PC handoff starts promptly (<500ms) with 15s lea
   assert.ok(
     messages.some((m) => m.type === 'pause_for_handoff' && m.newActiveDeviceId === desktopId),
     'phone should receive pause_for_handoff for desktop'
+  );
+});
+
+test('phone-initiated transfer_request to desktop starts promptly (<500ms) with 20s lease and triggers pause_for_handoff', async (t) => {
+  const startNow = Date.now();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: startNow });
+
+  const dir = makeTempDir();
+  const assume = t.mock.fn();
+  const pause = t.mock.fn();
+  const server = new ConnectServer(dir, new StatsStore(dir, 'desktop-test'), {
+    onAssumePlayback: assume,
+    onPauseForHandoff: pause,
+  });
+  t.after(() => {
+    server.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const messages = [];
+  const phone = {
+    id: 'phone-ws',
+    auth: { deviceId: 'phone-1', deviceName: 'Pixel', platform: 'android' },
+    socket: { destroyed: false, writable: true },
+    sendJson: (msg) => {
+      messages.push(msg);
+      return true;
+    },
+    close() {},
+  };
+
+  server.handleWsConnection(phone);
+  server.handleWsMessage(phone, { type: 'hello', capabilities: { transactionalHandoff: true } });
+
+  const desktopId = server.getStatus().deviceId;
+  const track = {
+    id: 'youtube:dQw4w9WgXcQ',
+    title: 'Never Gonna Give You Up',
+    artist: 'Rick Astley',
+    durationMs: 213_000,
+    source: 'youtube',
+  };
+  const phoneState = {
+    currentTrack: track,
+    positionMs: 25_000,
+    updatedAtMs: Date.now(),
+    isPlaying: true,
+    queue: [track],
+    currentIndex: 0,
+    volume: 0.9,
+    repeatMode: 'off',
+    shuffle: false,
+    isActive: true,
+  };
+  server.handleWsMessage(phone, { type: 'state_update', state: phoneState });
+  assert.equal(server.getStatus().activeDeviceId, 'phone-1');
+
+  const beforeTransfer = Date.now();
+  const res = server.handleTransferRequest(
+    {
+      type: 'transfer_request',
+      transferId: 'phone-to-pc-1',
+      fromDeviceId: 'phone-1',
+      targetDeviceId: desktopId,
+      snapshot: phoneState,
+      playImmediately: true,
+    },
+    phone,
+  );
+  assert.equal(res.ok, true);
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.ok(server.pendingTransfer, 'phone-initiated desktop handoff lease should be active');
+  const startDelta = server.pendingTransfer.frame.startAtMs - beforeTransfer;
+  const leaseDuration = server.pendingTransfer.frame.expiresAtMs - beforeTransfer;
+  assert.ok(startDelta >= 0 && startDelta < 500, `expected startAtMs - now < 500ms, got ${startDelta}ms`);
+  assert.equal(startDelta, 50);
+  assert.equal(leaseDuration, 20_000);
+
+  // Does not fire before startAtMs.
+  t.mock.timers.tick(49);
+  assert.equal(assume.mock.callCount(), 0);
+
+  // Fires promptly at 50ms.
+  t.mock.timers.tick(1);
+  assert.equal(assume.mock.callCount(), 1);
+  assert.equal(assume.mock.calls[0].arguments[0].snapshot.currentTrack.id, track.id);
+
+  // Once desktop reports playing, completeLease sends pause_for_handoff to phone.
+  assert.equal(
+    messages.some((m) => m.type === 'pause_for_handoff'),
+    false,
+    'phone must not be paused before desktop confirms playback',
+  );
+  server.updateDesktopState({
+    ...phoneState,
+    updatedAtMs: Date.now(),
+    isPlaying: true,
+  });
+
+  assert.equal(server.pendingTransfer, undefined);
+  assert.equal(server.getStatus().activeDeviceId, desktopId);
+  assert.ok(
+    messages.some(
+      (m) =>
+        m.type === 'pause_for_handoff' &&
+        m.transferId === 'phone-to-pc-1' &&
+        m.newActiveDeviceId === desktopId,
+    ),
+    'phone should receive pause_for_handoff for desktop after desktop starts playing',
   );
 });
 
