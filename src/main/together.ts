@@ -9,10 +9,46 @@
  */
 
 import { ipcMain, BrowserWindow, app } from 'electron';
+import crypto from 'crypto';
 import os from 'os';
 import { RoomClock } from './roomClock';
 import { playerInstance } from './player';
 import { WebSocketServer, WebSocket } from 'ws';
+
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MAX_ROOM_PAYLOAD_BYTES = 64 * 1024;
+const JOIN_TIMEOUT_MS = 10_000;
+const ALLOWED_TRACK_SOURCES = new Set(['youtube', 'spotify', 'apple', 'yandex', 'tidal', 'qobuz', 'deezer', 'jiosaavn', 'soundcloud', 'local']);
+
+function generateRoomCode(length = 6): string {
+  let code = '';
+  for (let i = 0; i < length; i++) {
+    code += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function isValidRoomCode(provided: unknown, expected: string): boolean {
+  if (typeof provided !== 'string' || !provided || !expected) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function isValidTrack(track: unknown): boolean {
+  if (!track || typeof track !== 'object' || Array.isArray(track)) return false;
+  const t = track as Record<string, unknown>;
+  if (typeof t.id !== 'string' || !t.id.trim() || t.id.length > 256) return false;
+  if (typeof t.title !== 'string' || !t.title.trim() || t.title.length > 300) return false;
+  if (t.artist !== undefined && (typeof t.artist !== 'string' || t.artist.length > 300)) return false;
+  if (t.album !== undefined && (typeof t.album !== 'string' || t.album.length > 300)) return false;
+  if (t.artwork !== undefined && (typeof t.artwork !== 'string' || t.artwork.length > 2048)) return false;
+  if (t.videoId !== undefined && (typeof t.videoId !== 'string' || t.videoId.length > 64)) return false;
+  if (t.duration !== undefined && (typeof t.duration !== 'number' || !Number.isFinite(t.duration) || t.duration < 0 || t.duration > 86400)) return false;
+  if (t.source !== undefined && (typeof t.source !== 'string' || !ALLOWED_TRACK_SOURCES.has(t.source))) return false;
+  return true;
+}
 
 export interface TogetherParticipant {
   id: string;
@@ -100,6 +136,7 @@ class ListenTogetherManager {
 
   private wss: WebSocketServer | null = null;
   private clientWs: WebSocket | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
   private clients = new Map<WebSocket, TogetherParticipant>();
   private mainWindow: BrowserWindow | null = null;
   private state: TogetherRoomState = {
@@ -153,10 +190,10 @@ class ListenTogetherManager {
 
   public createRoom(displayName = 'Host', port = 39481): TogetherRoomState {
     this.leaveRoom();
-    const roomCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const roomCode = generateRoomCode(6);
     const hostParticipant: TogetherParticipant = { id: 'host', name: displayName || 'Host', isHost: true, rttMs: 0 };
 
-    this.wss = new WebSocketServer({ port });
+    this.wss = new WebSocketServer({ port, maxPayload: MAX_ROOM_PAYLOAD_BYTES });
     this.wss.on('error', (err) => {
       console.warn('[Together] WebSocketServer error:', err);
     });
@@ -183,14 +220,14 @@ class ListenTogetherManager {
         try {
           const msg = JSON.parse(data.toString());
           if (msg.type === 'hello') {
-            if (msg.roomCode && msg.roomCode !== this.state.roomCode) {
+            if (!isValidRoomCode(msg.roomCode, this.state.roomCode)) {
               ws.send(JSON.stringify({ type: 'error', message: 'Invalid room code' }));
               ws.close();
               return;
             }
             const guest: TogetherParticipant = {
-              id: msg.clientId || `guest-${Math.random().toString(36).slice(2, 8)}`,
-              name: msg.displayName || 'Guest',
+              id: typeof msg.clientId === 'string' && msg.clientId ? msg.clientId.slice(0, 64) : `guest-${crypto.randomBytes(4).toString('hex')}`,
+              name: typeof msg.displayName === 'string' && msg.displayName.trim() ? msg.displayName.trim().slice(0, 64) : 'Guest',
               isHost: false,
             };
             this.clients.set(ws, guest);
@@ -208,17 +245,19 @@ class ListenTogetherManager {
             });
           } else if (msg.type === 'chat') {
             const p = this.clients.get(ws);
+            if (!p || typeof msg.text !== 'string' || !msg.text.trim()) return;
             const chatMsg: TogetherChatMessage = {
-              id: `c-${Date.now()}-${Math.random()}`,
-              senderId: p?.id || 'guest',
-              senderName: p?.name || 'Guest',
-              text: String(msg.text || '').slice(0, 300),
+              id: `c-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+              senderId: p.id,
+              senderName: p.name,
+              text: msg.text.trim().slice(0, 300),
               timestamp: Date.now(),
             };
             this.state.chat = [...this.state.chat.slice(-49), chatMsg];
             this.broadcastToGuests({ type: 'room_state', state: this.state });
             this.emitState();
-          } else if (msg.type === 'add_track' && msg.track) {
+          } else if (msg.type === 'add_track') {
+            if (!this.clients.has(ws) || !isValidTrack(msg.track)) return;
             this.state.queue = [...this.state.queue, msg.track];
             this.broadcastToGuests({ type: 'room_state', state: this.state });
             this.emitSyncPlayback({ queue: this.state.queue });
@@ -246,16 +285,44 @@ class ListenTogetherManager {
       : `ws://${wsUrlOrHost}${wsUrlOrHost.includes(':') ? '' : ':39481'}`;
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const clearPing = () => {
+        if (this.pingTimer) {
+          clearInterval(this.pingTimer);
+          this.pingTimer = null;
+        }
+      };
+      const settleResolve = (val: TogetherRoomState) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(joinTimer);
+        resolve(val);
+      };
+      const settleReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(joinTimer);
+        reject(err);
+      };
+      const joinTimer = setTimeout(() => {
+        clearPing();
+        if (this.clientWs) {
+          try { this.clientWs.close(); } catch { /* ignore */ }
+        }
+        settleReject(new Error('Room join timed out'));
+      }, JOIN_TIMEOUT_MS);
+
       try {
         const ws = new WebSocket(normalizedUrl);
         this.clientWs = ws;
-        const clientId = `guest-${Math.random().toString(36).slice(2, 8)}`;
+        const clientId = `guest-${crypto.randomBytes(4).toString('hex')}`;
 
         ws.on('open', () => {
           ws.send(JSON.stringify({ type: 'hello', clientId, displayName, roomCode }));
           ws.send(JSON.stringify({ type: 'ping', t0: Date.now() }));
-          const pingTimer = setInterval(() => {
-            if (ws.readyState !== WebSocket.OPEN) { clearInterval(pingTimer); return; }
+          clearPing();
+          this.pingTimer = setInterval(() => {
+            if (ws.readyState !== WebSocket.OPEN || ws !== this.clientWs) { clearPing(); return; }
             ws.send(JSON.stringify({ type: 'ping', t0: Date.now() }));
           }, 1000);
         });
@@ -277,24 +344,30 @@ class ListenTogetherManager {
                   isPlaying: this.state.isPlaying, positionSec: this.state.positionSec,
                 });
               }
-              resolve(this.state);
+              settleResolve(this.state);
             } else if (msg.type === 'error') {
-              reject(new Error(msg.message || 'Room connection error'));
+              settleReject(new Error(msg.message || 'Room connection error'));
             }
           } catch { /* ignore */ }
         });
 
-        ws.on('error', (err) => reject(err));
+        ws.on('error', (err) => {
+          clearPing();
+          settleReject(err instanceof Error ? err : new Error(String(err)));
+        });
         ws.on('close', () => {
           if (ws !== this.clientWs) return;
+          clearPing();
           this.invalidate();
           if (this.state.role === 'guest') {
             this.state = { ...this.state, active: false, role: 'none' };
             this.emitState();
           }
+          settleReject(new Error('Connection closed before joining room'));
         });
       } catch (err) {
-        reject(err);
+        clearPing();
+        settleReject(err instanceof Error ? err : new Error(String(err)));
       }
     });
   }
@@ -348,6 +421,10 @@ class ListenTogetherManager {
       this.clients.clear();
       try { this.wss.close(); } catch { /* ignore */ }
       this.wss = null;
+    }
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
     }
     if (this.clientWs) {
       try { this.clientWs.close(); } catch { /* ignore */ }

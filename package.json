@@ -142,6 +142,10 @@
           "SOURCE.txt",
           "archivetune-core-source.tar.gz"
         ]
+      },
+      {
+        "from": "scripts/vpn-auto-rotate.sh",
+        "to": "scripts/vpn-auto-rotate.sh"
       }
     ],
     "beforePack": "./scripts/ensure-native-core.cjs"

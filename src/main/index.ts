@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { version } from '../../package.json';
 import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
-import { setupDatabaseIPC, getDb, flushDb, saveDbImmediate, setGlobalHotkeysChangedHook, hydrateHeavyStateAsync } from './db';
+import { setupDatabaseIPC, getDb, ensureHeavyStateLoadedSync, flushDb, saveDbImmediate, setGlobalHotkeysChangedHook, setMprisEnabledChangedHook, hydrateHeavyStateAsync } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
 import { cleanupStaleMpvSockets, unlinkPidSockets } from './processCleanup';
 import { shutdownNativeSpotify } from './spotifyNative';
@@ -197,6 +197,16 @@ function resolveIconPath(): string {
   return '';
 }
 
+function isSafeExternalUrl(raw: string): boolean {
+  if (typeof raw !== 'string') return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'mailto:';
+  } catch {
+    return false;
+  }
+}
+
 function createWindow(): void {
   const iconPath = resolveIconPath();
 
@@ -230,6 +240,15 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', showWindow);
   setTimeout(showWindow, 150);
 
+  mainWindow.webContents.on('will-navigate', (e) => {
+    e.preventDefault();
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.error(`Renderer failed to load: [${code}] ${desc} at ${url}`);
   });
@@ -299,7 +318,13 @@ app.whenReady().then(async () => {
       app.quit();
     },
   });
-  mprisService.start();
+  if (getDb().settings.mprisEnabled !== false) {
+    mprisService.start();
+  }
+  setMprisEnabledChangedHook((enabled) => {
+    if (enabled) mprisService?.start();
+    else mprisService?.stop();
+  });
 
   trayService = new TrayService(iconPath, {
     onToggleWindow: () => toggleMainWindow(),
@@ -469,7 +494,7 @@ app.whenReady().then(async () => {
     },
     localCopy: async (track, expected) => {
       // Only open indexed paths. Peers can supply metadata and a digest, never a path.
-      for (const candidate of getDb().localTracks) {
+      for (const candidate of ensureHeavyStateLoadedSync().localTracks) {
         if (candidate.source !== 'local' || !candidate.path || !path.isAbsolute(candidate.path)) continue;
         if (candidate.id !== track.id && (!expected || candidate.title.toLowerCase() !== track.title.toLowerCase())) continue;
         try {
@@ -657,7 +682,9 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('shell:openExternal', (_event, url: string) => {
-    void shell.openExternal(url);
+    if (isSafeExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
   });
 
   app.on('activate', () => {

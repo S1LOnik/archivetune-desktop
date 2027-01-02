@@ -710,7 +710,7 @@ for (const reason of ['failed','timeout','disconnect','hash','pause']) {
     else if (reason==='pause') server.updateDesktopState({...state,isPlaying:false});
     else if (reason==='disconnect') server.handleWsDisconnect(phone);
     else reply('ready',reason==='hash'?{contentHash:'b'.repeat(64)}:{});
-    if (reason==='timeout') t.mock.timers.tick(10001);
+    if (reason==='timeout') t.mock.timers.tick(20001);
     reply('started');
     assert.equal((await result).ok,false);
     assert.ok(messages.some(m=>m.phase==='rollback'));
@@ -727,7 +727,7 @@ test('v2 desktop target enforces the lease and waits for matching playback', asy
   const welcome = messages.find(m => m.type === 'welcome');
   assert.equal(welcome.protocolVersion, 2);
   assert.equal(welcome.capabilities.transactionalHandoff, true);
-  assert.ok(prepare.expiresAtMs - Date.now() <= 10000);
+  assert.ok(prepare.expiresAtMs - Date.now() <= 20000);
   reply('ready');
   t.mock.timers.tick(prepare.startAtMs - Date.now());
   reply('started');
@@ -739,7 +739,7 @@ test('v2 desktop target enforces the lease and waits for matching playback', asy
   assert.equal(server.getStatus().states.phone.offlineReadyMinutes,2);
   const frame = {...prepare, transferId:'back', fromDeviceId:'phone', targetDeviceId:welcome.activeDeviceId,
     startAtMs:Date.now()+500, expiresAtMs:Date.now()+5000, snapshot:state};
-  send({...frame,expiresAtMs:Date.now()+10001});
+  send({...frame,expiresAtMs:Date.now()+20001});
   assert.ok(messages.some(m => m.transferId==='back' && m.phase==='rollback'));
   send(frame);
   assert.ok(messages.some(m => m.transferId==='back' && m.phase==='ready'));

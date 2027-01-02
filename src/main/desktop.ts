@@ -190,7 +190,6 @@ async function readArtworkThumbnail(urlOrPath: string): Promise<string | null> {
 export class DesktopIntegration {
   private mainWindow: BrowserWindow | null = null;
   private discord = new DiscordRpcClient();
-  private mprisPlayer: any = null;
   private localApiServer: http.Server | null = null;
   private lastPresence: TrackPresenceInfo | null = null;
   private lyricsTrackId = '';
@@ -201,7 +200,6 @@ export class DesktopIntegration {
   public init(win: BrowserWindow): void {
     this.mainWindow = win;
     this.refreshGlobalShortcuts();
-    this.setupMpris();
     this.setupWallpaperWatcher();
     if (getDb().settings.discordRpc) this.discord.connect();
     if (getDb().settings.localApiEnabled) this.startLocalApiServer();
@@ -217,49 +215,6 @@ export class DesktopIntegration {
       },
     });
     this.wallpaperWatcher.start();
-  }
-
-  private setupMpris(): void {
-    if (process.platform !== 'linux' || !getDb().settings.mprisEnabled) return;
-    try {
-      const MprisPlayer = require('mpris-service');
-      this.mprisPlayer = MprisPlayer({
-        name: 'archivetune',
-        identity: 'ArchiveTune Desktop',
-        desktopEntry: 'archivetune-desktop',
-        supportedInterfaces: ['player'],
-        supportedUriSchemes: ['file', 'https'],
-        supportedMimeTypes: ['audio/mpeg', 'audio/flac', 'audio/ogg', 'audio/mp4'],
-      });
-      // dbus-next reports connection failures asynchronously, after construction.
-      const player = this.mprisPlayer;
-      player.on('error', (err: Error) => {
-        if (this.mprisPlayer !== player) return;
-        this.mprisPlayer = null;
-        console.warn('[MPRIS] Session bus unavailable. Desktop media controls disabled.', err.message);
-      });
-      this.mprisPlayer.on('playpause', () => this.mainWindow?.webContents.send('shortcut:media', 'playPause'));
-      this.mprisPlayer.canSeek = true;
-      this.mprisPlayer.on('play', () => this.mainWindow?.webContents.send('shortcut:media', 'play'));
-      this.mprisPlayer.on('seek', (offset: number) => this.mainWindow?.webContents.send('shortcut:seek', { offset: offset / 1e6 }));
-      this.mprisPlayer.on('position', (event: { trackId: string; position: number }) => {
-        if (event.trackId === this.mprisPlayer.metadata?.['mpris:trackid']) this.mainWindow?.webContents.send('shortcut:seek', { position: event.position / 1e6 });
-      });
-      this.mprisPlayer.on('pause', () => this.mainWindow?.webContents.send('shortcut:media', 'pause'));
-      this.mprisPlayer.on('next', () => this.mainWindow?.webContents.send('shortcut:media', 'next'));
-      this.mprisPlayer.on('previous', () => this.mainWindow?.webContents.send('shortcut:media', 'prev'));
-      this.mprisPlayer.on('shuffle', (shuffle: boolean) => this.mainWindow?.webContents.send('desktop:playbackMode', { shuffle }));
-      this.mprisPlayer.on('loopStatus', (loopStatus: string) => this.mainWindow?.webContents.send('desktop:playbackMode', { repeat: loopStatus === 'Track' ? 'one' : loopStatus === 'Playlist' ? 'all' : 'none' }));
-      this.mprisPlayer.on('raise', () => {
-        this.mainWindow?.show();
-        this.mainWindow?.focus();
-      });
-      this.mprisPlayer.on('quit', () => {
-        app.quit();
-      });
-    } catch (err) {
-      console.warn('[MPRIS] Failed to initialize mpris-service:', err);
-    }
   }
 
   public startLocalApiServer(): void {
@@ -350,30 +305,9 @@ export class DesktopIntegration {
       this.lyricsLrc = '';
     }
     this.discord.updateActivity(info);
-
-    if (this.mprisPlayer) {
-      try {
-        this.mprisPlayer.playbackStatus = info.isPlaying ? 'Playing' : 'Paused';
-        this.mprisPlayer.getPosition = () => Math.round((this.lastPresence?.position || 0) * 1e6);
-        this.mprisPlayer.metadata = {
-          'mpris:trackid': this.mprisPlayer.objectPath(`track/${(info.id || '0').replace(/[^a-zA-Z0-9]/g, '')}`),
-          'mpris:length': Math.round((info.duration || 0) * 1e6),
-          'mpris:artUrl': info.thumbnail || '',
-          'xesam:title': info.title || 'ArchiveTune',
-          'xesam:album': info.album || 'ArchiveTune',
-          'xesam:artist': [info.artist || 'Unknown'],
-          ...(info.id && info.id === this.lyricsTrackId && this.lyricsLrc ? { 'xesam:asText': this.lyricsLrc } : {}),
-        };
-      } catch { /* ignore */ }
-    }
   }
 
   public setupIPC(): void {
-    ipcMain.on('desktop:updatePlaybackMode', (_e, mode: { shuffle: boolean; repeat: string }) => {
-      if (!this.mprisPlayer) return;
-      this.mprisPlayer.shuffle = Boolean(mode.shuffle);
-      this.mprisPlayer.loopStatus = mode.repeat === 'one' ? 'Track' : mode.repeat === 'all' ? 'Playlist' : 'None';
-    });
     ipcMain.on(
       'desktop:updateLyrics',
       (
@@ -405,11 +339,10 @@ export class DesktopIntegration {
         if (this.lastPresence?.id === trackId) this.updatePresence(this.lastPresence);
       }
     );
-    ipcMain.on('desktop:updatePosition', (_e, position: number, seeked: boolean, trackId?: string) => {
+    ipcMain.on('desktop:updatePosition', (_e, position: number, _seeked: boolean, trackId?: string) => {
       if (trackId && this.lastPresence?.id && this.lastPresence.id !== trackId) return;
       if (this.lastPresence && Number.isFinite(position)) {
         this.lastPresence.position = Math.max(0, position);
-        if (seeked) this.mprisPlayer?.seeked(Math.round(this.lastPresence.position * 1e6));
       }
     });
     ipcMain.handle('desktop:updatePresence', (_e, info: TrackPresenceInfo) => this.updatePresence(info));

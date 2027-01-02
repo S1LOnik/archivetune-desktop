@@ -105,6 +105,8 @@ function getInnertube(): Promise<Innertube | null> {
   return innertubePromise;
 }
 
+const MAX_INNERTUBE_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 function postInnerTube<T = any>(url: string, body: Record<string, unknown>, timeoutMs = 8500, signal?: AbortSignal): Promise<T | null> {
   if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -139,9 +141,29 @@ function postInnerTube<T = any>(url: string, body: Record<string, unknown>, time
           signal,
         },
         (res) => {
+          if (typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300)) {
+            res.resume?.();
+            return resolve(null);
+          }
           const chunks: Buffer[] = [];
-          res.on('data', (c) => chunks.push(c));
+          let totalBytes = 0;
+          let aborted = false;
+          res.on('error', () => { if (!aborted) { aborted = true; resolve(null); } });
+          res.on('data', (c: Buffer | string) => {
+            const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+            totalBytes += buf.length;
+            if (totalBytes > MAX_INNERTUBE_RESPONSE_BYTES) {
+              if (!aborted) {
+                aborted = true;
+                req.destroy();
+                resolve(null);
+              }
+              return;
+            }
+            chunks.push(buf);
+          });
           res.on('end', () => {
+            if (aborted) return;
             try {
               resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')) as T);
             } catch {
@@ -921,12 +943,36 @@ function fetchInnerTubeClientStream(
         timeout: 4000,
       },
       (res) => {
-        let body = '';
-        res.on('error', () => resolve(null));
-        res.on('data', (chunk) => { body += chunk; });
+        if (res.statusCode === 429) {
+          recordStreamError(videoId, 'HTTP 429 Too Many Requests', 'RATE_LIMIT');
+          res.resume?.();
+          return resolve(null);
+        }
+        if (typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300)) {
+          res.resume?.();
+          return resolve(null);
+        }
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        let aborted = false;
+        res.on('error', () => { if (!aborted) { aborted = true; resolve(null); } });
+        res.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_INNERTUBE_RESPONSE_BYTES) {
+            if (!aborted) {
+              aborted = true;
+              req.destroy();
+              resolve(null);
+            }
+            return;
+          }
+          chunks.push(buf);
+        });
         res.on('end', () => {
+          if (aborted) return;
           try {
-            const data = JSON.parse(body);
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
             rememberTrackDuration(videoId, Number(data.videoDetails?.lengthSeconds));
             if (data.playabilityStatus?.status !== 'OK') {
               const status = String(data.playabilityStatus?.status || 'UNKNOWN');
@@ -970,24 +1016,36 @@ function fetchDirectInnerTubeStream(videoId: string, signal: AbortSignal, tier: 
   );
 }
 
-export type YouTubeStreamErrorCode = 'bot_check' | 'auth_required' | 'unplayable' | 'unavailable';
+export type YouTubeStreamErrorCode = 'bot_check' | 'rate_limit' | 'auth_required' | 'unplayable' | 'unavailable';
 export interface YouTubeStreamError {
   code: YouTubeStreamErrorCode;
   detail: string;
 }
-const lastStreamErrors = new Map<string, YouTubeStreamError>();
+interface StoredStreamError extends YouTubeStreamError {
+  updatedAt: number;
+}
+const lastStreamErrors = new Map<string, StoredStreamError>();
 
 /**
  * Returns the most recent sanitized stream resolution error recorded for a video ID.
  */
 export function ytmusicGetLastStreamError(videoId: string): YouTubeStreamError | null {
-  return lastStreamErrors.get(videoId) ?? null;
+  const entry = lastStreamErrors.get(videoId);
+  if (!entry) return null;
+  if (Date.now() - entry.updatedAt > FAILED_STREAM_TTL_MS[entry.code]) {
+    lastStreamErrors.delete(videoId);
+    return null;
+  }
+  return { code: entry.code, detail: entry.detail };
 }
 
 function classifyYouTubeError(text: string, status?: string): YouTubeStreamErrorCode {
   const lower = text.toLowerCase();
   if (lower.includes('not a bot') || lower.includes('confirm you’re not a bot') || lower.includes("confirm you're not a bot")) {
     return 'bot_check';
+  }
+  if (status === 'RATE_LIMIT' || lower.includes('429') || lower.includes('too many requests')) {
+    return 'rate_limit';
   }
   if (status === 'LOGIN_REQUIRED' || lower.includes('sign in') || lower.includes('login_required')) {
     return 'auth_required';
@@ -1002,13 +1060,15 @@ const STREAM_ERROR_PRIORITY: Record<YouTubeStreamErrorCode, number> = {
   unavailable: 1,
   unplayable: 2,
   auth_required: 3,
-  bot_check: 4,
+  rate_limit: 4,
+  bot_check: 5,
 };
 
 const FAILED_STREAM_TTL_MS: Record<YouTubeStreamErrorCode, number> = {
   unavailable: 30 * 1000,
   unplayable: 60 * 1000,
   auth_required: 120 * 1000,
+  rate_limit: 60 * 1000,
   bot_check: 120 * 1000,
 };
 
@@ -1016,15 +1076,18 @@ function recordStreamError(videoId: string, text: string, status?: string): void
   const detail = text.replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
   if (!detail && !status) return;
   const code = classifyYouTubeError(detail, status);
+  const now = Date.now();
   const existing = lastStreamErrors.get(videoId);
-  // Keep higher-severity errors (bot_check > auth_required > unplayable > unavailable).
-  if (existing && STREAM_ERROR_PRIORITY[code] < STREAM_ERROR_PRIORITY[existing.code]) {
+  const existingExpired = existing ? now - existing.updatedAt > FAILED_STREAM_TTL_MS[existing.code] : true;
+  // Keep higher-severity errors while fresh (bot_check > rate_limit > auth_required > unplayable > unavailable).
+  if (existing && !existingExpired && STREAM_ERROR_PRIORITY[code] < STREAM_ERROR_PRIORITY[existing.code]) {
     return;
   }
   if (lastStreamErrors.size >= 150) lastStreamErrors.delete(lastStreamErrors.keys().next().value!);
   lastStreamErrors.set(videoId, {
     code,
     detail: detail || String(status),
+    updatedAt: now,
   });
 }
 

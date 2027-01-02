@@ -739,6 +739,7 @@ async function resolveBySourceId(
   tier: QualityStatus['tier'] = 'manual',
   originSong?: Song | null,
   allowDurationDrift = false,
+  onYouTubeBotCheck?: (videoId: string) => void,
 ): Promise<ProviderAudio & { actualSource?: AudioSourceId; headers?: Record<string, string>; spotifyId?: string; resolvedVideoId?: string } | null> {
   const query = sourceSearchQuery(track);
   const versioned = recordingVersionTokens(track).length > 0;
@@ -843,7 +844,9 @@ async function resolveBySourceId(
     if (exactVideoId) {
       const url = await ytmusicGetStreamUrl(exactVideoId, signal, tier);
       if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false, resolvedVideoId: exactVideoId };
-      if (versioned) return null;
+      const exactErr = ytmusicGetLastStreamError(exactVideoId);
+      if (exactErr?.code === 'bot_check') onYouTubeBotCheck?.(exactVideoId);
+      if (versioned || exactErr?.code === 'bot_check' || exactErr?.code === 'rate_limit') return null;
     }
     const bridge = isSpotifyOrigin(track);
     const searches = [
@@ -857,13 +860,22 @@ async function resolveBySourceId(
     }
     const tried = new Set([exactVideoId]);
     const backups = new Set<string>();
+    let abortSearch = false;
     const open = async (id: string) => {
       tried.add(id);
       const url = await ytmusicGetStreamUrl(id, signal, tier).catch(() => null);
-      return url ? { url, qualityLabel: 'YouTube Audio', lossless: false, resolvedVideoId: id } : null;
+      if (url) return { url, qualityLabel: 'YouTube Audio', lossless: false, resolvedVideoId: id };
+      const err = ytmusicGetLastStreamError(id);
+      if (err?.code === 'bot_check') {
+        onYouTubeBotCheck?.(id);
+        abortSearch = true;
+      } else if (err?.code === 'rate_limit') {
+        abortSearch = true;
+      }
+      return null;
     };
     for (const { search, text } of searches) {
-      if (signal?.aborted) return null;
+      if (signal?.aborted || abortSearch) return null;
       // Signed-in results can put covers ahead of the album track. Rank the
       // full first page already returned by InnerTube before switching searches.
       const results = await search(text, bridge ? 20 : 10, signal).catch(() => []);
@@ -873,7 +885,7 @@ async function resolveBySourceId(
       })).sort((a, b) => b.score - a.score);
       let attempts = 0;
       for (const { id, score } of ranked) {
-        if (signal?.aborted) return null;
+        if (signal?.aborted || abortSearch) return null;
         if (!score || tried.has(id)) continue;
         if (score === VIDEO_BACKUP_SCORE) {
           backups.add(id);
@@ -881,11 +893,12 @@ async function resolveBySourceId(
         }
         const audio = await open(id);
         if (audio) return audio;
+        if (abortSearch) return null;
         if (++attempts >= (bridge ? 20 : 5)) break;
       }
     }
     for (const id of backups) {
-      if (signal?.aborted) return null;
+      if (signal?.aborted || abortSearch) return null;
       if (tried.has(id)) continue;
       const audio = await open(id);
       if (audio) return audio;
@@ -1198,6 +1211,7 @@ export async function resolveUniversalStream(
     const exactIsrc = knownIsrc ?? (compatible ? normalizeIsrc(recording.isrc) : undefined);
     const routeTrack = { ...normalizedTrack, isrc: exactIsrc, duration: normalizedTrack.duration ||
       (compatible ? recording.duration : await sourceTrackDuration(normalizedTrack, metadataSignal)) };
+    let botCheckVideoId: string | undefined;
     const attempt = async (source: AudioSourceId, signal: AbortSignal, canonical = false): Promise<SourceResult> => {
       if (signal.aborted) return null;
       const spotifyBudget = priority === 'download' ? 10000 : spotifyId || !isNativeSpotifyConnected() ? 4500 : 4000;
@@ -1210,9 +1224,20 @@ export async function resolveUniversalStream(
       const timeout = AbortSignal.timeout(source === 'apple' ? 2500 : Math.max(0, Math.min(budget, deadline - Date.now())));
       const scopedSignal = AbortSignal.any([signal, timeout]);
       const allowDurationDrift = priority !== 'download' && !losslessOnly && !guardedYouTube;
-      const result = resolveBySourceId(source, routeTrack, settings, Boolean(forceSource), scopedSignal,
-        losslessOnly, spotifyId, strictRoute && losslessOnly ? exactIsrc : undefined, tier, originSong, allowDurationDrift)
-        .catch(() => null);
+      const result = resolveBySourceId(
+        source,
+        routeTrack,
+        settings,
+        Boolean(forceSource),
+        scopedSignal,
+        losslessOnly,
+        spotifyId,
+        strictRoute && losslessOnly ? exactIsrc : undefined,
+        tier,
+        originSong,
+        allowDurationDrift,
+        (videoId) => { if (!botCheckVideoId) botCheckVideoId = videoId; },
+      ).catch(() => null);
       let onAbort: () => void = () => {};
       try {
         return await Promise.race([
@@ -1334,12 +1359,13 @@ export async function resolveUniversalStream(
         return outcome;
       }
 
-      const ytErrorBeforeRetry = ytTried && hasValidYtId ? ytmusicGetLastStreamError(cleanYtId) : null;
+      const errorVideoId = hasValidYtId ? cleanYtId : botCheckVideoId;
+      const ytErrorBeforeRetry = ytTried && errorVideoId ? ytmusicGetLastStreamError(errorVideoId) : null;
       if (ytErrorBeforeRetry?.code === 'bot_check' && !fallback.signal.aborted && priority !== 'prebuffer') {
         initialBotCheckError = ytErrorBeforeRetry;
         const rotation = await tryAutoRotateVpnForBotCheck('youtube_bot_check');
         if (rotation.rotated && !fallback.signal.aborted) {
-          ytmusicInvalidateStreamCache(cleanYtId);
+          ytmusicInvalidateStreamCache(errorVideoId!);
           const retryTimeout = AbortSignal.timeout(priority === 'download' ? 12000 : 8000);
           const retrySignal = AbortSignal.any([fallback.signal, retryTimeout]);
           const allowDurationDrift = priority !== 'download' && !guardedYouTube;

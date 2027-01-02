@@ -509,6 +509,12 @@ export function setGlobalHotkeysChangedHook(cb: (() => void) | null): void {
   globalHotkeysChangedHook = cb;
 }
 
+let mprisEnabledChangedHook: ((enabled: boolean) => void) | null = null;
+
+export function setMprisEnabledChangedHook(cb: ((enabled: boolean) => void) | null): void {
+  mprisEnabledChangedHook = cb;
+}
+
 export function isHeavyHydrated(): boolean {
   return heavyHydrated;
 }
@@ -1016,6 +1022,9 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   };
   if (partial.globalHotkeys !== undefined) {
     globalHotkeysChangedHook?.();
+  }
+  if (partial.mprisEnabled !== undefined) {
+    mprisEnabledChangedHook?.(Boolean(db.settings.mprisEnabled));
   }
   scheduleSaveDb(120, false, ['lean']);
   return db.settings;

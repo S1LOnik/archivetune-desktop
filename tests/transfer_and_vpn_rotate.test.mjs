@@ -169,8 +169,13 @@ test('vpnAutoRotate deduplicates concurrent calls (single-flight) and enforces 6
   const afterCooldown = await afterCooldownPromise;
   assert.deepEqual(afterCooldown, { rotated: false, reason: 'not_connected' });
 
-  // Failed rotation must NOT start a 60s cooldown.
+  // Failed rotation starts a 30s failure cooldown (does NOT start a 60s success cooldown).
   now += 1_000;
+  const duringFailureCooldown = await vpnMod.tryAutoRotateVpnForBotCheck('youtube_bot_check');
+  assert.deepEqual(duringFailureCooldown, { rotated: false, reason: 'cooldown' });
+  assert.equal(calls, 2);
+
+  now += 30_000;
   const retryAfterFailPromise = vpnMod.tryAutoRotateVpnForBotCheck('youtube_bot_check');
   assert.equal(calls, 3);
   resolveRun({ rotated: true, reason: 'rotated' });
@@ -181,7 +186,7 @@ test('vpn-auto-rotate bash helper handles disconnected VPN, single-flight rotati
   const dir = makeTempDir('vpn-helper-test-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const helperPath = '/home/s1lonik/.local/bin/vpn-auto-rotate';
+  const helperPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../scripts/vpn-auto-rotate.sh');
   const stateFile = path.join(dir, 'rotate.state');
   const countFile = path.join(dir, 'rotate.count');
   const fakeCtl = path.join(dir, 'fake-caelestia-vpnctl');

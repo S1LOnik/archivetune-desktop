@@ -100,7 +100,10 @@ interface PendingPairV2Session {
   expiresAtMs: number;
 }
 
-const MAX_LEASE_MS = 10_000;
+const MAX_LEASE_MS = 20_000;
+const PAIR_RATE_WINDOW_MS = 60_000;
+const PAIR_RATE_MAX_ATTEMPTS = 5;
+const PAIR_RATE_LOCKOUT_MS = 60_000;
 
 export class ConnectServer {
   private readonly userDataDir: string;
@@ -112,6 +115,7 @@ export class ConnectServer {
   private clockSync: ClockSyncHandleLike | null;
   private queueCrdt: QueueCrdtHandleLike | null;
   private pendingPairV2Sessions = new Map<string, PendingPairV2Session>();
+  private pairAttempts = new Map<string, { count: number; windowStartMs: number; lockedUntilMs: number }>();
   private cachedTailscaleIps: string[] = [];
 
   private httpServer: http.Server | null = null;
@@ -173,9 +177,24 @@ export class ConnectServer {
     return String(crypto.randomInt(100000, 1000000));
   }
 
+  private enforceConfigPermissions(dir: string, tmpPath?: string) {
+    try {
+      if (fs.existsSync(dir)) fs.chmodSync(dir, 0o700);
+    } catch { /* best-effort */ }
+    try {
+      if (fs.existsSync(this.configPath)) fs.chmodSync(this.configPath, 0o600);
+    } catch { /* best-effort */ }
+    if (tmpPath) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.chmodSync(tmpPath, 0o600);
+      } catch { /* best-effort */ }
+    }
+  }
+
   private loadOrInitConfig(): ConnectConfigFile {
     try {
       if (fs.existsSync(this.configPath)) {
+        this.enforceConfigPermissions(path.dirname(this.configPath), `${this.configPath}.tmp`);
         const raw = fs.readFileSync(this.configPath, 'utf8');
         const parsed = JSON.parse(raw) as Partial<ConnectConfigFile>;
         if (parsed && typeof parsed.deviceId === 'string') {
@@ -216,11 +235,20 @@ export class ConnectServer {
     try {
       const dir = path.dirname(this.configPath);
       if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       }
+      try {
+        fs.chmodSync(dir, 0o700);
+      } catch { /* best-effort */ }
       const tmp = `${this.configPath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
+      fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try {
+        fs.chmodSync(tmp, 0o600);
+      } catch { /* best-effort */ }
       fs.renameSync(tmp, this.configPath);
+      try {
+        fs.chmodSync(this.configPath, 0o600);
+      } catch { /* best-effort */ }
     } catch (err) {
       console.error('[ConnectServer] Failed to save connect_config.json:', err);
     }
@@ -433,9 +461,57 @@ export class ConnectServer {
     }
   }
 
+  private timingSafeEqualStr(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  private hasBrowserOrigin(req: http.IncomingMessage): boolean {
+    const origin = req.headers['origin'];
+    return typeof origin === 'string' && origin.trim().length > 0;
+  }
+
+  private normalizeClientIp(req: http.IncomingMessage): string {
+    return (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
+  }
+
+  private isPairRateLimited(ip: string): boolean {
+    const now = Date.now();
+    const entry = this.pairAttempts.get(ip);
+    if (!entry) return false;
+    if (entry.lockedUntilMs > now) return true;
+    if (now - entry.windowStartMs > PAIR_RATE_WINDOW_MS) {
+      this.pairAttempts.delete(ip);
+      return false;
+    }
+    return entry.count >= PAIR_RATE_MAX_ATTEMPTS;
+  }
+
+  private recordPairFailure(ip: string): void {
+    const now = Date.now();
+    const entry = this.pairAttempts.get(ip);
+    if (!entry || now - entry.windowStartMs > PAIR_RATE_WINDOW_MS) {
+      this.pairAttempts.set(ip, { count: 1, windowStartMs: now, lockedUntilMs: 0 });
+      return;
+    }
+    entry.count += 1;
+    if (entry.count >= PAIR_RATE_MAX_ATTEMPTS) {
+      entry.lockedUntilMs = now + PAIR_RATE_LOCKOUT_MS;
+    }
+  }
+
+  private clearPairFailures(ip: string): void {
+    this.pairAttempts.delete(ip);
+  }
+
   private authenticateToken(token: string | null | undefined): PairedDeviceRecord | null {
     if (!token) return null;
-    return this.config.pairedDevices.find((d) => d.authToken === token) ?? null;
+    for (const d of this.config.pairedDevices) {
+      if (this.timingSafeEqualStr(d.authToken, token)) return d;
+    }
+    return null;
   }
 
   private extractBearerToken(req: http.IncomingMessage): string | null {
@@ -457,10 +533,6 @@ export class ConnectServer {
     const method = (req.method ?? 'GET').toUpperCase();
     const urlObj = new URL(req.url ?? '/', 'http://localhost');
     const pathname = urlObj.pathname;
-
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
 
     if (method === 'OPTIONS') {
       res.writeHead(204);
@@ -512,18 +584,26 @@ export class ConnectServer {
     }
 
     if (method === 'GET' && pathname === '/api/connect/status') {
-      const trusted =
-        isLocalOrTailscaleIp(req.socket.remoteAddress) ||
-        Boolean(this.authenticateWsRequest(req));
-      if (!trusted) {
+      const authed = this.authenticateToken(this.extractBearerToken(req));
+      if (!authed) {
         this.sendJson(res, 401, { error: 'Unauthorized' });
         return;
       }
-      this.sendJson(res, 200, this.getStatus());
+      const { pairingPin: _redacted, ...publicStatus } = this.getStatus();
+      this.sendJson(res, 200, publicStatus);
       return;
     }
 
     if (method === 'POST' && pathname === '/api/connect/v2/pair/start') {
+      if (this.hasBrowserOrigin(req)) {
+        this.sendJson(res, 403, { error: 'ORIGIN_NOT_ALLOWED' });
+        return;
+      }
+      const clientIp = this.normalizeClientIp(req);
+      if (this.isPairRateLimited(clientIp)) {
+        this.sendJson(res, 429, { error: 'RATE_LIMITED' });
+        return;
+      }
       const body = await this.readJsonBody<PairV2StartRequest>(req);
       if (!body || !body.deviceId || !body.deviceName || body.deviceId === this.config.deviceId) {
         this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
@@ -555,6 +635,15 @@ export class ConnectServer {
     }
 
     if (method === 'POST' && pathname === '/api/connect/v2/pair/finish') {
+      if (this.hasBrowserOrigin(req)) {
+        this.sendJson(res, 403, { error: 'ORIGIN_NOT_ALLOWED' });
+        return;
+      }
+      const clientIp = this.normalizeClientIp(req);
+      if (this.isPairRateLimited(clientIp)) {
+        this.sendJson(res, 429, { error: 'RATE_LIMITED' });
+        return;
+      }
       const body = await this.readJsonBody<PairV2FinishRequest>(req);
       if (!body || !body.sessionId) {
         this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
@@ -569,11 +658,14 @@ export class ConnectServer {
 
       const trusted =
         this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
-      const pinValid = typeof body.pin === 'string' && body.pin.trim() === this.config.pairingPin;
+      const pinValid =
+        typeof body.pin === 'string' && this.timingSafeEqualStr(body.pin.trim(), this.config.pairingPin);
       if (!trusted && !pinValid) {
+        this.recordPairFailure(clientIp);
         this.sendJson(res, 401, { error: 'INVALID_PIN' });
         return;
       }
+      this.clearPairFailures(clientIp);
 
       this.pendingPairV2Sessions.delete(body.sessionId);
       const effectivePin = pinValid ? body.pin.trim() : this.config.pairingPin;
@@ -599,6 +691,15 @@ export class ConnectServer {
     }
 
     if (method === 'POST' && pathname === '/api/connect/pair') {
+      if (this.hasBrowserOrigin(req)) {
+        this.sendJson(res, 403, { error: 'ORIGIN_NOT_ALLOWED' });
+        return;
+      }
+      const clientIp = this.normalizeClientIp(req);
+      if (this.isPairRateLimited(clientIp)) {
+        this.sendJson(res, 429, { error: 'RATE_LIMITED' });
+        return;
+      }
       const body = await this.readJsonBody<PairRequest>(req);
       if (!body || !body.deviceId || !body.deviceName || body.deviceId === this.config.deviceId) {
         this.sendJson(res, 400, { error: 'INVALID_REQUEST' });
@@ -607,12 +708,15 @@ export class ConnectServer {
 
       const trusted =
         this.config.autoTrustLocalNetwork && isLocalOrTailscaleIp(req.socket.remoteAddress);
-      const pinValid = typeof body.pin === 'string' && body.pin.trim() === this.config.pairingPin;
+      const pinValid =
+        typeof body.pin === 'string' && this.timingSafeEqualStr(body.pin.trim(), this.config.pairingPin);
 
       if (!trusted && !pinValid) {
+        this.recordPairFailure(clientIp);
         this.sendJson(res, 401, { error: 'INVALID_PIN' });
         return;
       }
+      this.clearPairFailures(clientIp);
 
       const authToken = this.registerPairedDevice(
         body.deviceId,
@@ -1225,7 +1329,10 @@ export class ConnectServer {
     const currentIndex = validIndex ? snapshot.currentIndex : 0;
     queue[currentIndex] = track;
     tx.snapshot = { ...snapshot, currentTrack: track, queue, currentIndex };
-    if (!this.hooks.onAssumePlayback || Date.now() >= frame.startAtMs) return this.rollback('Desktop unavailable');
+    if (!this.hooks.onAssumePlayback || Date.now() >= tx.deadline) return this.rollback('Desktop unavailable');
+    if (!tx.peer) {
+      tx.frame.startAtMs = Math.max(Date.now() + 50, tx.frame.startAtMs);
+    }
     tx.ready = true;
     if (tx.peer) {
       if (!tx.peer.sendJson({ ...frame, phase: 'ready', snapshot: undefined })) this.rollback('Ready failed');
@@ -1235,15 +1342,20 @@ export class ConnectServer {
   private commitDesktop() {
     const tx = this.pendingTransfer!;
     if (!tx.ready || tx.committed) return;
-    if (Date.now() >= tx.frame.startAtMs) return this.rollback('Late commit');
+    if (Date.now() >= tx.deadline) return this.rollback('Late commit');
     tx.committed = true;
+    const delayMs = Math.max(0, tx.frame.startAtMs - Date.now());
     tx.startTimer = setTimeout(() => {
       if (this.pendingTransfer !== tx) return;
       if (Date.now() >= tx.deadline) return this.rollback('Late start');
       tx.dispatched = true;
-      this.hooks.onAssumePlayback?.({ type: 'assume_playback', transferId: tx.id,
-        sourceDeviceId: tx.source, snapshot: tx.snapshot, playImmediately: true });
-    }, tx.frame.startAtMs - Date.now());
+      try {
+        this.hooks.onAssumePlayback?.({ type: 'assume_playback', transferId: tx.id,
+          sourceDeviceId: tx.source, snapshot: tx.snapshot, playImmediately: true });
+      } catch (err) {
+        this.rollback(err instanceof Error ? err.message : 'Desktop playback failed');
+      }
+    }, delayMs);
   }
 
   private receiveHandoff(client: WsClient<PairedDeviceRecord>, msg: WsHandoffMessage) {
@@ -1645,6 +1757,7 @@ export class ConnectServer {
   }
 
   public unpairDevice(deviceId: string) {
+    this.cancelForDevice(deviceId);
     this.clearReconnectTimer(deviceId);
     this.remoteStates.delete(deviceId);
     this.config.pairedDevices = this.config.pairedDevices.filter((d) => d.deviceId !== deviceId);

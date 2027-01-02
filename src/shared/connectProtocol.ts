@@ -352,6 +352,8 @@ export interface ConnectServerStatus {
   error?: string | null;
 }
 
+export type ConnectPublicServerStatus = Omit<ConnectServerStatus, 'pairingPin'>;
+
 export interface StatsSummary {
   totalPlayTimeMs: number;
   totalEvents: number;

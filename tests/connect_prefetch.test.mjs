@@ -356,8 +356,11 @@ test('warms next queue track after delay and handoff reuses warmed stream URL di
 
   prefetcher.onPlaybackSnapshot(new Map([['phone-1', remoteState]]), makeDesktopState(false));
 
-  // Wait for current + delayed next-track warm-up.
-  await wait(100);
+  // Wait for current + delayed next-track warm-up (bounded poll to avoid load flakes).
+  const deadline = Date.now() + 1000;
+  while (resolved.length < 2 && Date.now() < deadline) {
+    await wait(15);
+  }
   assert.deepEqual(resolved, ['q-0', 'q-1']);
 
   // Simulate handoff ("Play on PC" / assumePlayback):

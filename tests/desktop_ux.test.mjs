@@ -12,30 +12,16 @@ import { uniqueHistoryTracks } from '../dist/shared/recommendationEngine.js';
 
 const require = createRequire(import.meta.url);
 
-test('missing session socket disables MPRIS with one warning', { skip: process.platform !== 'linux' }, async t => {
+test('DesktopIntegration no longer registers a duplicate mpris-service player', async t => {
   const load = Module._load;
   t.mock.method(Module, '_load', function (name, ...args) {
     if (name === 'electron') return { app: { on() {}, getPath: () => process.cwd() } };
     return load.call(this, name, ...args);
   });
-  const old = process.env.DBUS_SESSION_BUS_ADDRESS;
-  t.after(() => {
-    if (old === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
-    else process.env.DBUS_SESSION_BUS_ADDRESS = old;
-  });
-  process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/tmp/archivetune-missing-' + process.pid + '/no-keyring';
-  t.mock.method(require('../dist/main/db.js'), 'getDb', () => ({ settings: { mprisEnabled: true } }));
   const { DesktopIntegration } = require('../dist/main/desktop.js');
-  const warn = t.mock.method(console, 'warn', () => {});
   const desktop = new DesktopIntegration();
-  desktop.setupMpris();
-  const player = desktop.mprisPlayer;
-  const [error] = await once(player, 'error');
-  assert.equal(error.code, 'ENOENT');
-  player.emit('error', error);
-  assert.equal(desktop.mprisPlayer, null);
-  assert.equal(warn.mock.callCount(), 1);
-  assert.match(warn.mock.calls[0].arguments[0], /Session bus unavailable/);
+  assert.equal(typeof desktop.setupMpris, 'undefined');
+  assert.equal(desktop.mprisPlayer, undefined);
 });
 
 test('Deezer catalog matches cannot outrank playable audio or verify another format', () => {
