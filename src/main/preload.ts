@@ -57,6 +57,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Persistent Database, Stats & Settings
   db: {
     getInitialState: () => ipcRenderer.invoke('db:getInitialState'),
+    getHydratedState: () => ipcRenderer.invoke('db:getHydratedState'),
+    onHydrated: (cb: (state: unknown) => void) => {
+      const listener = (_event: unknown, state: unknown) => cb(state);
+      ipcRenderer.on('db:hydrated', listener);
+      return () => ipcRenderer.removeListener('db:hydrated', listener);
+    },
     updateSettings: (partial: Record<string, unknown>) =>
       ipcRenderer.invoke('db:updateSettings', partial),
     saveQueueState: (queueState: unknown) => ipcRenderer.invoke('db:saveQueueState', queueState),

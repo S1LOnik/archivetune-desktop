@@ -25,6 +25,7 @@ const {
 } = require('../dist/shared/libraryHelpers.js');
 const {
   getDb,
+  ensureHeavyStateLoadedSync,
   flushDb,
   upsertLikedSongsBatch,
   toggleLikeSong,
@@ -118,16 +119,19 @@ test('getDb migrates legacy persisted state with dated Spotify + undated YouTube
     assert.ok(getLikedTimestamp(db.likedSongs[i - 1]) >= getLikedTimestamp(db.likedSongs[i]));
   }
 
-  // Wait past debounced scheduleSaveDb(250, true) and verify persisted JSON matches migrated state.
-  await new Promise((r) => setTimeout(r, 350));
-  const saved = JSON.parse(await readFile(statePath, 'utf-8'));
+  // Flush the debounced migration save and verify split sidecar JSON matches migrated state.
+  await flushDb();
+  const leanState = JSON.parse(await readFile(statePath, 'utf-8'));
+  assert.equal('likedSongs' in leanState, false);
+  const libraryPath = path.join(root, 'archivetune-library.json');
+  const saved = JSON.parse(await readFile(libraryPath, 'utf-8'));
   assert.equal(saved.likedSongs.length, 105);
   assert.ok(saved.likedSongs.slice(0, 10).some((t) => t.source === 'youtube'));
 });
 
 test('upsertLikedSongsBatch anchors newly liked YouTube tracks at now, interpolates gap insertions, and re-anchors concurrent initial sync', () => {
   __resetDbCacheForTests();
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   db.likedSongs = [];
 
   // 1. Concurrent initial sync: YouTube arrives first (undated) while no Spotify exists yet.

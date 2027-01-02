@@ -23,7 +23,15 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { Worker } from 'node:worker_threads';
-import type { WriteRequest } from './dbWriter';
+import type { WriteRequest, WriteSection } from './dbWriter';
+import {
+  DEFAULT_GLOBAL_HOTKEYS,
+  DEFAULT_LOCAL_HOTKEYS,
+  mergeGlobalHotkeys,
+  mergeLocalHotkeys,
+  type GlobalHotkeysMap,
+  type LocalHotkeysMap,
+} from '../shared/hotkeys';
 import { execFileSync } from 'child_process';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../shared/lyricsArchiveConfig';
 import {
@@ -247,7 +255,13 @@ export interface AppSettings {
   glassEffect: 'off' | 'soft' | 'full';
   replayGainMode: 'off' | 'track' | 'album';
   targetLoudnessLufs: number;
+  replayGainPreampDb: number;
+  replayGainFallbackGainDb: number;
+  replayGainPreventClipping: boolean;
+  dynamicNormalization: boolean;
   keyboardShortcutsEnabled: boolean;
+  localHotkeys: LocalHotkeysMap;
+  globalHotkeys: GlobalHotkeysMap;
 }
 
 export interface SavedYouTubeAccount {
@@ -424,7 +438,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glassEffect: 'full',
   replayGainMode: 'track',
   targetLoudnessLufs: -14,
+  replayGainPreampDb: 0,
+  replayGainFallbackGainDb: 0,
+  replayGainPreventClipping: true,
+  dynamicNormalization: false,
   keyboardShortcutsEnabled: true,
+  localHotkeys: { ...DEFAULT_LOCAL_HOTKEYS },
+  globalHotkeys: { ...DEFAULT_GLOBAL_HOTKEYS },
 };
 
 const DEFAULT_STATS: ListeningStats = {
@@ -466,9 +486,32 @@ const DEFAULT_DB: DatabaseSchema = {
   },
 };
 
+const ALL_WRITE_SECTIONS: WriteSection[] = ['library', 'history', 'alignments', 'lean'];
+const HEAVY_LEGACY_KEYS = [
+  'localTracks',
+  'likedSongs',
+  'playlists',
+  'history',
+  'stats',
+  'lyricsAlignments',
+] as const;
+
 let dbCache: DatabaseSchema | null = null;
+let heavyHydrated = false;
+let heavyHydrationPromise: Promise<ReturnType<typeof publicState>> | null = null;
+const loadedSections = new Set<WriteSection>();
+const dirtySections = new Set<WriteSection>();
 let saveDebounceTimer: NodeJS.Timeout | null = null;
 let sqliteSavePending = false;
+let globalHotkeysChangedHook: (() => void) | null = null;
+
+export function setGlobalHotkeysChangedHook(cb: (() => void) | null): void {
+  globalHotkeysChangedHook = cb;
+}
+
+export function isHeavyHydrated(): boolean {
+  return heavyHydrated;
+}
 
 function getDataDir(): string {
   if (process.env.ARCHIVETUNE_DATA_DIR) {
@@ -486,6 +529,98 @@ export function __resetDbCacheForTests(): void {
   saveDebounceTimer = null;
   sqliteSavePending = false;
   dbCache = null;
+  heavyHydrated = false;
+  heavyHydrationPromise = null;
+  loadedSections.clear();
+  dirtySections.clear();
+}
+
+function getDbJsonPath(): string {
+  return path.join(getDataDir(), 'archivetune-state.json');
+}
+
+function getLibraryJsonPath(): string {
+  return path.join(getDataDir(), 'archivetune-library.json');
+}
+
+function getHistoryJsonPath(): string {
+  return path.join(getDataDir(), 'archivetune-history.json');
+}
+
+function getAlignmentsJsonPath(): string {
+  return path.join(getDataDir(), 'archivetune-alignments.json');
+}
+
+function getSqlitePath(): string {
+  return path.join(getDataDir(), 'archivetune.db');
+}
+
+function readJsonWithTmpRecoverySync(
+  filePath: string,
+  validate: (candidate: any) => boolean,
+): any | null {
+  const tmp = filePath + '.tmp';
+  if (fs.existsSync(tmp)) {
+    try {
+      const candidate = JSON.parse(fs.readFileSync(tmp, 'utf8'));
+      if (
+        validate(candidate) &&
+        (!fs.existsSync(filePath) || fs.statSync(tmp).mtimeMs >= fs.statSync(filePath).mtimeMs)
+      ) {
+        fs.renameSync(tmp, filePath);
+      }
+    } catch {
+      /* An incomplete temporary file leaves the committed snapshot intact. */
+    }
+  }
+  if (!fs.existsSync(filePath)) return null;
+  return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+}
+
+async function readJsonWithTmpRecoveryAsync(
+  filePath: string,
+  validate: (candidate: any) => boolean,
+): Promise<any | null> {
+  const tmp = filePath + '.tmp';
+  try {
+    const tmpStat = await fs.promises.stat(tmp);
+    const candidate = JSON.parse(await fs.promises.readFile(tmp, 'utf8'));
+    let shouldPromote = validate(candidate);
+    if (shouldPromote) {
+      try {
+        const baseStat = await fs.promises.stat(filePath);
+        shouldPromote = tmpStat.mtimeMs >= baseStat.mtimeMs;
+      } catch {
+        shouldPromote = true;
+      }
+    }
+    if (shouldPromote) {
+      await fs.promises.rename(tmp, filePath);
+    }
+  } catch {
+    /* Missing or incomplete temporary file leaves committed snapshot intact. */
+  }
+  try {
+    return JSON.parse(await fs.promises.readFile(filePath, 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function applyStats(rawStats: any): ListeningStats {
+  return {
+    ...DEFAULT_STATS,
+    ...(rawStats && typeof rawStats === 'object' ? rawStats : {}),
+    tracks: rawStats?.tracks && typeof rawStats.tracks === 'object' ? rawStats.tracks : {},
+    dailyMinutes:
+      rawStats?.dailyMinutes && typeof rawStats.dailyMinutes === 'object'
+        ? rawStats.dailyMinutes
+        : {},
+    hourlyCounts:
+      Array.isArray(rawStats?.hourlyCounts) && rawStats.hourlyCounts.length === 24
+        ? rawStats.hourlyCounts
+        : new Array(24).fill(0),
+  };
 }
 
 function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsAlignmentRecord> {
@@ -529,14 +664,6 @@ function hydrateAlignmentsFromSqlite(sqliteFile: string): Record<string, LyricsA
   return out;
 }
 
-function getDbJsonPath(): string {
-  return path.join(getDataDir(), 'archivetune-state.json');
-}
-
-function getSqlitePath(): string {
-  return path.join(getDataDir(), 'archivetune.db');
-}
-
 function restoreSettings(settings?: Partial<AppSettings>): AppSettings {
   const themeColorSource = resolveThemeColorSource(settings ?? {});
   return {
@@ -544,6 +671,8 @@ function restoreSettings(settings?: Partial<AppSettings>): AppSettings {
     ...settings,
     themeColorSource,
     dynamicColorFromArt: themeColorSource === 'song',
+    localHotkeys: mergeLocalHotkeys(settings?.localHotkeys),
+    globalHotkeys: mergeGlobalHotkeys(settings?.globalHotkeys),
     ...migrateSourceSettings(settings ?? {}),
   };
 }
@@ -552,30 +681,21 @@ export function getDb(): DatabaseSchema {
   if (dbCache) return dbCache;
   const jsonPath = getDbJsonPath();
   try {
-    const tmp = jsonPath + '.tmp';
-    if (fs.existsSync(tmp)) {
-      try {
-        const candidate = JSON.parse(fs.readFileSync(tmp, 'utf8'));
-        if (candidate?.settings && Array.isArray(candidate.likedSongs) &&
-            (!fs.existsSync(jsonPath) || fs.statSync(tmp).mtimeMs >= fs.statSync(jsonPath).mtimeMs)) {
-          fs.renameSync(tmp, jsonPath);
-        }
-      } catch { /* An incomplete temporary file leaves the committed snapshot intact. */ }
-    }
-    if (fs.existsSync(jsonPath)) {
-      const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
-      dbCache = {
+    const raw = readJsonWithTmpRecoverySync(
+      jsonPath,
+      (candidate) => Boolean(candidate && typeof candidate === 'object' && candidate.settings),
+    );
+    if (raw) {
+      const hasLegacyHeavy = HEAVY_LEGACY_KEYS.some((key) => key in raw);
+      const loaded: DatabaseSchema = {
         ...DEFAULT_DB,
         ...raw,
         settings: restoreSettings(raw.settings),
-        stats: {
-          ...DEFAULT_STATS,
-          ...(raw.stats || {}),
-          hourlyCounts:
-            Array.isArray(raw.stats?.hourlyCounts) && raw.stats.hourlyCounts.length === 24
-              ? raw.stats.hourlyCounts
-              : new Array(24).fill(0),
-        },
+        localTracks: Array.isArray(raw.localTracks) ? raw.localTracks : [],
+        likedSongs: Array.isArray(raw.likedSongs) ? raw.likedSongs : [],
+        playlists: Array.isArray(raw.playlists) ? raw.playlists : [],
+        history: Array.isArray(raw.history) ? raw.history : [],
+        stats: applyStats(raw.stats),
         youtubeAuth: {
           ...DEFAULT_DB.youtubeAuth,
           ...(raw.youtubeAuth || {}),
@@ -590,17 +710,22 @@ export function getDb(): DatabaseSchema {
         lyricsAlignments:
           raw.lyricsAlignments && typeof raw.lyricsAlignments === 'object'
             ? raw.lyricsAlignments
-            : hydrateAlignmentsFromSqlite(getSqlitePath()),
+            : {},
         queueState: {
           ...DEFAULT_DB.queueState,
           ...(raw.queueState || {}),
         },
       };
-      const loaded = dbCache!;
-      const normalizedLiked = normalizeLikedTracks(loaded.likedSongs);
-      if (hasLikedChanges(loaded.likedSongs, normalizedLiked)) {
+      dbCache = loaded;
+      if (hasLegacyHeavy) {
+        const normalizedLiked = normalizeLikedTracks(loaded.likedSongs);
         loaded.likedSongs = normalizedLiked;
-        scheduleSaveDb(250, true);
+        heavyHydrated = true;
+        loadedSections.add('library');
+        loadedSections.add('history');
+        loadedSections.add('alignments');
+        loadedSections.add('lean');
+        scheduleSaveDb(250, true, ALL_WRITE_SECTIONS);
       }
       return loaded;
     }
@@ -608,11 +733,156 @@ export function getDb(): DatabaseSchema {
     console.warn('[DB] Failed to read state JSON, using defaults:', err);
   }
   dbCache = JSON.parse(JSON.stringify(DEFAULT_DB));
-  const sqliteAlignments = hydrateAlignmentsFromSqlite(getSqlitePath());
-  if (Object.keys(sqliteAlignments).length > 0) {
-    dbCache!.lyricsAlignments = sqliteAlignments;
-  }
+  dbCache!.settings = restoreSettings(dbCache!.settings);
   return dbCache!;
+}
+
+export function ensureHeavyStateLoadedSync(): DatabaseSchema {
+  const db = getDb();
+  if (heavyHydrated) return db;
+
+  if (!loadedSections.has('library') && !dirtySections.has('library')) {
+    try {
+      const lib = readJsonWithTmpRecoverySync(
+        getLibraryJsonPath(),
+        (candidate) => Boolean(candidate && typeof candidate === 'object' && Array.isArray(candidate.likedSongs)),
+      );
+      if (lib) {
+        db.localTracks = Array.isArray(lib.localTracks) ? lib.localTracks : [];
+        db.likedSongs = Array.isArray(lib.likedSongs) ? lib.likedSongs : [];
+        db.playlists = Array.isArray(lib.playlists) ? lib.playlists : [];
+        const normalizedLiked = normalizeLikedTracks(db.likedSongs);
+        if (hasLikedChanges(db.likedSongs, normalizedLiked)) {
+          db.likedSongs = normalizedLiked;
+          scheduleSaveDb(250, true, ['library']);
+        }
+      }
+    } catch (err) {
+      console.warn('[DB] Failed to read library sidecar:', err);
+    }
+    loadedSections.add('library');
+  }
+
+  if (!loadedSections.has('history') && !dirtySections.has('history')) {
+    try {
+      const hist = readJsonWithTmpRecoverySync(
+        getHistoryJsonPath(),
+        (candidate) => Boolean(candidate && typeof candidate === 'object' && (Array.isArray(candidate.history) || candidate.stats)),
+      );
+      if (hist) {
+        db.history = Array.isArray(hist.history) ? hist.history : [];
+        db.stats = applyStats(hist.stats);
+      }
+    } catch (err) {
+      console.warn('[DB] Failed to read history sidecar:', err);
+    }
+    loadedSections.add('history');
+  }
+
+  if (!loadedSections.has('alignments') && !dirtySections.has('alignments')) {
+    const alignmentsPath = getAlignmentsJsonPath();
+    let loadedFromFile = false;
+    if (fs.existsSync(alignmentsPath) || fs.existsSync(alignmentsPath + '.tmp')) {
+      try {
+        const align = readJsonWithTmpRecoverySync(
+          alignmentsPath,
+          (candidate) => Boolean(candidate && typeof candidate === 'object' && candidate.lyricsAlignments && typeof candidate.lyricsAlignments === 'object'),
+        );
+        if (align && align.lyricsAlignments && typeof align.lyricsAlignments === 'object') {
+          db.lyricsAlignments = align.lyricsAlignments;
+          loadedFromFile = true;
+        }
+      } catch (err) {
+        console.warn('[DB] Failed to read alignments sidecar:', err);
+      }
+    }
+    if (!loadedFromFile) {
+      const sqliteAlignments = hydrateAlignmentsFromSqlite(getSqlitePath());
+      if (Object.keys(sqliteAlignments).length > 0) {
+        db.lyricsAlignments = sqliteAlignments;
+      }
+    }
+    loadedSections.add('alignments');
+  }
+
+  heavyHydrated = true;
+  return db;
+}
+
+export async function hydrateHeavyStateAsync(): Promise<ReturnType<typeof publicState>> {
+  getDb();
+  if (heavyHydrated) return publicState();
+  if (heavyHydrationPromise) return heavyHydrationPromise;
+
+  heavyHydrationPromise = (async () => {
+    const db = getDb();
+    const alignmentsPath = getAlignmentsJsonPath();
+    const [lib, hist, align] = await Promise.all([
+      loadedSections.has('library') || dirtySections.has('library')
+        ? Promise.resolve(null)
+        : readJsonWithTmpRecoveryAsync(
+            getLibraryJsonPath(),
+            (candidate) => Boolean(candidate && typeof candidate === 'object' && Array.isArray(candidate.likedSongs)),
+          ),
+      loadedSections.has('history') || dirtySections.has('history')
+        ? Promise.resolve(null)
+        : readJsonWithTmpRecoveryAsync(
+            getHistoryJsonPath(),
+            (candidate) => Boolean(candidate && typeof candidate === 'object' && (Array.isArray(candidate.history) || candidate.stats)),
+          ),
+      loadedSections.has('alignments') || dirtySections.has('alignments')
+        ? Promise.resolve(null)
+        : readJsonWithTmpRecoveryAsync(
+            alignmentsPath,
+            (candidate) => Boolean(candidate && typeof candidate === 'object' && candidate.lyricsAlignments && typeof candidate.lyricsAlignments === 'object'),
+          ),
+    ]);
+
+    if (!loadedSections.has('library') && !dirtySections.has('library')) {
+      if (lib) {
+        db.localTracks = Array.isArray(lib.localTracks) ? lib.localTracks : [];
+        db.likedSongs = Array.isArray(lib.likedSongs) ? lib.likedSongs : [];
+        db.playlists = Array.isArray(lib.playlists) ? lib.playlists : [];
+        const normalizedLiked = normalizeLikedTracks(db.likedSongs);
+        if (hasLikedChanges(db.likedSongs, normalizedLiked)) {
+          db.likedSongs = normalizedLiked;
+          scheduleSaveDb(250, true, ['library']);
+        }
+      }
+      loadedSections.add('library');
+    }
+
+    if (!loadedSections.has('history') && !dirtySections.has('history')) {
+      if (hist) {
+        db.history = Array.isArray(hist.history) ? hist.history : [];
+        db.stats = applyStats(hist.stats);
+      }
+      loadedSections.add('history');
+    }
+
+    if (!loadedSections.has('alignments') && !dirtySections.has('alignments')) {
+      if (align && align.lyricsAlignments && typeof align.lyricsAlignments === 'object') {
+        db.lyricsAlignments = align.lyricsAlignments;
+      } else if (!fs.existsSync(alignmentsPath)) {
+        const sqliteAlignments = hydrateAlignmentsFromSqlite(getSqlitePath());
+        if (Object.keys(sqliteAlignments).length > 0) {
+          db.lyricsAlignments = sqliteAlignments;
+        }
+      }
+      loadedSections.add('alignments');
+    }
+
+    heavyHydrated = true;
+    return publicState();
+  })().finally(() => {
+    heavyHydrationPromise = null;
+  });
+
+  return heavyHydrationPromise;
+}
+
+export function getPublicState() {
+  return publicState();
 }
 
 let writer: Worker | undefined;
@@ -658,10 +928,26 @@ async function drainWrites() {
   active = undefined;
 }
 
-function persistDb(updateSqlite: boolean): void {
+function persistDb(updateSqlite: boolean, sections?: WriteSection[]): void {
   if (!dbCache) return;
+  const targetSections = new Set<WriteSection>(pending?.sections ?? []);
+  if (sections && sections.length > 0) {
+    for (const section of sections) targetSections.add(section);
+  } else if (heavyHydrated) {
+    for (const section of ALL_WRITE_SECTIONS) targetSections.add(section);
+  } else {
+    targetSections.add('lean');
+    for (const section of dirtySections) targetSections.add(section);
+  }
+  dirtySections.clear();
   // Keep at most one snapshot in flight. A newer save subsumes all queued mutations.
-  pending = { revision: ++revision, dir: getDataDir(), db: dbCache, mirror: updateSqlite || !!pending?.mirror };
+  pending = {
+    revision: ++revision,
+    dir: getDataDir(),
+    db: dbCache,
+    mirror: updateSqlite || !!pending?.mirror,
+    sections: [...targetSections],
+  };
   active ??= drainWrites();
 }
 
@@ -670,21 +956,28 @@ export async function flushDb(): Promise<void> {
   while (active) await active;
 }
 
-export function saveDbImmediate(): void {
+export function saveDbImmediate(sections?: WriteSection[], updateSqlite = true): void {
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = null;
+  const shouldUpdateSqlite = updateSqlite || sqliteSavePending;
   sqliteSavePending = false;
-  persistDb(true);
+  persistDb(shouldUpdateSqlite, sections);
 }
 
-function scheduleSaveDb(delayMs: number, updateSqlite = true): void {
+function scheduleSaveDb(
+  delayMs: number,
+  updateSqlite = false,
+  sections: WriteSection[] = ['lean'],
+): void {
+  for (const section of sections) dirtySections.add(section);
   sqliteSavePending ||= updateSqlite;
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = setTimeout(() => {
     saveDebounceTimer = null;
     const shouldUpdateSqlite = sqliteSavePending;
     sqliteSavePending = false;
-    persistDb(shouldUpdateSqlite);
+    const queuedSections = [...dirtySections];
+    persistDb(shouldUpdateSqlite, queuedSections.length ? queuedSections : ['lean']);
   }, delayMs);
 }
 
@@ -694,7 +987,7 @@ export function pinMix(id: string, tracks: string[]): void {
   const db = getDb();
   db.pinnedMixes = { ...db.pinnedMixes, [id]: [...new Set(tracks)] };
   if (!tracks.length) delete db.pinnedMixes[id];
-  scheduleSaveDb(200, false);
+  scheduleSaveDb(200, false, ['lean']);
 }
 
 export function updateSettings(partial: Partial<AppSettings>): AppSettings {
@@ -714,8 +1007,17 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     enabledSources: partial.enabledSources
       ? { ...db.settings.enabledSources, ...partial.enabledSources }
       : db.settings.enabledSources,
+    localHotkeys: partial.localHotkeys
+      ? mergeLocalHotkeys({ ...db.settings.localHotkeys, ...partial.localHotkeys })
+      : db.settings.localHotkeys,
+    globalHotkeys: partial.globalHotkeys
+      ? mergeGlobalHotkeys({ ...db.settings.globalHotkeys, ...partial.globalHotkeys })
+      : db.settings.globalHotkeys,
   };
-  scheduleSaveDb(120);
+  if (partial.globalHotkeys !== undefined) {
+    globalHotkeysChangedHook?.();
+  }
+  scheduleSaveDb(120, false, ['lean']);
   return db.settings;
 }
 
@@ -778,7 +1080,7 @@ function hasLikedChanges(before: readonly PersistedTrack[], after: readonly Pers
 }
 
 export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = false): PersistedTrack[] {
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   const now = Date.now();
   const previous = new Map(db.likedSongs.map((track) => [likedTrackKey(track), track]));
 
@@ -827,30 +1129,29 @@ export function upsertLikedSongsBatch(tracks: PersistedTrack[], replaceAll = fal
       db.likedSongs = normalizeLikedTracks(Array.from(merged.values()), previous, now);
     }
   }
-  saveDbImmediate();
+  scheduleSaveDb(1200, true, ['library']);
   return db.likedSongs;
 }
 
 export function toggleLikeSong(track: PersistedTrack): { liked: boolean; likedSongs: PersistedTrack[] } {
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   const idx = db.likedSongs.findIndex((t) => t.id === track.id && t.source === track.source);
   const fallbackIdx = idx >= 0 ? idx : db.likedSongs.findIndex((t) => t.id === track.id);
   if (fallbackIdx >= 0) {
     db.likedSongs.splice(fallbackIdx, 1);
-    saveDbImmediate();
+    scheduleSaveDb(400, true, ['library']);
     return { liked: false, likedSongs: db.likedSongs };
   }
   const now = Date.now();
   const nextTrack: PersistedTrack = { ...track, addedAt: now, likedAt: now };
   delete nextTrack.timestampEstimated;
-  delete nextTrack.timestampEstimated;
   db.likedSongs = sortLikedByAddedAt([nextTrack, ...db.likedSongs]);
-  saveDbImmediate();
+  scheduleSaveDb(400, true, ['library']);
   return { liked: true, likedSongs: db.likedSongs };
 }
 
 export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: number): ListeningStats {
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   const sec = Math.max(0, Math.round(secondsListened ?? (track.duration > 0 ? Math.min(track.duration, 180) : 30)));
   const now = new Date();
   const dayKey = now.toISOString().slice(0, 10);
@@ -874,7 +1175,7 @@ export function recordTrackPlayStats(track: PersistedTrack, secondsListened?: nu
     lastPlayedAt: Date.now(),
   };
 
-  scheduleSaveDb(500, false);
+  scheduleSaveDb(500, false, ['history']);
   return db.stats;
 }
 
@@ -884,7 +1185,7 @@ export function addRecognitionHistory(item: RecognitionHistoryItem): Recognition
     item,
     ...db.recognitionHistory.filter((x) => !(x.title === item.title && x.artist === item.artist)),
   ].slice(0, 100);
-  saveDbImmediate();
+  saveDbImmediate(['lean'], false);
   return db.recognitionHistory;
 }
 
@@ -893,14 +1194,14 @@ export const saveDb = saveDbImmediate;
 
 export function getLyricsAlignment(trackId: string): LyricsAlignmentRecord | null {
   if (!trackId) return null;
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   return db.lyricsAlignments?.[trackId] ?? null;
 }
 
 export function saveLyricsAlignment(
   record: Omit<LyricsAlignmentRecord, 'updatedAt'> & { updatedAt?: number },
 ): LyricsAlignmentRecord {
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   if (!db.lyricsAlignments) db.lyricsAlignments = {};
   const normalized: LyricsAlignmentRecord = {
     trackId: record.trackId,
@@ -912,16 +1213,16 @@ export function saveLyricsAlignment(
     updatedAt: record.updatedAt ?? Date.now(),
   };
   db.lyricsAlignments[record.trackId] = normalized;
-  saveDbImmediate();
+  scheduleSaveDb(1500, true, ['alignments']);
   return normalized;
 }
 
 export function deleteLyricsAlignment(trackId: string): boolean {
   if (!trackId) return false;
-  const db = getDb();
+  const db = ensureHeavyStateLoadedSync();
   if (!db.lyricsAlignments || !(trackId in db.lyricsAlignments)) return false;
   delete db.lyricsAlignments[trackId];
-  saveDbImmediate();
+  scheduleSaveDb(1500, true, ['alignments']);
   return true;
 }
 
@@ -1047,6 +1348,10 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
     return publicState();
   });
 
+  ipcMain.handle('db:getHydratedState', async () => {
+    return hydrateHeavyStateAsync();
+  });
+
   ipcMain.handle('db:updateSettings', (_e, partial: Partial<AppSettings>) => {
     if (!isPlainObject(partial)) return publicSettings(getDb().settings);
     const { musicCredentials: _ignored, ...safePartial } = partial;
@@ -1062,22 +1367,22 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       queueIndex: queueState.queueIndex,
       position: queueState.position,
     };
-    scheduleSaveDb(800, false);
+    scheduleSaveDb(800, false, ['lean']);
     return true;
   });
 
   ipcMain.handle('db:saveHistory', (_e, history: PersistedTrack[]) => {
-    const db = getDb();
+    const db = ensureHeavyStateLoadedSync();
     db.history = history.slice(0, 200);
-    scheduleSaveDb(500, false);
+    scheduleSaveDb(500, false, ['history']);
     return true;
   });
 
   ipcMain.handle('db:saveLocalLibrary', (_e, directories: string[], localTracks: PersistedTrack[]) => {
-    const db = getDb();
+    const db = ensureHeavyStateLoadedSync();
     db.directories = directories;
     db.localTracks = localTracks;
-    saveDbImmediate();
+    scheduleSaveDb(300, true, ['lean', 'library']);
     return true;
   });
 
@@ -1092,7 +1397,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
   });
 
   ipcMain.handle('db:savePlaylist', (_e, playlist: PersistedPlaylist) => {
-    const db = getDb();
+    const db = ensureHeavyStateLoadedSync();
     const idx = db.playlists.findIndex((p) => p.id === playlist.id);
     const existing = idx >= 0 ? db.playlists[idx] : null;
     const tracks =
@@ -1106,14 +1411,14 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
     const updated = { ...playlist, tracks, trackCount, updatedAt: Date.now() };
     if (idx >= 0) db.playlists[idx] = updated;
     else db.playlists.unshift(updated);
-    saveDbImmediate();
+    scheduleSaveDb(400, true, ['library']);
     return db.playlists;
   });
 
   ipcMain.handle('db:deletePlaylist', (_e, playlistId: string) => {
-    const db = getDb();
+    const db = ensureHeavyStateLoadedSync();
     db.playlists = db.playlists.filter((p) => p.id !== playlistId);
-    saveDbImmediate();
+    scheduleSaveDb(400, true, ['library']);
     return db.playlists;
   });
 
@@ -1126,7 +1431,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
     } else {
       db.blockedArtists.push(norm);
     }
-    saveDbImmediate();
+    saveDbImmediate(['lean'], false);
     return db.blockedArtists;
   });
 
@@ -1135,11 +1440,11 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
   });
 
   ipcMain.handle('db:getStats', () => {
-    return getDb().stats;
+    return ensureHeavyStateLoadedSync().stats;
   });
 
   ipcMain.handle('db:resetStats', () => {
-    const db = getDb();
+    const db = ensureHeavyStateLoadedSync();
     db.stats = {
       totalPlays: 0,
       totalSeconds: 0,
@@ -1147,7 +1452,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       dailyMinutes: {},
       hourlyCounts: new Array(24).fill(0),
     };
-    saveDbImmediate();
+    saveDbImmediate(['history'], false);
     return db.stats;
   });
 
@@ -1170,6 +1475,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
   });
 
   ipcMain.handle('db:exportBackup', async () => {
+    ensureHeavyStateLoadedSync();
     const result = await dialog.showSaveDialog({
       title: 'Export ArchiveTune Backup',
       defaultPath: `archivetune-backup-${new Date().toISOString().slice(0, 10)}.json`,
@@ -1197,7 +1503,7 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
       if (!validation.ok) {
         return { ok: false, error: validation.error };
       }
-      const cur = getDb();
+      const cur = ensureHeavyStateLoadedSync();
       dbCache = {
         ...cur,
         ...validation.data,
@@ -1205,7 +1511,12 @@ export function setupDatabaseIPC(onTrackLiked?: (track: PersistedTrack) => void)
         youtubeAuth: cur.youtubeAuth,
         soundcloudAuth: cur.soundcloudAuth,
       };
-      saveDbImmediate();
+      heavyHydrated = true;
+      loadedSections.add('library');
+      loadedSections.add('history');
+      loadedSections.add('alignments');
+      loadedSections.add('lean');
+      saveDbImmediate(ALL_WRITE_SECTIONS, true);
       return { ok: true, state: publicState() };
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Import failed' };

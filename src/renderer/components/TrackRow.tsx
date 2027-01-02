@@ -3,6 +3,7 @@ import { Play, Pause, Loader2, Music, Plus, Heart, MoreVertical } from 'lucide-r
 import { usePlayerStore, useUIStore } from '../store';
 import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { usePlayer } from '../lib/usePlayer';
+import { SmartImage } from './SmartImage';
 import type { Track } from '../types/electron';
 
 function formatDuration(s: number): string {
@@ -109,13 +110,18 @@ export default React.memo(function TrackRow({ track, index = 0, showIndex = fals
       </div>
 
       <div className="w-10 h-10 rounded-lg overflow-hidden bg-surface-container-high flex-shrink-0">
-        {track.thumbnail ? (
-          <img loading="lazy" decoding="async" src={track.thumbnail} alt={track.title} className="w-full h-full object-cover" />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
-            <Music size={16} aria-hidden="true" />
-          </div>
-        )}
+        <SmartImage
+          src={track.thumbnail}
+          alt={track.title}
+          sizeHint={96}
+          wrapperClassName="w-full h-full"
+          className="w-full h-full object-cover"
+          fallback={
+            <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+              <Music size={16} aria-hidden="true" />
+            </div>
+          }
+        />
       </div>
 
       <div className="flex-1 min-w-0">

@@ -22,7 +22,13 @@ test('ReplayGain uses a static gain and guards sample-only peaks', () => {
   const af = normalizationFilter({ track: { replayGainDb: 5, samplePeak: 1 } });
   assert.match(af, /volume=-1dB.*alimiter/);
   assert.doesNotMatch(af, /dynaudnorm/);
-  assert.match(normalizationFilter(), /dynaudnorm/);
+  assert.equal(normalizationFilter(), '');
+  assert.match(normalizationFilter(undefined, { dynamicNormalization: true }), /dynaudnorm/);
+  assert.equal(normalizationFilter({ album: { lufs: -21 }, track: { lufs: -14, truePeakDb: -10 } }, { mode: 'track', targetLoudnessLufs: -16 }), 'lavfi=[volume=-2dB]');
+  assert.equal(normalizationFilter({ album: { lufs: -21, truePeakDb: -10 }, track: { lufs: -14 } }, { mode: 'album', targetLoudnessLufs: -16, preampDb: 1.5 }), 'lavfi=[volume=6.5dB]');
+  assert.match(normalizationFilter({ track: { lufs: -14 } }, { mode: 'track', targetLoudnessLufs: -16 }), /volume=-2dB.*alimiter/);
+  assert.equal(normalizationFilter({ track: { lufs: -14 } }, { mode: 'off' }), '');
+  assert.match(normalizationFilter(undefined, { fallbackGainDb: -3 }), /volume=-3dB/);
 });
 
 test('gapless preserves the complete outgoing tail and the incoming lead-in', () => {

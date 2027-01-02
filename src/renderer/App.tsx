@@ -21,6 +21,7 @@ import {
 } from './store';
 import { useConnectStore } from './store/connectStore';
 import { usePlayerEvents } from './lib/usePlayer';
+import { matchesHotkey, mergeLocalHotkeys } from '../shared/hotkeys';
 
 // Lazy-loaded secondary routes (kept out of the initial boot chunk)
 const ExplorePage = lazy(() => import('./pages/ExplorePage'));
@@ -170,7 +171,10 @@ function AppContent() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const store = usePlayerStore.getState();
+      if (!store.keyboardShortcutsEnabled) return;
+      const hotkeys = mergeLocalHotkeys(store.localHotkeys);
+      if (matchesHotkey(e, hotkeys.commandPalette)) {
         e.preventDefault();
         setShowQuickSearch(!useUIStore.getState().showQuickSearch);
       }

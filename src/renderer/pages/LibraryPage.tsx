@@ -1,4 +1,5 @@
 import LibraryHealth from '../components/LibraryHealth';
+import { SmartImage } from '../components/SmartImage';
 import StyledSelect from '../components/StyledSelect';
 import { useShallow } from 'zustand/react/shallow';
 import { formatCount, trackCount } from '../lib/interfaceText';
@@ -1004,11 +1005,14 @@ export default function LibraryPage() {
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-12 h-12 rounded-xl bg-surface-container-highest overflow-hidden shrink-0 flex items-center justify-center">
-                      {pl.thumbnail ? (
-                        <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <ListMusic size={20} className="text-primary" />
-                      )}
+                      <SmartImage
+                        src={pl.thumbnail}
+                        alt=""
+                        sizeHint={96}
+                        wrapperClassName="w-full h-full"
+                        className="w-full h-full object-cover"
+                        fallback={<ListMusic size={20} className="text-primary" />}
+                      />
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-on-surface truncate">{pl.name}</p>
@@ -1216,13 +1220,14 @@ export default function LibraryPage() {
                         className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                       >
                         <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                          {pl.thumbnail ? (
-                            <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <ListMusic size={28} className="text-on-surface-variant/60" />
-                            </div>
-                          )}
+                          <SmartImage
+                            src={pl.thumbnail}
+                            alt=""
+                            sizeHint={256}
+                            wrapperClassName="w-full h-full"
+                            className="w-full h-full object-cover"
+                            fallback={<ListMusic size={28} className="text-on-surface-variant/60" />}
+                          />
                         </div>
                         <p className="text-xs font-bold text-on-surface truncate">{pl.name}</p>
                         <p className="text-[11px] text-on-surface-variant">{trackCount(pl.trackCount || 0)}</p>
@@ -1247,11 +1252,14 @@ export default function LibraryPage() {
                         className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                       >
                         <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest flex items-center justify-center">
-                          {alb.thumbnail ? (
-                            <img src={alb.thumbnail} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <AlbumIcon size={24} className="text-on-surface-variant" />
-                          )}
+                          <SmartImage
+                            src={alb.thumbnail}
+                            alt=""
+                            sizeHint={256}
+                            wrapperClassName="w-full h-full"
+                            className="w-full h-full object-cover"
+                            fallback={<AlbumIcon size={24} className="text-on-surface-variant" />}
+                          />
                         </div>
                         <p className="text-xs font-bold text-on-surface truncate">{alb.title}</p>
                         <p className="text-[11px] text-on-surface-variant truncate">{alb.artist}</p>
@@ -1275,11 +1283,14 @@ export default function LibraryPage() {
                       className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       <div className="w-16 h-16 mx-auto rounded-full overflow-hidden bg-surface-container-highest flex items-center justify-center">
-                        {art.thumbnail ? (
-                          <img src={art.thumbnail} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <User size={22} />
-                        )}
+                        <SmartImage
+                          src={art.thumbnail}
+                          alt=""
+                          sizeHint={128}
+                          wrapperClassName="w-full h-full rounded-full"
+                          className="w-full h-full object-cover"
+                          fallback={<User size={22} />}
+                        />
                       </div>
                       <p className="text-xs font-bold text-on-surface truncate">{art.name}</p>
                     </button>
@@ -1385,13 +1396,14 @@ export default function LibraryPage() {
                         className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                       >
                         <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                          {pl.thumbnail ? (
-                            <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <ListMusic size={28} className="text-on-surface-variant/60" />
-                            </div>
-                          )}
+                          <SmartImage
+                            src={pl.thumbnail}
+                            alt=""
+                            sizeHint={256}
+                            wrapperClassName="w-full h-full"
+                            className="w-full h-full object-cover"
+                            fallback={<ListMusic size={28} className="text-on-surface-variant/60" />}
+                          />
                         </div>
                         <p className="text-xs font-bold text-on-surface truncate">{pl.title}</p>
                         {pl.subtitle && <p className="text-[11px] text-on-surface-variant truncate">{pl.subtitle}</p>}
@@ -1415,11 +1427,14 @@ export default function LibraryPage() {
                       className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-center space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     >
                       <div className="w-16 h-16 mx-auto rounded-full overflow-hidden bg-surface-container-highest flex items-center justify-center">
-                        {sub.thumbnail ? (
-                          <img src={sub.thumbnail} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <User size={22} />
-                        )}
+                        <SmartImage
+                          src={sub.thumbnail}
+                          alt=""
+                          sizeHint={128}
+                          wrapperClassName="w-full h-full rounded-full"
+                          className="w-full h-full object-cover"
+                          fallback={<User size={22} />}
+                        />
                       </div>
                       <p className="text-xs font-bold text-on-surface truncate">{sub.name}</p>
                     </button>
@@ -1517,13 +1532,14 @@ export default function LibraryPage() {
                     className="p-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-left space-y-2 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-surface-container-highest">
-                      {pl.thumbnail ? (
-                        <img src={pl.thumbnail} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <Cloud size={28} className="text-orange-400/70" />
-                        </div>
-                      )}
+                      <SmartImage
+                        src={pl.thumbnail}
+                        alt=""
+                        sizeHint={256}
+                        wrapperClassName="w-full h-full"
+                        className="w-full h-full object-cover"
+                        fallback={<Cloud size={28} className="text-orange-400/70" />}
+                      />
                     </div>
                     <p className="text-xs font-bold text-on-surface truncate">{pl.title || pl.name}</p>
                   </button>

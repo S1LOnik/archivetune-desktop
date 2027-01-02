@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Play, Download, Plus, Tag, ListMusic, Loader2 } from 'lucide-react';
 import TrackRow from '../components/TrackRow';
+import { SmartImage } from '../components/SmartImage';
 import { usePlayer } from '../lib/usePlayer';
 import { usePlayerStore, useUIStore } from '../store';
 import type { Track, PlaylistItem } from '../types/electron';
@@ -120,13 +121,19 @@ export default function PlaylistDetailPage() {
 
       <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-end bg-surface-container/[0.68] border border-[var(--glass-edge)] rounded-[14px] p-6">
         <div className="w-40 h-40 rounded-2xl overflow-hidden bg-surface-container-high shadow-xl flex-shrink-0 border border-[var(--glass-edge)]">
-          {thumbnail ? (
-            <img src={thumbnail} alt={title} className="w-full h-full object-cover" />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-primary">
-              <ListMusic size={40} aria-hidden="true" />
-            </div>
-          )}
+          <SmartImage
+            src={thumbnail}
+            alt={title}
+            eager
+            sizeHint={384}
+            wrapperClassName="w-full h-full"
+            className="w-full h-full object-cover"
+            fallback={
+              <div className="w-full h-full flex items-center justify-center text-primary">
+                <ListMusic size={40} aria-hidden="true" />
+              </div>
+            }
+          />
         </div>
         <div className="space-y-2 flex-1 min-w-0">
           <span className="text-[11px] font-bold uppercase tracking-widest text-primary">

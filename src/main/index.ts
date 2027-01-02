@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { version } from '../../package.json';
 import { relaunchUpdatedTarball, setupDesktopUpdater } from './desktopUpdater';
-import { setupDatabaseIPC, getDb, flushDb, saveDbImmediate } from './db';
+import { setupDatabaseIPC, getDb, flushDb, saveDbImmediate, setGlobalHotkeysChangedHook, hydrateHeavyStateAsync } from './db';
 import { setupPlayerIPC, playerInstance } from './player';
 import { cleanupStaleMpvSockets, unlinkPidSockets } from './processCleanup';
 import { shutdownNativeSpotify } from './spotifyNative';
@@ -393,7 +393,16 @@ app.whenReady().then(async () => {
   if (mainWindow) {
     desktopIntegration.init(mainWindow);
     desktopIntegration.setupIPC();
+    setGlobalHotkeysChangedHook(() => desktopIntegration.refreshGlobalShortcuts());
   }
+
+  void hydrateHeavyStateAsync()
+    .then((state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('db:hydrated', state);
+      }
+    })
+    .catch(() => {});
 
   // ArchiveTune Connect & Unified Listening Stats
   const userDataDir = app.getPath('userData');

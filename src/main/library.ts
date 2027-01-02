@@ -23,6 +23,7 @@ const AUDIO_EXTENSIONS = new Set([
 ]);
 
 import { readLevels } from './automix';
+import { resizeArtworkBuffer } from './artwork';
 
 export interface TrackMeta {
   levels?: import('./db').TrackLevels;
@@ -100,15 +101,16 @@ async function getMetadata(filePath: string): Promise<TrackMeta> {
     if (pic && pic.data && pic.data.length > 0) {
       const cacheDir = getArtworkCacheDir();
       const picHash = crypto.createHash('md5').update(pic.data).digest('hex');
-      const imgExt = pic.format?.includes('png') ? 'png' : 'jpg';
-      const imgPath = path.join(cacheDir, `${picHash}.${imgExt}`);
+      const imgPath = path.join(cacheDir, `${picHash}-512.jpg`);
       try {
         await writeCover(imgPath, async () => {
-          if ((await fs.stat(imgPath).catch(() => null))?.size === pic.data.length) return;
+          const existing = await fs.stat(imgPath).catch(() => null);
+          if (existing && existing.size > 0) return;
           await fs.mkdir(cacheDir, { recursive: true });
+          const resized = resizeArtworkBuffer(Buffer.from(pic.data), 512, 'jpeg', 85);
           const temp = imgPath + '.tmp';
           try {
-            await fs.writeFile(temp, pic.data);
+            await fs.writeFile(temp, resized);
             await fs.rename(temp, imgPath);
           } finally {
             await fs.rm(temp, { force: true });

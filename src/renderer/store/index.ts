@@ -10,6 +10,14 @@ import {
 } from '../../shared/themeColorSource';
 import { create } from 'zustand';
 import { DEFAULT_LYRICS_GITHUB_REPO } from '../../shared/lyricsArchiveConfig';
+import {
+  DEFAULT_GLOBAL_HOTKEYS,
+  DEFAULT_LOCAL_HOTKEYS,
+  mergeGlobalHotkeys,
+  mergeLocalHotkeys,
+  type GlobalHotkeysMap,
+  type LocalHotkeysMap,
+} from '../../shared/hotkeys';
 import type {
   Track,
   PlaylistItem,
@@ -102,12 +110,20 @@ interface PlayerState {
   pitchSemitones: number;
   bitPerfect: boolean;
   normalization: boolean;
+  replayGainMode: 'off' | 'track' | 'album';
+  targetLoudnessLufs: number;
+  replayGainPreampDb: number;
+  replayGainFallbackGainDb: number;
+  replayGainPreventClipping: boolean;
+  dynamicNormalization: boolean;
   audioCompressor: boolean;
   exponentialVolume: boolean;
   bassBoost: number;
   stereoWidener: number;
   silenceSkip: boolean;
   keyboardShortcutsEnabled: boolean;
+  localHotkeys: LocalHotkeysMap;
+  globalHotkeys: GlobalHotkeysMap;
   audioDevice: string;
   crossfade: number;
   audioQualityMode: AppSettings['audioQualityMode'];
@@ -282,7 +298,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   sponsorBlockEnabled: true,
   sponsorBlockCategories: ['sponsor', 'intro', 'outro', 'selfpromo', 'music_offtopic'],
   aiContentFilter: false,
+  replayGainMode: 'track',
+  targetLoudnessLufs: -14,
+  replayGainPreampDb: 0,
+  replayGainFallbackGainDb: 0,
+  replayGainPreventClipping: true,
+  dynamicNormalization: false,
   keyboardShortcutsEnabled: true,
+  localHotkeys: { ...DEFAULT_LOCAL_HOTKEYS },
+  globalHotkeys: { ...DEFAULT_GLOBAL_HOTKEYS },
 
   setCurrentTrack: (track) => {
     set({
@@ -1629,6 +1653,12 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       shuffle: s.shuffle ?? false,
       bitPerfect: s.bitPerfect ?? false,
       normalization: s.normalization ?? false,
+      replayGainMode: s.replayGainMode ?? 'track',
+      targetLoudnessLufs: s.targetLoudnessLufs ?? -14,
+      replayGainPreampDb: s.replayGainPreampDb ?? 0,
+      replayGainFallbackGainDb: s.replayGainFallbackGainDb ?? 0,
+      replayGainPreventClipping: s.replayGainPreventClipping ?? true,
+      dynamicNormalization: s.dynamicNormalization ?? false,
       audioCompressor: s.audioCompressor ?? false,
       exponentialVolume: s.exponentialVolume ?? true,
       bassBoost: s.bassBoost ?? 0,
@@ -1681,6 +1711,8 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       ],
       aiContentFilter: s.aiContentFilter ?? false,
       keyboardShortcutsEnabled: s.keyboardShortcutsEnabled ?? true,
+      localHotkeys: mergeLocalHotkeys(s.localHotkeys),
+      globalHotkeys: mergeGlobalHotkeys(s.globalHotkeys),
       likedSongs: db.likedSongs ?? [],
       playlists: db.playlists ?? [],
       history: db.history ?? [],
@@ -1696,6 +1728,29 @@ export async function hydrateStoresFromDatabase(): Promise<void> {
       directories: db.directories ?? [],
       tracks: db.localTracks ?? [],
     });
+
+    let heavyApplied = false;
+    const applyHydrated = (hydratedState: any) => {
+      if (!hydratedState || heavyApplied) return;
+      heavyApplied = true;
+      usePlayerStore.setState({
+        likedSongs: Array.isArray(hydratedState.likedSongs) ? hydratedState.likedSongs : [],
+        playlists: Array.isArray(hydratedState.playlists) ? hydratedState.playlists : [],
+        history: Array.isArray(hydratedState.history) ? hydratedState.history : [],
+      });
+      useLibraryStore.setState({
+        tracks: Array.isArray(hydratedState.localTracks) ? hydratedState.localTracks : [],
+      });
+    };
+
+    const unsubscribeHydrated = window.electronAPI.db.onHydrated?.((hydratedState) => {
+      applyHydrated(hydratedState);
+      unsubscribeHydrated?.();
+    });
+    void window.electronAPI.db.getHydratedState?.().then((hydratedState) => {
+      applyHydrated(hydratedState);
+      unsubscribeHydrated?.();
+    }).catch(() => {});
 
     await useAccountsStore.getState().refreshAllStatuses();
   } catch (err) {

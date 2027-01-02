@@ -3,6 +3,7 @@ import { Loader2, Music2, Play } from 'lucide-react';
 import { usePlayerStore, type Track } from '../store';
 import { openTrackContextMenu } from '../lib/trackContextMenu';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
+import { SmartImage } from './SmartImage';
 import { useCardGlowStyle } from '../lib/color';
 import {
   createRafSelectionTracker,
@@ -61,19 +62,20 @@ const FeaturedCard = React.memo(function FeaturedCard({
       }}
       className="featured-track"
     >
-      {track.thumbnail ? (
-        <img
-          src={track.thumbnail}
-          alt=""
-          draggable={false}
-          decoding="async"
-          loading="eager"
-        />
-      ) : (
-        <span className="featured-placeholder">
-          <Music2 size={36} />
-        </span>
-      )}
+      <SmartImage
+        src={track.thumbnail}
+        alt=""
+        eager
+        sizeHint={384}
+        draggable={false}
+        wrapperClassName="absolute inset-0 w-full h-full"
+        className="w-full h-full object-cover"
+        fallback={
+          <span className="featured-placeholder">
+            <Music2 size={36} />
+          </span>
+        }
+      />
       <span className="featured-shade" />
 
       {/* Visible source badge with moderate frosted glass */}

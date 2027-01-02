@@ -28,6 +28,7 @@ import type {
   WsLiveSyncUpdateMessage,
 } from '../../shared/connectProtocol';
 import type { Track, AudioSourceId } from '../types/electron';
+import { isEditableTarget, matchesHotkey, mergeLocalHotkeys } from '../../shared/hotkeys';
 
 export interface PlayTrackOptions {
   startPositionSec?: number;
@@ -1034,12 +1035,14 @@ export function usePlayerEvents() {
     });
 
     const unsubShortcut = api.onMediaShortcut((action) => {
-      const { isPlaying } = usePlayerStore.getState();
+      const state = usePlayerStore.getState();
+      const { isPlaying } = state;
       if (action === 'playPause') void (isPlaying ? pause() : resume());
       else if (action === 'play' && !isPlaying) void resume();
       else if (action === 'pause' && isPlaying) void pause();
       else if (action === 'next') void skipNext();
       else if (action === 'prev') void skipPrev();
+      else if (action === 'likeCurrent' && state.currentTrack) state.toggleLike(state.currentTrack);
     });
 
     const unsubMediaSeek = api.onMediaSeek((event) => {
@@ -1102,10 +1105,7 @@ export function usePlayerEvents() {
       const store = usePlayerStore.getState();
       if (!store.keyboardShortcutsEnabled) return;
 
-      const isEditable = Boolean(
-        target?.closest('input, textarea, select, [contenteditable="true"]')
-      );
-      if (isEditable) return;
+      if (isEditableTarget(e.target)) return;
 
       const inModal = Boolean(target?.closest('[role="dialog"], [aria-modal="true"]'));
       const isInteractive = Boolean(
@@ -1114,30 +1114,61 @@ export function usePlayerEvents() {
         )
       );
 
-      if (e.code === 'Space') {
-        if (inModal || isInteractive) return;
+      const hk = mergeLocalHotkeys(store.localHotkeys);
+      const hasMods = e.ctrlKey || e.metaKey || e.altKey;
+      const allowNav = hasMods || (!inModal && !isInteractive);
+      const allowPlain = hasMods || !inModal;
+
+      if (matchesHotkey(e, hk.playPause)) {
+        if (!allowNav) return;
         e.preventDefault();
         void (store.isPlaying ? pause() : resume());
-      } else if (e.key === 'ArrowRight' && !e.ctrlKey && !e.altKey) {
-        if (inModal || isInteractive) return;
+      } else if (matchesHotkey(e, hk.nextTrack)) {
+        if (!allowPlain) return;
+        e.preventDefault();
+        void skipNext();
+      } else if (matchesHotkey(e, hk.prevTrack)) {
+        if (!allowPlain) return;
+        e.preventDefault();
+        void skipPrev();
+      } else if (matchesHotkey(e, hk.seekForward5)) {
+        if (!allowNav) return;
         e.preventDefault();
         void seek(Math.min(store.duration || 9999, store.position + 5));
-      } else if (e.key === 'ArrowLeft' && !e.ctrlKey && !e.altKey) {
-        if (inModal || isInteractive) return;
+      } else if (matchesHotkey(e, hk.seekBack5)) {
+        if (!allowNav) return;
         e.preventDefault();
         void seek(Math.max(0, store.position - 5));
-      } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (inModal) return;
+      } else if (matchesHotkey(e, hk.seekForward10)) {
+        if (!allowPlain) return;
+        e.preventDefault();
         void seek(Math.min(store.duration || 9999, store.position + 10));
-      } else if (e.key.toLowerCase() === 'j' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (inModal) return;
+      } else if (matchesHotkey(e, hk.seekBack10)) {
+        if (!allowPlain) return;
+        e.preventDefault();
         void seek(Math.max(0, store.position - 10));
-      } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (inModal) return;
+      } else if (matchesHotkey(e, hk.mute)) {
+        if (!allowPlain) return;
+        e.preventDefault();
         void setVolume(store.volume > 0 ? 0 : 0.85);
-      } else if (e.ctrlKey && e.key.toLowerCase() === 'q') {
+      } else if (matchesHotkey(e, hk.toggleQueue)) {
         e.preventDefault();
         useUIStore.getState().toggleQueueDrawer();
+      } else if (matchesHotkey(e, hk.likeCurrent)) {
+        if (!allowPlain) return;
+        if (store.currentTrack) {
+          e.preventDefault();
+          store.toggleLike(store.currentTrack);
+        }
+      } else if (matchesHotkey(e, hk.toggleShuffle)) {
+        if (!allowPlain) return;
+        e.preventDefault();
+        store.toggleShuffle();
+      } else if (matchesHotkey(e, hk.cycleRepeat)) {
+        if (!allowPlain) return;
+        e.preventDefault();
+        const next = store.repeat === 'none' ? 'all' : store.repeat === 'all' ? 'one' : 'none';
+        store.setRepeat(next);
       }
     };
     window.addEventListener('keydown', onKeyDown);

@@ -38,7 +38,22 @@ import {
   X,
   Home,
   Layers,
+  Keyboard,
+  RotateCcw,
 } from 'lucide-react';
+import {
+  DEFAULT_GLOBAL_HOTKEYS,
+  DEFAULT_LOCAL_HOTKEYS,
+  HOTKEY_DEFINITIONS,
+  eventToCombo,
+  findHotkeyConflicts,
+  formatHotkey,
+  mergeGlobalHotkeys,
+  mergeLocalHotkeys,
+  type GlobalHotkeyAction,
+  type HotkeyAction,
+  type LocalHotkeyAction,
+} from '../../shared/hotkeys';
 import { useNavigate } from 'react-router-dom';
 import {
   useUIStore,
@@ -171,6 +186,15 @@ export default function SettingsPage() {
 
   const {
     normalization,
+    replayGainMode,
+    targetLoudnessLufs,
+    replayGainPreampDb,
+    replayGainFallbackGainDb,
+    replayGainPreventClipping,
+    dynamicNormalization,
+    keyboardShortcutsEnabled,
+    localHotkeys: rawLocalHotkeys,
+    globalHotkeys: rawGlobalHotkeys,
     audioCompressor,
     exponentialVolume,
     pitchSemitones,
@@ -218,6 +242,15 @@ export default function SettingsPage() {
     setLyricsSettings,
   } = usePlayerStore(useShallow((state) => ({
     normalization: state.normalization,
+    replayGainMode: state.replayGainMode,
+    targetLoudnessLufs: state.targetLoudnessLufs,
+    replayGainPreampDb: state.replayGainPreampDb,
+    replayGainFallbackGainDb: state.replayGainFallbackGainDb,
+    replayGainPreventClipping: state.replayGainPreventClipping,
+    dynamicNormalization: state.dynamicNormalization,
+    keyboardShortcutsEnabled: state.keyboardShortcutsEnabled,
+    localHotkeys: state.localHotkeys,
+    globalHotkeys: state.globalHotkeys,
     audioCompressor: state.audioCompressor,
     exponentialVolume: state.exponentialVolume,
     pitchSemitones: state.pitchSemitones,
@@ -297,6 +330,61 @@ export default function SettingsPage() {
       }
     });
   }, []);
+
+  const localHotkeys = useMemo(() => mergeLocalHotkeys(rawLocalHotkeys), [rawLocalHotkeys]);
+  const globalHotkeys = useMemo(() => mergeGlobalHotkeys(rawGlobalHotkeys), [rawGlobalHotkeys]);
+  const hotkeyConflicts = useMemo(
+    () => findHotkeyConflicts({ ...localHotkeys, ...globalHotkeys }),
+    [localHotkeys, globalHotkeys]
+  );
+  const [recordingHotkey, setRecordingHotkey] = useState<HotkeyAction | null>(null);
+
+  const saveHotkeyBinding = (action: HotkeyAction, scope: 'local' | 'global', combo: string) => {
+    if (scope === 'local') {
+      const next = { ...localHotkeys, [action as LocalHotkeyAction]: combo };
+      usePlayerStore.setState({ localHotkeys: next });
+      window.electronAPI?.db?.updateSettings({ localHotkeys: next });
+    } else {
+      const next = { ...globalHotkeys, [action as GlobalHotkeyAction]: combo };
+      usePlayerStore.setState({ globalHotkeys: next });
+      window.electronAPI?.db?.updateSettings({ globalHotkeys: next });
+    }
+    setRecordingHotkey(null);
+  };
+
+  const resetAllHotkeys = () => {
+    const nextLocal = { ...DEFAULT_LOCAL_HOTKEYS };
+    const nextGlobal = { ...DEFAULT_GLOBAL_HOTKEYS };
+    usePlayerStore.setState({ localHotkeys: nextLocal, globalHotkeys: nextGlobal });
+    window.electronAPI?.db?.updateSettings({ localHotkeys: nextLocal, globalHotkeys: nextGlobal });
+    setRecordingHotkey(null);
+  };
+
+  useEffect(() => {
+    if (!recordingHotkey) return;
+    const def = HOTKEY_DEFINITIONS.find((d) => d.action === recordingHotkey);
+    if (!def) {
+      setRecordingHotkey(null);
+      return;
+    }
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingHotkey(null);
+        return;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        saveHotkeyBinding(def.action, def.scope, '');
+        return;
+      }
+      const combo = eventToCombo(e);
+      if (!combo) return;
+      saveHotkeyBinding(def.action, def.scope, combo);
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => window.removeEventListener('keydown', onCapture, true);
+  }, [recordingHotkey, localHotkeys, globalHotkeys]);
 
   const updateExtSetting = (patch: Partial<typeof extSettings>) => {
     setExtSettings((prev) => ({ ...prev, ...patch }));
@@ -1631,6 +1719,134 @@ export default function SettingsPage() {
                       </button>
                     ))}
                   </div>
+
+                  {/* ReplayGain & Normalization Fine Controls */}
+                  <div className="p-4 rounded-xl bg-surface-container-high/70 border border-[var(--glass-edge)] space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-on-surface">ReplayGain &amp; Loudness Normalization</p>
+                        <p className="text-[11px] text-on-surface-variant">
+                          Apply track or album gain metadata; dynamic normalization (dynaudnorm) is opt-in only.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {(['off', 'track', 'album'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={replayGainMode === mode}
+                            onClick={() => setDspOption({ replayGainMode: mode })}
+                            className={`px-3 py-1 rounded-lg text-[11px] font-bold capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                              replayGainMode === mode
+                                ? 'bg-primary text-on-primary'
+                                : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span className="text-on-surface-variant">Target loudness</span>
+                          <span className="text-primary font-mono">{targetLoudnessLufs} LUFS</span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Target loudness in LUFS"
+                          min={-24}
+                          max={-6}
+                          step={1}
+                          value={targetLoudnessLufs}
+                          onChange={(e) => setDspOption({ targetLoudnessLufs: Number(e.target.value) })}
+                          className="w-full accent-primary cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span className="text-on-surface-variant">ReplayGain preamp</span>
+                          <span className="text-primary font-mono">
+                            {replayGainPreampDb > 0 ? `+${replayGainPreampDb}` : replayGainPreampDb} dB
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="ReplayGain preamp in dB"
+                          min={-12}
+                          max={12}
+                          step={0.5}
+                          value={replayGainPreampDb}
+                          onChange={(e) => setDspOption({ replayGainPreampDb: Number(e.target.value) })}
+                          className="w-full accent-primary cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span className="text-on-surface-variant">Untagged fallback gain</span>
+                          <span className="text-primary font-mono">
+                            {replayGainFallbackGainDb > 0 ? `+${replayGainFallbackGainDb}` : replayGainFallbackGainDb} dB
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Fallback gain for untagged tracks in dB"
+                          min={-12}
+                          max={6}
+                          step={0.5}
+                          value={replayGainFallbackGainDb}
+                          onChange={(e) => setDspOption({ replayGainFallbackGainDb: Number(e.target.value) })}
+                          className="w-full accent-primary cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={replayGainPreventClipping}
+                        onClick={() => setDspOption({ replayGainPreventClipping: !replayGainPreventClipping })}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-container hover:bg-surface-container-highest border border-[var(--glass-edge)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-on-surface">Prevent clipping</p>
+                          <p className="text-[11px] text-on-surface-variant">Cap gain using track peak / limiter</p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                            replayGainPreventClipping ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+                          }`}
+                        >
+                          {replayGainPreventClipping ? 'On' : 'Off'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={dynamicNormalization}
+                        onClick={() => setDspOption({ dynamicNormalization: !dynamicNormalization })}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-container hover:bg-surface-container-highest border border-[var(--glass-edge)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-on-surface">Dynamic normalization (dynaudnorm)</p>
+                          <p className="text-[11px] text-on-surface-variant">Real-time leveling for untagged audio</p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                            dynamicNormalization ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+                          }`}
+                        >
+                          {dynamicNormalization ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 </section>
               )}
 
@@ -2110,28 +2326,104 @@ export default function SettingsPage() {
                     </button>
                   </div>
 
-                  <div data-setting="shortcuts" className="pt-3 space-y-2">
-                    <p className="text-xs font-bold text-on-surface">Player shortcuts</p>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-on-surface-variant">
-                      {[
-                        { keys: 'Space', desc: 'Play / Pause' },
-                        { keys: 'Esc', desc: 'Minimize player / window' },
-                        { keys: '← / →', desc: 'Seek ±5s' },
-                        { keys: 'J / L', desc: 'Seek ±10s' },
-                        { keys: 'M', desc: 'Mute / Unmute' },
-                        { keys: 'Ctrl+Q', desc: 'Queue' },
-                      ].map((shortcut) => (
-                        <div
-                          key={shortcut.keys}
-                          className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-high"
+                  <div data-setting="shortcuts" className="pt-3 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2">
+                        <Keyboard size={16} className="text-primary" />
+                        <p className="text-xs font-bold text-on-surface">Keyboard Shortcuts &amp; Global Hotkeys</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={keyboardShortcutsEnabled}
+                          onClick={() => {
+                            const next = !keyboardShortcutsEnabled;
+                            usePlayerStore.setState({ keyboardShortcutsEnabled: next });
+                            window.electronAPI?.db?.updateSettings({ keyboardShortcutsEnabled: next });
+                          }}
+                          className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                            keyboardShortcutsEnabled
+                              ? 'bg-primary text-on-primary'
+                              : 'bg-surface-container-highest text-on-surface-variant hover:text-on-surface'
+                          }`}
                         >
-                          <kbd className="px-1.5 py-0.5 rounded bg-surface-container-highest text-primary font-mono text-[10px] font-bold border border-[var(--glass-edge)] shrink-0">
-                            {shortcut.keys}
-                          </kbd>
-                          <span className="truncate">{shortcut.desc}</span>
-                        </div>
-                      ))}
+                          {keyboardShortcutsEnabled ? 'Enabled' : 'Disabled'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={resetAllHotkeys}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-[11px] font-semibold text-on-surface-variant hover:text-on-surface transition-colors"
+                        >
+                          <RotateCcw size={12} /> Reset defaults
+                        </button>
+                      </div>
                     </div>
+
+                    {(['local', 'global'] as const).map((scope) => {
+                      const defs = HOTKEY_DEFINITIONS.filter((d) => d.scope === scope);
+                      return (
+                        <div key={scope} className="space-y-1.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant">
+                            {scope === 'local' ? 'In-app shortcuts' : 'Global system hotkeys'}
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {defs.map((def) => {
+                              const current =
+                                scope === 'local'
+                                  ? localHotkeys[def.action as LocalHotkeyAction]
+                                  : globalHotkeys[def.action as GlobalHotkeyAction];
+                              const conflicts = hotkeyConflicts.get(def.action) ?? [];
+                              const isRecording = recordingHotkey === def.action;
+                              return (
+                                <div
+                                  key={def.action}
+                                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface-container-high border border-[var(--glass-edge)]"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-on-surface truncate">{def.label}</p>
+                                    {conflicts.length > 0 ? (
+                                      <p className="text-[10px] text-amber-400 truncate">
+                                        Conflict with {conflicts.map((a) => HOTKEY_DEFINITIONS.find((x) => x.action === a)?.label ?? a).join(', ')}
+                                      </p>
+                                    ) : (
+                                      <p className="text-[10px] text-on-surface-variant truncate">{def.description}</p>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setRecordingHotkey(isRecording ? null : def.action)}
+                                      className={`px-2 py-1 rounded-lg font-mono text-[10px] font-bold border transition-colors min-w-[68px] text-center ${
+                                        isRecording
+                                          ? 'bg-primary text-on-primary border-primary animate-pulse'
+                                          : conflicts.length > 0
+                                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                          : 'bg-surface-container-highest text-primary border-[var(--glass-edge)] hover:border-primary/50'
+                                      }`}
+                                      title="Click to record shortcut (Esc cancels, Backspace clears)"
+                                    >
+                                      {isRecording ? 'Press key…' : current ? formatHotkey(current) : 'Unbound'}
+                                    </button>
+                                    {current && !isRecording && (
+                                      <button
+                                        type="button"
+                                        onClick={() => saveHotkeyBinding(def.action, def.scope, '')}
+                                        className="p-1 rounded hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface"
+                                        title="Clear binding"
+                                        aria-label={`Clear ${def.label} shortcut`}
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
               )}

@@ -24,7 +24,7 @@ import {
   analyzeAudioForAutomix,
   auditTrackAcousticQuality,
 } from './automix';
-import { getDb, updateSettings } from './db';
+import { getDb, updateSettings, type TrackLevels } from './db';
 import { resolveUniversalStream, cancelPlaybackResolution, cancelPrebufferResolution, invalidateUniversalResolutionCache } from './providers';
 import { STREAM_USER_AGENT, ytmusicInvalidateStreamCache } from './ytmusic';
 import { getWarmedStreamCache } from './warmedStreamCache';
@@ -192,6 +192,82 @@ class DualDeckMpvPlayer {
   private prebufferAnalysisController: AbortController | null = null;
   private isShuttingDown = false;
   private forceKillTimer: NodeJS.Timeout | null = null;
+  private standbyIdleTimer: NodeJS.Timeout | null = null;
+  private static readonly STANDBY_IDLE_MS = 45_000;
+  private levelsCacheSource: unknown = null;
+  private levelsCacheLen = -1;
+  private levelsCache = new Map<string, TrackLevels>();
+
+  private getTrackLevels(id?: string | null): TrackLevels | undefined {
+    if (!id) return undefined;
+    const tracks = getDb().localTracks;
+    if (tracks !== this.levelsCacheSource || tracks.length !== this.levelsCacheLen) {
+      const next = new Map<string, TrackLevels>();
+      for (const track of tracks) {
+        if (track.levels) next.set(track.id, track.levels);
+      }
+      this.levelsCache = next;
+      this.levelsCacheSource = tracks;
+      this.levelsCacheLen = tracks.length;
+    }
+    return this.levelsCache.get(id);
+  }
+
+  private clearStandbyIdleTimer(): void {
+    if (this.standbyIdleTimer) {
+      clearTimeout(this.standbyIdleTimer);
+      this.standbyIdleTimer = null;
+    }
+  }
+
+  private scheduleStandbyIdleShutdown(): void {
+    this.clearStandbyIdleTimer();
+    const standby = this.getStandbyDeck();
+    if (this.isShuttingDown || !standby.proc) return;
+    this.standbyIdleTimer = setTimeout(() => {
+      this.standbyIdleTimer = null;
+      if (this.isShuttingDown || this.isAutomixing) return;
+      const currentStandby = this.getStandbyDeck();
+      if (!currentStandby.prepared && currentStandby.proc) {
+        this.shutdownDeck(currentStandby);
+      }
+    }, DualDeckMpvPlayer.STANDBY_IDLE_MS);
+    this.standbyIdleTimer.unref?.();
+  }
+
+  private shutdownDeck(deck: DeckInstance): void {
+    if (!this.isShuttingDown && deck === this.getActiveDeck()) return;
+    this.ramps.delete(deck);
+    deck.pendingLoad?.('Standby deck shut down');
+    deck.pendingLoad = undefined;
+    for (const pending of deck.pendingRequests.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve(null);
+    }
+    deck.pendingRequests.clear();
+    if (deck.persistentSocket) {
+      try { deck.persistentSocket.destroy(); } catch { /* ignore */ }
+      deck.persistentSocket = null;
+    }
+    deck.socketBuffer = '';
+    deck.prepared = false;
+    deck.paused = true;
+    deck.currentUrl = null;
+    deck.currentTrackId = null;
+    deck.position = 0;
+    deck.duration = 0;
+    deck.pendingSeekPosition = null;
+    deck.bassCut = false;
+    deck.lowpassHz = undefined;
+    const proc = deck.proc;
+    deck.proc = null;
+    if (proc) {
+      killChildProcessesSync([proc], 'SIGTERM');
+    }
+    if (process.platform !== 'win32' && fs.existsSync(deck.ipcPath)) {
+      try { fs.unlinkSync(deck.ipcPath); } catch { /* ignore */ }
+    }
+  }
 
   private cancelAnalysis(includePrebuffer = false): void {
     if (this.analysisTimer) {
@@ -567,7 +643,16 @@ class DualDeckMpvPlayer {
     }
 
     if (this.normalizationEnabled) {
-      filters.push(normalizationFilter(getDb().localTracks.find(track => track.id === id)?.levels));
+      const s = getDb().settings;
+      const normFilter = normalizationFilter(this.getTrackLevels(id), {
+        mode: s.replayGainMode ?? 'track',
+        targetLoudnessLufs: s.targetLoudnessLufs ?? -14,
+        preampDb: s.replayGainPreampDb ?? 0,
+        preventClipping: s.replayGainPreventClipping ?? true,
+        fallbackGainDb: s.replayGainFallbackGainDb ?? 0,
+        dynamicNormalization: s.dynamicNormalization ?? false,
+      });
+      if (normFilter) filters.push(normFilter);
     }
     return filters.join(',');
   }
@@ -704,10 +789,12 @@ class DualDeckMpvPlayer {
         this.activeDeckId = standby.id;
         active = standby;
         active.prepared = false;
+        this.scheduleStandbyIdleShutdown();
       } else if (standby.proc) {
         standby.prepared = false;
         await this.sendDeckCommand(standby, ['stop']);
         if (revision !== this.playbackRevision) throw new Error('Playback cancelled');
+        this.scheduleStandbyIdleShutdown();
       }
       this.nextPrepared = null;
 
@@ -815,7 +902,11 @@ class DualDeckMpvPlayer {
     this.nextAnalysis = null;
     const standby = this.getStandbyDeck();
     standby.prepared = false;
-    if (!nextData || !getDb().settings.prebufferNextTrack) return { ok: true };
+    if (!nextData || !getDb().settings.prebufferNextTrack) {
+      this.clearStandbyIdleTimer();
+      this.shutdownDeck(standby);
+      return { ok: true };
+    }
 
     this.recomputePlan();
     const active = this.getActiveDeck();
@@ -824,9 +915,14 @@ class DualDeckMpvPlayer {
       this.queuedGapless = true;
       const result = await this.sendDeckCommand(active, ['loadfile', nextData.url, 'append']);
       if (revision !== this.prebufferRevision) return { ok: false };
-      if (result !== null) return { ok: true };
+      if (result !== null) {
+        this.clearStandbyIdleTimer();
+        this.shutdownDeck(standby);
+        return { ok: true };
+      }
       this.queuedGapless = false;
     }
+    this.clearStandbyIdleTimer();
     await this.ensureDeckSpawned(standby);
     if (revision !== this.prebufferRevision || standby !== this.getStandbyDeck()) return { ok: false };
     standby.position = 0;
@@ -1203,6 +1299,7 @@ class DualDeckMpvPlayer {
     this.isAutomixing = false;
     this.resumeAnalysisAfterAutomix?.();
     this.resumeAnalysisAfterAutomix = undefined;
+    if (!this.nextPrepared) this.scheduleStandbyIdleShutdown();
   }
 
   public async pause(): Promise<void> {
@@ -1234,20 +1331,21 @@ class DualDeckMpvPlayer {
     this.cancelAutomix();
     this.clearGapless();
     playerHooks.onTrackStop?.();
+    this.clearStandbyIdleTimer();
     this.nextPrepared = null;
     this.activeMeta = null;
     this.currentPlan = null;
-    await Promise.all((['A', 'B'] as const).map(async id => {
-      const d = this.decks[id];
-      d.pendingLoad?.('Playback cancelled');
-      d.paused = true;
-      d.position = 0;
-      d.pendingSeekPosition = null;
-      d.prepared = false;
-      d.currentUrl = null;
-      d.currentTrackId = null;
-      await this.sendDeckCommand(d, ['stop']);
-    }));
+    const active = this.getActiveDeck();
+    const standby = this.getStandbyDeck();
+    this.shutdownDeck(standby);
+    active.pendingLoad?.('Playback cancelled');
+    active.paused = true;
+    active.position = 0;
+    active.pendingSeekPosition = null;
+    active.prepared = false;
+    active.currentUrl = null;
+    active.currentTrackId = null;
+    await this.sendDeckCommand(active, ['stop']);
   }
 
   public async seek(sec: number): Promise<void> {
@@ -1322,6 +1420,12 @@ class DualDeckMpvPlayer {
     bassBoost?: number;
     stereoWidener?: number;
     normalization?: boolean;
+    replayGainMode?: 'off' | 'track' | 'album';
+    targetLoudnessLufs?: number;
+    replayGainPreampDb?: number;
+    replayGainPreventClipping?: boolean;
+    replayGainFallbackGainDb?: number;
+    dynamicNormalization?: boolean;
     silenceSkip?: boolean;
     audioCompressor?: boolean;
     exponentialVolume?: boolean;
@@ -1331,10 +1435,21 @@ class DualDeckMpvPlayer {
       updateSettings({ bitPerfect: opts.bitPerfect });
       await this.setSpeed(getDb().settings.speed ?? 1);
     }
+    const settingsPatch: Partial<ReturnType<typeof getDb>['settings']> = {};
     if (opts.pitchSemitones !== undefined) this.pitchSemitones = opts.pitchSemitones;
     if (opts.bassBoost !== undefined) this.bassBoostDb = opts.bassBoost;
     if (opts.stereoWidener !== undefined) this.stereoWidener = opts.stereoWidener;
-    if (opts.normalization !== undefined) this.normalizationEnabled = opts.normalization;
+    if (opts.normalization !== undefined) {
+      this.normalizationEnabled = opts.normalization;
+      settingsPatch.normalization = opts.normalization;
+    }
+    if (opts.replayGainMode !== undefined) settingsPatch.replayGainMode = opts.replayGainMode;
+    if (opts.targetLoudnessLufs !== undefined) settingsPatch.targetLoudnessLufs = opts.targetLoudnessLufs;
+    if (opts.replayGainPreampDb !== undefined) settingsPatch.replayGainPreampDb = opts.replayGainPreampDb;
+    if (opts.replayGainPreventClipping !== undefined) settingsPatch.replayGainPreventClipping = opts.replayGainPreventClipping;
+    if (opts.replayGainFallbackGainDb !== undefined) settingsPatch.replayGainFallbackGainDb = opts.replayGainFallbackGainDb;
+    if (opts.dynamicNormalization !== undefined) settingsPatch.dynamicNormalization = opts.dynamicNormalization;
+    if (Object.keys(settingsPatch).length > 0) updateSettings(settingsPatch);
     if (opts.silenceSkip !== undefined) this.silenceSkipEnabled = opts.silenceSkip;
     if (opts.audioCompressor !== undefined) this.compressorEnabled = opts.audioCompressor;
     if (opts.exponentialVolume !== undefined) {
@@ -1342,6 +1457,8 @@ class DualDeckMpvPlayer {
       await this.setVolume(this.volume);
     }
     await this.applyFiltersToDeck(this.getActiveDeck());
+    const standby = this.getStandbyDeck();
+    if (standby.prepared) await this.applyFiltersToDeck(standby);
   }
 
   public async setEqualizer(config: { enabled: boolean; bands: number[]; preset?: string }): Promise<void> {
@@ -1446,8 +1563,7 @@ class DualDeckMpvPlayer {
   }
 
   public prewarm(): void {
-    void this.ensureDeckSpawned(this.decks.A);
-    void this.ensureDeckSpawned(this.decks.B);
+    void this.ensureDeckSpawned(this.decks[this.activeDeckId]);
   }
 
   public hasRunningChildren(): boolean {
@@ -1456,6 +1572,7 @@ class DualDeckMpvPlayer {
 
   public forceKillAll(): void {
     this.isShuttingDown = true;
+    this.clearStandbyIdleTimer();
     if (this.forceKillTimer) {
       clearTimeout(this.forceKillTimer);
       this.forceKillTimer = null;
@@ -1483,6 +1600,7 @@ class DualDeckMpvPlayer {
 
   public shutdown(): void {
     this.isShuttingDown = true;
+    this.clearStandbyIdleTimer();
     this.cancelAutomix();
     if (this.pollTimer) {
       clearInterval(this.pollTimer);

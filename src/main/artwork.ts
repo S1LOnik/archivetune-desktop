@@ -2,6 +2,30 @@ import { nativeImage } from 'electron';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 
+/** Resize artwork buffer to fit within maxSize×maxSize while preserving aspect ratio. */
+export function resizeArtworkBuffer(
+  bytes: Buffer,
+  maxSize = 512,
+  format: 'jpeg' | 'png' = 'jpeg',
+  jpegQuality = 85,
+): Buffer {
+  try {
+    if (!nativeImage || typeof nativeImage.createFromBuffer !== 'function') return bytes;
+    const image = nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) return bytes;
+    const { width, height } = image.getSize();
+    let resized = image;
+    if (width > maxSize || height > maxSize) {
+      resized = width >= height
+        ? image.resize({ width: maxSize, quality: 'good' })
+        : image.resize({ height: maxSize, quality: 'good' });
+    }
+    return format === 'png' ? resized.toPNG() : resized.toJPEG(jpegQuality);
+  } catch {
+    return bytes;
+  }
+}
+
 /** Bound remote artwork downloads; a failed cover must never fail the audio save. */
 export async function readArtwork(url: string, signal?: AbortSignal): Promise<Buffer | null> {
   try {
@@ -30,6 +54,6 @@ export async function readArtwork(url: string, signal?: AbortSignal): Promise<Bu
     }
     const image = nativeImage.createFromBuffer(bytes);
     if (image.isEmpty()) return null;
-    return image.resize({ width: 384, quality: 'good' }).toPNG();
+    return resizeArtworkBuffer(bytes, 384, 'png');
   } catch { return null; }
 }

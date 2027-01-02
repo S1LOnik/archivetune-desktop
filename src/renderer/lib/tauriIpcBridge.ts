@@ -143,6 +143,8 @@ export function createTauriElectronAPI(): Window['electronAPI'] {
 
     db: {
       getInitialState: () => invokeChannel('db:getInitialState'),
+      getHydratedState: () => invokeChannel('db:getHydratedState'),
+      onHydrated: (cb) => subscribeEvent('db:hydrated', cb),
       updateSettings: (partial) => invokeChannel('db:updateSettings', partial),
       saveQueueState: (queueState) => invokeChannel('db:saveQueueState', queueState),
       saveHistory: (history) => invokeChannel('db:saveHistory', history),

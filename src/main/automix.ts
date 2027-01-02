@@ -916,21 +916,56 @@ export function readLevels(metadata: import('music-metadata').IAudioMetadata): T
   return album || track ? { album, track } : undefined;
 }
 
-export function normalizationFilter(levels?: TrackLevels, bypass = false): string {
-  if (bypass) return '';
-  for (const level of [levels?.album, levels?.track]) {
+export interface NormalizationOptions {
+  mode?: 'off' | 'track' | 'album';
+  targetLoudnessLufs?: number;
+  preampDb?: number;
+  preventClipping?: boolean;
+  fallbackGainDb?: number;
+  dynamicNormalization?: boolean;
+  bypass?: boolean;
+}
+
+export function normalizationFilter(
+  levels?: TrackLevels,
+  optionsOrBypass: boolean | NormalizationOptions = false,
+): string {
+  const opts: NormalizationOptions = typeof optionsOrBypass === 'boolean'
+    ? { bypass: optionsOrBypass }
+    : optionsOrBypass;
+  if (opts.bypass || opts.mode === 'off') return '';
+
+  const mode = opts.mode ?? 'album';
+  const targetLufs = Number.isFinite(opts.targetLoudnessLufs) ? opts.targetLoudnessLufs! : -18;
+  const preampDb = Number.isFinite(opts.preampDb) ? opts.preampDb! : 0;
+  const preventClipping = opts.preventClipping !== false;
+  const fallbackGainDb = Number.isFinite(opts.fallbackGainDb) ? opts.fallbackGainDb! : 0;
+  const ordered = mode === 'track' ? [levels?.track, levels?.album] : [levels?.album, levels?.track];
+
+  for (const level of ordered) {
     if (!level) continue;
-    const gain = Number.isFinite(level.lufs) ? -18 - level.lufs! : level.replayGainDb;
-    if (gain === undefined || !Number.isFinite(gain)) continue;
+    const baseGain = Number.isFinite(level.lufs) ? targetLufs - level.lufs! : level.replayGainDb;
+    if (baseGain === undefined || !Number.isFinite(baseGain)) continue;
+    const gain = baseGain + preampDb;
     const measured = Number.isFinite(level.truePeakDb);
     const peak = measured ? level.truePeakDb! : level.samplePeak && level.samplePeak > 0
       ? 20 * Math.log10(level.samplePeak) : -Infinity;
-    const db = Math.floor(Math.min(gain, -1 - peak, 30) * 10000) / 10000;
+    const clamped = preventClipping ? Math.min(gain, -1 - peak, 30) : Math.min(gain, 30);
+    const db = Math.floor(clamped * 10000) / 10000;
     // A sample peak alone cannot bound intersample overs. Disable limiter auto-makeup.
-    const guard = measured ? '' : ',aresample=192000,alimiter=limit=0.88:level=false:latency=true';
+    const guard = measured || !preventClipping ? '' : ',aresample=192000,alimiter=limit=0.88:level=false:latency=true';
     return `lavfi=[volume=${db}dB${guard}]`;
   }
-  return 'lavfi=[dynaudnorm=f=150:g=15:p=0.88,aresample=192000,alimiter=limit=0.88:level=false:latency=true]';
+
+  if (opts.dynamicNormalization) {
+    return 'lavfi=[dynaudnorm=f=150:g=15:p=0.88,aresample=192000,alimiter=limit=0.88:level=false:latency=true]';
+  }
+  if (fallbackGainDb !== 0) {
+    const db = Math.floor(Math.max(-30, Math.min(30, fallbackGainDb)) * 10000) / 10000;
+    const guard = preventClipping ? ',alimiter=limit=0.88:level=false:latency=true' : '';
+    return `lavfi=[volume=${db}dB${guard}]`;
+  }
+  return '';
 }
 
 // Both envelopes use the same PCM grid. afade indexes samples by frame PTS.

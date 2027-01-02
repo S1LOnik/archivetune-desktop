@@ -38,16 +38,66 @@ function ensurePrivateFileMode(filePath: string): void {
   }
 }
 
+export type WriteSection = 'lean' | 'library' | 'history' | 'alignments';
+
 export interface WriteRequest {
   revision: number;
   dir: string;
   db: DatabaseSchema;
   mirror: boolean;
+  sections?: WriteSection[];
 }
+
+const SECTION_FILES: Record<WriteSection, string> = {
+  lean: 'archivetune-state.json',
+  library: 'archivetune-library.json',
+  history: 'archivetune-history.json',
+  alignments: 'archivetune-alignments.json',
+};
+
+const WRITE_ORDER: WriteSection[] = ['library', 'history', 'alignments', 'lean'];
 
 type Rows = Map<string, string>;
 let previous = new Map<string, Rows>();
 let directory = '';
+let schemaCheckedFile = '';
+
+function sectionPayload(section: WriteSection, db: DatabaseSchema): unknown {
+  if (section === 'library') {
+    return {
+      localTracks: db.localTracks,
+      likedSongs: db.likedSongs,
+      playlists: db.playlists,
+    };
+  }
+  if (section === 'history') {
+    return {
+      history: db.history,
+      stats: db.stats,
+    };
+  }
+  if (section === 'alignments') {
+    return {
+      lyricsAlignments: db.lyricsAlignments,
+    };
+  }
+  return {
+    version: db.version,
+    settings: db.settings,
+    directories: db.directories,
+    pinnedMixes: db.pinnedMixes,
+    queueState: db.queueState,
+    blockedArtists: db.blockedArtists,
+    youtubeAuth: db.youtubeAuth,
+    soundcloudAuth: db.soundcloudAuth,
+    recognitionHistory: db.recognitionHistory,
+  };
+}
+
+function writeJsonAtomic(target: string, payload: unknown): void {
+  fs.writeFileSync(target + '.tmp', JSON.stringify(payload), { mode: 0o600 });
+  fs.renameSync(target + '.tmp', target);
+}
 
 function literal(value: unknown): string {
   if (value === null) return 'NULL';
@@ -58,7 +108,7 @@ function literal(value: unknown): string {
 function syncMirror(file: string, db: DatabaseSchema) {
   const next = new Map<string, Rows>();
   const statements: string[] = [];
-  if (!previous.size) {
+  if (schemaCheckedFile !== file) {
     // CREATE IF NOT EXISTS leaves older mirrors without the playlist JSON column.
     if (fs.existsSync(file)) {
       const columns = execFileSync('sqlite3', ['-batch', '-noheader', '-cmd', '.timeout 3000', file,
@@ -80,6 +130,7 @@ function syncMirror(file: string, db: DatabaseSchema) {
       `CREATE TABLE IF NOT EXISTS stats_tracks (id TEXT PRIMARY KEY, title TEXT, artist TEXT, count INTEGER, total_sec INTEGER, last_played_at INTEGER);`,
       `CREATE TABLE IF NOT EXISTS lyrics_alignments (track_id TEXT PRIMARY KEY, tempo_ratio REAL NOT NULL, offset_ms INTEGER NOT NULL, alignment_source TEXT NOT NULL, confidence REAL, lyrics_version_key TEXT, updated_at INTEGER NOT NULL);`
     );
+    schemaCheckedFile = file;
   }
 
   function table(name: string, columns: string[], rows: unknown[][]) {
@@ -127,20 +178,27 @@ function syncMirror(file: string, db: DatabaseSchema) {
 }
 
 // Synchronous operations here serialize revisions without blocking Electron's event loop.
-parentPort!.on('message', ({ revision, dir, db, mirror }: WriteRequest) => {
+parentPort!.on('message', ({ revision, dir, db, mirror, sections }: WriteRequest) => {
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const target = path.join(dir, 'archivetune-state.json');
-    fs.writeFileSync(target + '.tmp', JSON.stringify(db), { mode: 0o600 });
-    fs.renameSync(target + '.tmp', target);
+    const requested = new Set<WriteSection>(sections && sections.length ? sections : WRITE_ORDER);
+    for (const section of WRITE_ORDER) {
+      if (requested.has(section)) {
+        writeJsonAtomic(path.join(dir, SECTION_FILES[section]), sectionPayload(section, db));
+      }
+    }
     const file = path.join(dir, 'archivetune.db');
-    if (directory !== dir || !fs.existsSync(file)) previous.clear();
+    if (directory !== dir || !fs.existsSync(file)) {
+      previous.clear();
+      schemaCheckedFile = '';
+    }
     directory = dir;
-    if (mirror || !previous.size) syncMirror(file, db);
+    if (mirror) syncMirror(file, db);
     ensurePrivateFileMode(file);
     parentPort!.postMessage({ revision });
   } catch (error) {
     previous.clear();
+    schemaCheckedFile = '';
     parentPort!.postMessage({ revision, error: String(error) });
   }
 });

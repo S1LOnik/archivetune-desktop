@@ -15,6 +15,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { getDb, updateSettings } from './db';
+import { toElectronAccelerator } from '../shared/hotkeys';
 import { getWaybarStateSnapshot, markWaybarLyricsRequested, updateWaybarLyricsSnapshot } from './waybar';
 import { readWallpaperPalette, WallpaperThemeWatcher } from './wallpaperTheme';
 
@@ -195,10 +196,11 @@ export class DesktopIntegration {
   private lyricsTrackId = '';
   private lyricsLrc = '';
   private wallpaperWatcher: WallpaperThemeWatcher | null = null;
+  private registeredAccelerators: string[] = [];
 
   public init(win: BrowserWindow): void {
     this.mainWindow = win;
-    this.setupGlobalShortcuts();
+    this.refreshGlobalShortcuts();
     this.setupMpris();
     this.setupWallpaperWatcher();
     if (getDb().settings.discordRpc) this.discord.connect();
@@ -307,12 +309,37 @@ export class DesktopIntegration {
     }
   }
 
-  private setupGlobalShortcuts(): void {
-    try {
-      globalShortcut.register('MediaPlayPause', () => this.mainWindow?.webContents.send('shortcut:media', 'playPause'));
-      globalShortcut.register('MediaNextTrack', () => this.mainWindow?.webContents.send('shortcut:media', 'next'));
-      globalShortcut.register('MediaPreviousTrack', () => this.mainWindow?.webContents.send('shortcut:media', 'prev'));
-    } catch { /* wayland portal handles media keys via MPRIS */ }
+  public refreshGlobalShortcuts(): void {
+    for (const acc of this.registeredAccelerators) {
+      try { globalShortcut.unregister(acc); } catch { /* ignore */ }
+    }
+    this.registeredAccelerators = [];
+
+    const settings = getDb().settings;
+    if (settings.keyboardShortcutsEnabled === false) return;
+
+    const bindings: Array<[string | undefined, 'playPause' | 'next' | 'prev' | 'likeCurrent']> = [
+      [settings.globalHotkeys?.globalPlayPause, 'playPause'],
+      [settings.globalHotkeys?.globalNextTrack, 'next'],
+      [settings.globalHotkeys?.globalPrevTrack, 'prev'],
+      [settings.globalHotkeys?.globalLikeCurrent, 'likeCurrent'],
+    ];
+
+    const seen = new Set<string>();
+    for (const [combo, action] of bindings) {
+      if (!combo) continue;
+      const accelerator = toElectronAccelerator(combo);
+      if (!accelerator || seen.has(accelerator)) continue;
+      seen.add(accelerator);
+      try {
+        const ok = globalShortcut.register(accelerator, () => {
+          this.mainWindow?.webContents.send('shortcut:media', action);
+        });
+        if (ok) this.registeredAccelerators.push(accelerator);
+      } catch {
+        /* wayland portal handles media keys via MPRIS or invalid accelerator */
+      }
+    }
   }
 
   public updatePresence(info: TrackPresenceInfo): void {
@@ -409,7 +436,10 @@ export class DesktopIntegration {
   }
 
   public destroy(): void {
-    globalShortcut.unregisterAll();
+    for (const acc of this.registeredAccelerators) {
+      try { globalShortcut.unregister(acc); } catch { /* ignore */ }
+    }
+    this.registeredAccelerators = [];
     this.discord.disconnect();
     this.stopLocalApiServer();
     this.wallpaperWatcher?.destroy();

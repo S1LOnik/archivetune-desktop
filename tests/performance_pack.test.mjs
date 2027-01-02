@@ -20,7 +20,7 @@ Module._load = function (name, ...args) {
 import { execFileSync, spawnSync } from 'node:child_process';
 
 process.env.ARCHIVETUNE_DATA_DIR = root;
-const { getDb, saveDbImmediate, flushDb, __resetDbCacheForTests } = require('../dist/main/db.js');
+const { getDb, ensureHeavyStateLoadedSync, saveDbImmediate, flushDb, __resetDbCacheForTests } = require('../dist/main/db.js');
 const { PlaybackCache } = require('../dist/main/playbackCache.js');
 const { playerInstance } = require('../dist/main/player.js');
 
@@ -53,7 +53,7 @@ test('cache only sorts above the limit and evicts the oldest entry first', () =>
 
 test('rapid saves preserve the latest snapshot without rewriting unchanged rows',
   { skip: spawnSync('sqlite3', ['-version']).status !== 0 }, async () => {
-    const db = getDb();
+    const db = ensureHeavyStateLoadedSync();
     db.likedSongs = ['a', 'b', 'c'].map(id => ({ id, title: id, artist: 'Artist', source: 'local', duration: 10 }));
     await flushDb();
     const sql = query => execFileSync('sqlite3', [path.join(root, 'archivetune.db'), query], { encoding: 'utf8' }).trim();
@@ -66,14 +66,14 @@ test('rapid saves preserve the latest snapshot without rewriting unchanged rows'
     await flushDb();
     assert.equal(sql('SELECT id,title FROM liked_songs ORDER BY id'), 'a|49\nc|c');
     assert.equal(sql('SELECT DISTINCT id FROM touched'), 'a');
-    const file = path.join(root, 'archivetune-state.json');
+    const file = path.join(root, 'archivetune-library.json');
     const snapshot = JSON.parse(await readFile(file, 'utf8'));
     assert.equal(snapshot.likedSongs[0].title, '49');
     __resetDbCacheForTests();
     await writeFile(file + '.tmp', '{');
-    assert.equal(getDb().likedSongs[0].title, '49');
+    assert.equal(ensureHeavyStateLoadedSync().likedSongs[0].title, '49');
     __resetDbCacheForTests();
     snapshot.likedSongs[0].title = 'Recovered';
     await writeFile(file + '.tmp', JSON.stringify(snapshot));
-    assert.equal(getDb().likedSongs[0].title, 'Recovered');
+    assert.equal(ensureHeavyStateLoadedSync().likedSongs[0].title, 'Recovered');
   });

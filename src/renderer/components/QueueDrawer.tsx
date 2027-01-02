@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useUIStore, usePlayerStore } from '../store';
 import { usePlayer } from '../lib/usePlayer';
+import { SmartImage } from './SmartImage';
 
 export default function QueueDrawer() {
   const [sonicOpen, setSonicOpen] = React.useState(false);
@@ -183,13 +184,18 @@ export default function QueueDrawer() {
                     }}
                   >
                     <div className="w-9 h-9 rounded-lg overflow-hidden bg-surface-container-high flex-shrink-0">
-                      {track.thumbnail ? (
-                        <img src={track.thumbnail} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
-                          <Music size={14} aria-hidden="true" />
-                        </div>
-                      )}
+                      <SmartImage
+                        src={track.thumbnail}
+                        alt=""
+                        sizeHint={96}
+                        wrapperClassName="w-full h-full"
+                        className="w-full h-full object-cover"
+                        fallback={
+                          <div className="w-full h-full flex items-center justify-center text-on-surface-variant">
+                            <Music size={14} aria-hidden="true" />
+                          </div>
+                        }
+                      />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p

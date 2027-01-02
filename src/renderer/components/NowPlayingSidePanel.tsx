@@ -22,6 +22,7 @@ import {
 import { resolvePlaybackDuration } from '../../shared/playerHelpers';
 import { effectiveLyricPositionSec, findActiveLyricIndex } from '../../shared/lyricsTempoSync';
 import { useInterfaceMotion } from '../lib/useInterfaceMotion';
+import { SmartImage } from './SmartImage';
 import { usePlayer } from '../lib/usePlayer';
 import { useRemotePlayback } from '../lib/useRemotePlayback';
 import { useSmoothPlaybackPosition } from '../lib/useSmoothPlaybackPosition';
@@ -433,11 +434,19 @@ export default function NowPlayingSidePanel() {
                     className="vinyl-disc-rotor relative w-full h-full rounded-full overflow-hidden bg-surface-container-highest ring-1 ring-white/10"
                   >
                     {showArtwork ? (
-                      <img
+                      <SmartImage
                         src={displayTrack.thumbnail}
                         alt={`${displayTrack.title} album artwork`}
+                        eager
+                        sizeHint={384}
                         onError={() => setBrokenArtworkUrl(displayTrack.thumbnail || null)}
+                        wrapperClassName="w-full h-full"
                         className="w-full h-full object-cover pointer-events-none"
+                        fallback={
+                          <div className="w-full h-full bg-gradient-to-br from-primary/35 via-surface-container-highest to-surface-container flex items-center justify-center text-primary/80">
+                            <Music2 size={40} aria-hidden="true" />
+                          </div>
+                        }
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-primary/35 via-surface-container-highest to-surface-container flex items-center justify-center text-primary/80">
@@ -793,19 +802,20 @@ export default function NowPlayingSidePanel() {
                               {offset + 1}
                             </span>
                             <div className="w-9 h-9 rounded-lg overflow-hidden bg-surface-container-highest shrink-0 flex items-center justify-center">
-                              {item.thumbnail ? (
-                                <img
-                                  src={item.thumbnail}
-                                  alt=""
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <Music2
-                                  size={14}
-                                  className="text-on-surface-variant/60"
-                                  aria-hidden="true"
-                                />
-                              )}
+                              <SmartImage
+                                src={item.thumbnail}
+                                alt=""
+                                sizeHint={96}
+                                wrapperClassName="w-full h-full"
+                                className="w-full h-full object-cover"
+                                fallback={
+                                  <Music2
+                                    size={14}
+                                    className="text-on-surface-variant/60"
+                                    aria-hidden="true"
+                                  />
+                                }
+                              />
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">

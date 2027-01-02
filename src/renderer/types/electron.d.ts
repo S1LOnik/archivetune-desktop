@@ -6,6 +6,7 @@ import type { AcousticAuditResult, AcousticAuditVerdict } from '../../shared/aco
 import type { DownloadAuditStatus, SmartDjBackgroundStatus } from '../../shared/localAudioAnalysis';
 import type { UpdateState } from '../../shared/desktopUpdater';
 import type { ThemeColorSource, WallpaperPalette } from '../../shared/themeColorSource';
+import type { GlobalHotkeysMap, LocalHotkeysMap } from '../../shared/hotkeys';
 import type {
   ConnectServerStatus,
   ConnectStatsSongMeta,
@@ -311,7 +312,13 @@ export interface AppSettings {
   glassEffect: 'off' | 'soft' | 'full';
   replayGainMode: 'off' | 'track' | 'album';
   targetLoudnessLufs: number;
+  replayGainPreampDb: number;
+  replayGainFallbackGainDb: number;
+  replayGainPreventClipping: boolean;
+  dynamicNormalization: boolean;
   keyboardShortcutsEnabled: boolean;
+  localHotkeys: LocalHotkeysMap;
+  globalHotkeys: GlobalHotkeysMap;
 }
 
 declare global {
@@ -328,7 +335,7 @@ declare global {
       minimize: () => void;
       maximize: () => void;
       close: () => void;
-      onMediaShortcut: (cb: (action: 'playPause' | 'play' | 'pause' | 'next' | 'prev') => void) => () => void;
+      onMediaShortcut: (cb: (action: 'playPause' | 'play' | 'pause' | 'next' | 'prev' | 'likeCurrent') => void) => () => void;
       updateDiscordPresence: (trackInfo: object | null) => Promise<{ ok: boolean }>;
       openExternal: (url: string) => void;
       onMediaSeek: (cb: (event: { position?: number; offset?: number }) => void) => () => void;
@@ -362,6 +369,8 @@ declare global {
       };
       db: {
         getInitialState: () => Promise<any>;
+        getHydratedState: () => Promise<any>;
+        onHydrated: (cb: (state: any) => void) => () => void;
         updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
         saveQueueState: (queueState: object) => Promise<{ ok: boolean }>;
         saveHistory: (history: Track[]) => Promise<{ ok: boolean }>;
