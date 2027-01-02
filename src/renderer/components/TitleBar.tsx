@@ -4,6 +4,8 @@ import { version } from '../../../package.json';
 
 export default function TitleBar() {
   const platform = window.electronAPI?.platform;
+  if (platform === 'linux') return null;
+
   const isMac = platform === 'darwin';
   return (
     <div
