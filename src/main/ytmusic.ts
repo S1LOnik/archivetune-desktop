@@ -88,6 +88,7 @@ export function ytmusicInvalidateStreamCache(videoId: string, failedUrl?: string
     for (const key of failedStreamCache.keys()) {
       if (key.startsWith(videoId + ':')) failedStreamCache.delete(key);
     }
+    lastStreamErrors.delete(videoId);
   }
 }
 const categoryCache = new Map<string, { tracks: YTMusicTrack[]; fetchedAt: number }>();

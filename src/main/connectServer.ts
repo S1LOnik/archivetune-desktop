@@ -1347,9 +1347,12 @@ export class ConnectServer {
     const snapshot = this.projectLiveState({ ...sourceState, isActive: true });
     if (transactional) {
       const now = Date.now();
+      const localToDesktop = toDesktop && !senderClient;
       const ok = this.beginLease({
         type: 'handoff', phase: 'prepare', transferId: req.transferId, fromDeviceId: oldActive,
-        targetDeviceId: req.targetDeviceId, startAtMs: now + 4000, expiresAtMs: now + MAX_LEASE_MS - 1000,
+        targetDeviceId: req.targetDeviceId,
+        startAtMs: now + (localToDesktop ? 50 : 4000),
+        expiresAtMs: now + (localToDesktop ? 15_000 : MAX_LEASE_MS - 1000),
         snapshot, contentHash,
       }, snapshot, senderClient, target?.client);
       return ok ? { ok } : { ok, error: 'Prepare failed' };

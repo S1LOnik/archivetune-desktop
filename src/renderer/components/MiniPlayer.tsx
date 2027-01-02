@@ -106,6 +106,7 @@ export default function MiniPlayer() {
   const { pause, resume, retryCurrentTrack, seek, skipNext, skipPrev, toggleLikeCurrent } = usePlayer();
   const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
+  const [isTransferring, setIsTransferring] = useState(false);
 
   const debouncedRemoteSeekRef = useRef(
     createTrailingDebounce(150, (deviceId: string, sec: number) => {
@@ -206,10 +207,21 @@ export default function MiniPlayer() {
     void skipNext();
   }, [isRemoteControl, activeDeviceId, skipNext]);
 
-  const handleTransferToPc = useCallback(() => {
-    if (!localDeviceId) return;
-    void window.electronAPI?.connect?.transferPlayback(localDeviceId, true);
-  }, [localDeviceId]);
+  const handleTransferToPc = useCallback(async () => {
+    if (!localDeviceId || isTransferring) return;
+    setIsTransferring(true);
+    try {
+      const result = await window.electronAPI?.connect?.transferPlayback(localDeviceId, true);
+      if (result?.ok === false) {
+        pushToast(result.error || 'Failed to transfer playback to PC', 'error');
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to transfer playback to PC';
+      pushToast(message || 'Failed to transfer playback to PC', 'error');
+    } finally {
+      setIsTransferring(false);
+    }
+  }, [localDeviceId, isTransferring, pushToast]);
 
   const effectiveTrack =
     isRemoteControl && remoteState?.currentTrack
@@ -254,10 +266,11 @@ export default function MiniPlayer() {
           </div>
           <button
             type="button"
-            onClick={handleTransferToPc}
-            className="px-2.5 py-0.5 rounded-full bg-tertiary text-surface text-[11px] font-semibold hover:brightness-110 transition-all"
+            onClick={() => void handleTransferToPc()}
+            disabled={isTransferring}
+            className="px-2.5 py-0.5 rounded-full bg-tertiary text-surface text-[11px] font-semibold hover:brightness-110 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Transfer to PC
+            {isTransferring ? 'Transferring…' : 'Transfer to PC'}
           </button>
         </div>
       )}

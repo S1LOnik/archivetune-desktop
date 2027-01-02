@@ -14,7 +14,8 @@ import http from 'http';
 import crypto from 'crypto';
 import { AudioSourceId, getDb } from './db';
 import { TitleMatch } from './automix';
-import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetLastStreamError, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { ytmusicSearchSongs, ytmusicSearchVideos, ytmusicGetStreamUrl, ytmusicGetLastStreamError, ytmusicInvalidateStreamCache, ytmusicGetTrackDuration, youtubeArtistName } from './ytmusic';
+import { tryAutoRotateVpnForBotCheck } from './vpnAutoRotate';
 import { getActiveYouTubeCookieHeader } from './youtubeAuth';
 import { getSoundCloudClientId, getStoredSoundCloudToken } from './soundcloudAuth';
 import { spotifySearchCandidates, getSpotifyAudioCredentials, getSpotifyTrackRecording } from './spotify';
@@ -1248,6 +1249,13 @@ export async function resolveUniversalStream(
       }, 150);
     }
 
+    const directYtVideoId = extractValidYouTubeVideoId(track.videoId);
+    const cleanYtId = directYtVideoId
+      ?? ((track.source === 'youtube' || track.id.startsWith('youtube:')) ? track.id.replace(/^youtube:/, '') : '');
+    const hasValidYtId = Boolean(directYtVideoId) || ((track.source === 'youtube' || track.id.startsWith('youtube:')) && /^[\w-]{11}$/.test(cleanYtId));
+    const ytTried = !forceSource || forceSource === 'youtube';
+    let initialBotCheckError: ReturnType<typeof ytmusicGetLastStreamError> = null;
+
     try {
       const steps = chain.map(source => ({ source, canonical: false }));
       if (strictRoute && priority === 'download' && originalProvider && chain.includes(originalProvider)) {
@@ -1285,6 +1293,25 @@ export async function resolveUniversalStream(
           switchedReason,
         };
       };
+      const cacheOutcome = (outcome: SmartStreamResolution, canonical: boolean): void => {
+        const cacheableResult =
+          outcome.lossless ||
+          preferred === outcome.actualSource ||
+          (outcome.actualSource === chain[0] &&
+            !(outcome.actualSource === 'youtube' && chain.includes('spotify') && settings.nativeSpotifyEnabled && !nativeSpotifyNeedsLogin()));
+        if (!forceSource && excludedSources.length === 0 && !canonical && !isMusicSource(outcome.actualSource)) {
+          const ttlMs = outcome.actualSource === 'spotify' ? 4 * 60 * 1000 : 15 * 60 * 1000;
+          if (priority !== 'download' && outcome.actualSource !== 'spotify' && cacheableResult) {
+            if (universalResolutionCache.size >= 200) {
+              universalResolutionCache.delete(universalResolutionCache.keys().next().value!);
+            }
+            universalResolutionCache.set(cacheKey, { res: outcome, expiresAt: Date.now() + ttlMs });
+          }
+          if ((priority === 'prebuffer' || priority === 'playback') && (outcome.actualSource === 'spotify' || cacheableResult)) {
+            getWarmedStreamCache().set(track, outcome, ttlMs);
+          }
+        }
+      };
       let deferredPreview: { source: AudioSourceId; resolved: NonNullable<SourceResult> } | null = null;
       for (const { source, canonical } of steps) {
         if (fallback.signal.aborted) break;
@@ -1303,25 +1330,54 @@ export async function resolveUniversalStream(
         }
 
         const outcome = buildOutcome(source, resolved);
-        const cacheableResult =
-          outcome.lossless ||
-          preferred === outcome.actualSource ||
-          (outcome.actualSource === chain[0] &&
-            !(outcome.actualSource === 'youtube' && chain.includes('spotify') && settings.nativeSpotifyEnabled && !nativeSpotifyNeedsLogin()));
-        if (!forceSource && excludedSources.length === 0 && !canonical && !isMusicSource(outcome.actualSource)) {
-          const ttlMs = outcome.actualSource === 'spotify' ? 4 * 60 * 1000 : 15 * 60 * 1000;
-          if (priority !== 'download' && outcome.actualSource !== 'spotify' && cacheableResult) {
-            if (universalResolutionCache.size >= 200) {
-              universalResolutionCache.delete(universalResolutionCache.keys().next().value!);
-            }
-            universalResolutionCache.set(cacheKey, { res: outcome, expiresAt: Date.now() + ttlMs });
-          }
-          if ((priority === 'prebuffer' || priority === 'playback') && (outcome.actualSource === 'spotify' || cacheableResult)) {
-            getWarmedStreamCache().set(track, outcome, ttlMs);
-          }
-        }
+        cacheOutcome(outcome, canonical);
         return outcome;
       }
+
+      const ytErrorBeforeRetry = ytTried && hasValidYtId ? ytmusicGetLastStreamError(cleanYtId) : null;
+      if (ytErrorBeforeRetry?.code === 'bot_check' && !fallback.signal.aborted && priority !== 'prebuffer') {
+        initialBotCheckError = ytErrorBeforeRetry;
+        const rotation = await tryAutoRotateVpnForBotCheck('youtube_bot_check');
+        if (rotation.rotated && !fallback.signal.aborted) {
+          ytmusicInvalidateStreamCache(cleanYtId);
+          const retryTimeout = AbortSignal.timeout(priority === 'download' ? 12000 : 8000);
+          const retrySignal = AbortSignal.any([fallback.signal, retryTimeout]);
+          const allowDurationDrift = priority !== 'download' && !guardedYouTube;
+          const retryPromise = resolveBySourceId(
+            'youtube',
+            routeTrack,
+            settings,
+            Boolean(forceSource),
+            retrySignal,
+            false,
+            spotifyId,
+            undefined,
+            tier,
+            originSong,
+            allowDurationDrift,
+          ).catch(() => null);
+          let onRetryAbort: () => void = () => {};
+          let retryResolved: SourceResult = null;
+          try {
+            retryResolved = await Promise.race([
+              retryPromise,
+              new Promise<null>(resolve => {
+                onRetryAbort = () => resolve(null);
+                if (retrySignal.aborted) onRetryAbort();
+                else retrySignal.addEventListener('abort', onRetryAbort, { once: true });
+              }),
+            ]);
+          } finally {
+            retrySignal.removeEventListener('abort', onRetryAbort);
+          }
+          if (retryResolved?.url && !retryResolved.preview && !fallback.signal.aborted) {
+            const outcome = buildOutcome('youtube', retryResolved);
+            cacheOutcome(outcome, false);
+            return outcome;
+          }
+        }
+      }
+
       if (deferredPreview && priority !== 'download' && !fallback.signal.aborted) {
         return buildOutcome(deferredPreview.source, deferredPreview.resolved);
       }
@@ -1332,10 +1388,8 @@ export async function resolveUniversalStream(
       releaseOwned();
     }
 
-    const cleanYtId = track.id.replace(/^youtube:/, '');
-    const ytTried = !forceSource || forceSource === 'youtube';
-    const ytError = ytTried && (track.source === 'youtube' || track.id.startsWith('youtube:')) && /^[\w-]{11}$/.test(cleanYtId)
-      ? ytmusicGetLastStreamError(cleanYtId)
+    const ytError = ytTried && hasValidYtId
+      ? (ytmusicGetLastStreamError(cleanYtId) ?? initialBotCheckError)
       : null;
     const ytFailureMessage = ytError && (ytError.code === 'bot_check' || ytError.code === 'auth_required')
       ? (getActiveYouTubeCookieHeader()
